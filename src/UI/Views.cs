@@ -298,7 +298,7 @@ public sealed class ShelvesView : ScrollPage
                     _loaded = false;
                     return;
                 }
-                _status.Text = "보여 줄 내용이 없어요.";
+                _status.Text = "표시할 내용 없음";
                 Body.Children.Add(_status);
                 _loaded = false;
                 return;
@@ -321,7 +321,7 @@ public sealed class ShelvesView : ScrollPage
             if (gen != _gen) return;
             Body.Children.Remove(skel);
             if (!Body.Children.Contains(_status)) Body.Children.Add(_status);
-            _status.Text = "불러오지 못했어요. 인터넷 연결을 확인해 주세요.";
+            _status.Text = "불러오지 못함. 인터넷 연결 확인 필요";
             _loaded = false;
         }
     }
@@ -352,7 +352,7 @@ public sealed class ShelvesView : ScrollPage
         var saved = Offline.Instance.Tracks;
         if (saved.Count == 0)
         {
-            var empty = Theme.Text("오프라인 저장한 곡이 없어요. 곡의 ⋮ 메뉴에서 '오프라인 저장'을 누르면 여기에 모여요.", 15, FontWeights.SemiBold, Theme.Secondary, 3);
+            var empty = Theme.Text("오프라인 저장한 곡 없음. 곡의 ⋮ 메뉴에서 '오프라인 저장'을 누르면 여기에 표시됨", 15, FontWeights.SemiBold, Theme.Secondary, 3);
             empty.Margin = new Thickness(Left, 32, Right, 0);
             Body.Children.Add(empty);
             Anim.Appear(empty);
@@ -874,7 +874,7 @@ public sealed class SearchView : ScrollPage
             }
             if (data.Top == null && data.Sections.Count == 0)
             {
-                status.Text = $"'{_query}' 검색 결과가 없어요";
+                status.Text = $"'{_query}' 검색 결과 없음";
                 _results.Children.Add(status);
                 return;
             }
@@ -925,7 +925,7 @@ public sealed class SearchView : ScrollPage
         catch (Exception e)
         {
             Log.Error("검색 실패", e);
-            status.Text = "검색하지 못했어요. 인터넷 연결을 확인해 주세요.";
+            status.Text = "검색 실패. 인터넷 연결 확인 필요";
         }
     }
 
@@ -1050,7 +1050,7 @@ public sealed class SearchView : ScrollPage
             var ok = await TrackMenu.RunEndpoint(ep, TextOf(), at, card);
             if (!ok)
             {
-                if (ep == null) Toast.Show("이 버튼은 지원하지 않아요");
+                if (ep == null) Toast.Show("지원하지 않는 버튼");
                 return;
             }
             if (!b.Toggle) return;

@@ -210,7 +210,7 @@ public sealed class LyricsView : Grid
     private void OnLyricsChanged()
     {
         var s = LyricsState.Instance;
-        _empty.Text = s.Loading ? "가사를 불러오는 중…" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못했어요") : "";
+        _empty.Text = s.Loading ? "가사를 불러오는 중…" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못함") : "";
         _layoutLines = null;
         _userOffset = 0;
         _current = -1;

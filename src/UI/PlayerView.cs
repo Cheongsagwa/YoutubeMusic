@@ -693,7 +693,7 @@ public sealed class PlayerView : Grid
     {
         var ids = _p.Queue.Take(_p.ShowAutoplayToggle ? _p.AutoStart : _p.Queue.Count).Select(t => t.VideoId).Distinct().ToList();
         if (ids.Count == 0) return;
-        if (!Auth.IsLoggedIn) { Toast.Show("로그인이 필요해요"); return; }
+        if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
         List<(string Title, string PlaylistId, bool Contains)> lists;
         try { lists = await InnerTube.Instance.MyPlaylists(ids[0]); }
         catch (Exception e) { Log.Warn($"재생목록 목록 실패: {e.Message}"); lists = new(); }
@@ -708,7 +708,7 @@ public sealed class PlayerView : Grid
             m.Item(title, Icons.PlaylistAddPath, async () =>
             {
                 var ok = await InnerTube.Instance.AddVideosToPlaylist(id, ids);
-                Toast.Show(ok ? $"'{title}'에 {ids.Count}곡을 저장했어요" : "저장하지 못했어요");
+                Toast.Show(ok ? $"'{title}'에 {ids.Count}곡 저장됨" : "저장 실패");
             });
         m.Show(at);
     }
@@ -770,7 +770,7 @@ public sealed class PlayerView : Grid
         catch (Exception e)
         {
             Log.Warn($"관련 항목 실패: {e.Message}");
-            loading.Text = "불러오지 못했어요";
+            loading.Text = "불러오지 못함";
         }
     }
 

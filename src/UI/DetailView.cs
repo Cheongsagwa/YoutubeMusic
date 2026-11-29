@@ -109,7 +109,7 @@ public sealed class DetailView : ScrollPage
             Unskel();
             if (page.Title.Length == 0 && page.Tracks.Count == 0 && page.Shelves.Count == 0)
             {
-                _status.Text = "보여 줄 내용이 없어요.";
+                _status.Text = "표시할 내용 없음";
                 Body.Children.Add(_status);
                 return;
             }
@@ -149,7 +149,7 @@ public sealed class DetailView : ScrollPage
         {
             Log.Error("상세 화면 불러오기 실패", e);
             Unskel();
-            _status.Text = "불러오지 못했어요. 인터넷 연결을 확인해 주세요.";
+            _status.Text = "불러오지 못함. 인터넷 연결 확인 필요";
         }
     }
 
@@ -183,7 +183,7 @@ public sealed class DetailView : ScrollPage
             }
             if (data.Shelves.Count == 0 && data.Buttons.Count == 0)
             {
-                _status.Text = "보여 줄 내용이 없어요.";
+                _status.Text = "표시할 내용 없음";
                 Body.Children.Add(_status);
             }
             Body.Children.Add(BottomSpace());
@@ -192,7 +192,7 @@ public sealed class DetailView : ScrollPage
         {
             Log.Error("화면 불러오기 실패", e);
             Unskel();
-            _status.Text = "불러오지 못했어요. 인터넷 연결을 확인해 주세요.";
+            _status.Text = "불러오지 못함. 인터넷 연결 확인 필요";
         }
     }
 
@@ -412,7 +412,7 @@ public sealed class DetailView : ScrollPage
 
     private static async void RateAll(PageData page, bool? like, string what)
     {
-        if (!Auth.IsLoggedIn) { Toast.Show("로그인이 필요해요"); return; }
+        if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
         var list = page.Tracks.ToList();
         Toast.Show($"{list.Count}곡 {what} 중…");
         var ok = 0;
@@ -422,7 +422,7 @@ public sealed class DetailView : ScrollPage
             catch (Exception e) { Log.Warn($"모두 {what} 실패: {t.Title} {e.Message}"); }
             await Task.Delay(120); // 너무 빨리 보내면 YT 가 막는다
         }
-        Toast.Show(ok == list.Count ? $"{ok}곡 모두 {what} 했어요" : $"{ok}/{list.Count}곡 {what} 했어요");
+        Toast.Show(ok == list.Count ? $"{ok}곡 모두 {what}" : $"{ok}/{list.Count}곡 {what}");
     }
 
     /// <summary>이 화면을 카드처럼 (⋮ 메뉴 · 공유 · 재생에 쓴다)</summary>
@@ -480,11 +480,11 @@ public sealed class DetailView : ScrollPage
             holder.Children.Clear();
             holder.Children.Add(Pill(subscribed ? "구독중" : "구독", !subscribed, async () =>
             {
-                if (!Auth.IsLoggedIn) { Toast.Show("로그인이 필요해요"); return; }
+                if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
                 var ok = await InnerTube.Instance.Subscribe(channelId, !subscribed);
-                if (!ok) { Toast.Show("하지 못했어요"); return; }
+                if (!ok) { Toast.Show("실패"); return; }
                 subscribed = !subscribed;
-                Toast.Show(subscribed ? "구독했어요" : "구독을 취소했어요");
+                Toast.Show(subscribed ? "구독 완료" : "구독 취소됨");
                 Draw();
             }, c => Theme.Icon(subscribed ? Icons.LibrarySaved : Icons.Person, 20, c, stroke: true)));
         }

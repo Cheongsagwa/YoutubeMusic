@@ -101,8 +101,6 @@ public sealed class MainWindow : Window
             Notifier.Unregister();
             TaskbarButtons.RemoveTray();
             TrayMenu.Close();
-            // 받아 둔 업데이트가 있으면 꺼진 뒤 조용히 깔린다
-            Updater.Apply(restart: false);
         };
         Activated += (_, e) =>
         {
@@ -122,6 +120,7 @@ public sealed class MainWindow : Window
         Player.TrackChanged += OnTrack;
         // 작업 표시줄 미리보기의 이전 · 재생 · 다음 (pear taskbar-mediacontrol)
         TaskbarButtons.Attach(this);
+        UpdateDialog.Attach(this);
         Updater.Start();
         if (Log.DevRoot != null) _dev = new DevBridge(this);
     }
@@ -883,7 +882,7 @@ public sealed class MainWindow : Window
         catch (Exception e)
         {
             Log.Warn($"검색 기록 지우기 실패: {e.Message}");
-            Toast.Show("지우지 못했어요");
+            Toast.Show("삭제 실패");
             return false;
         }
     }

@@ -40,7 +40,7 @@ public static class VideoLinkDialog
                 // 음원과 길이가 비슷한(±3초) 영상이 원본일 가능성이 높다 → 위로
                 var dur = t.DurationSec;
                 hits = hits.Where(h => h.Id != t.VideoId).OrderBy(h => Same(h, dur) ? 0 : 1).ToList();
-                status.Text = hits.Count == 0 ? "찾은 영상이 없어요" : "연결할 영상을 고르세요";
+                status.Text = hits.Count == 0 ? "찾은 영상 없음" : "연결할 영상 선택";
                 var i = 0;
                 foreach (var h in hits)
                 {
@@ -60,7 +60,7 @@ public static class VideoLinkDialog
             {
                 if (my != gen) return;
                 Log.Warn($"동영상 찾기 실패: {e.Message}");
-                status.Text = "찾지 못했어요";
+                status.Text = "찾지 못함";
             }
         }
 
@@ -73,11 +73,11 @@ public static class VideoLinkDialog
         Search();
         var ok = await OneDialog.Show("동영상 연결", content, "연결", width: 560);
         if (!ok) return;
-        if (chosen == null) { Toast.Show("연결할 영상을 고르지 않았어요"); return; }
+        if (chosen == null) { Toast.Show("연결할 영상을 고르지 않음"); return; }
         VideoMeta.Set(chosen);
         if (!string.IsNullOrWhiteSpace(t.Album) && chosen.Channel.Length > 0) VideoMeta.SetAlbumChannel(t.Album, chosen.Channel);
         PlayerService.Instance.LinkVideo(t, chosen.Id);
-        Toast.Show("동영상을 연결했어요");
+        Toast.Show("동영상 연결됨");
     }
 
     private static bool Same(VideoHit h, int dur) => dur > 0 && h.Duration > 0 && Math.Abs(h.Duration - dur) <= 3;

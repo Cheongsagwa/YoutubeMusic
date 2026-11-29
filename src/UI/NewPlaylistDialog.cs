@@ -64,7 +64,7 @@ public static class NewPlaylistDialog
         var name = title.Text.Trim();
         if (name.Length == 0)
         {
-            Toast.Show("재생목록 제목을 적어 주세요");
+            Toast.Show("재생목록 제목 입력 필요");
             return null;
         }
         var value = Privacies[privacy.Selected].Value;
@@ -77,7 +77,7 @@ public static class NewPlaylistDialog
         }
         if (id == null)
         {
-            Toast.Show("만들지 못했어요");
+            Toast.Show("만들지 못함");
             return null;
         }
         if (collab.IsOn)
@@ -90,20 +90,20 @@ public static class NewPlaylistDialog
                     var pkg = new DataPackage();
                     pkg.SetText(link);
                     Clipboard.SetContent(pkg);
-                    Toast.Show($"'{name}' 을(를) 만들고 공동작업 초대 링크를 복사했어요");
+                    Toast.Show($"'{name}' 생성 · 공동작업 초대 링크 복사됨");
                     return id;
                 }
-                Toast.Show(link == null ? $"'{name}' 을(를) 만들었지만 공동작업은 켜지 못했어요" : $"'{name}' 공동작업 재생목록을 만들었어요");
+                Toast.Show(link == null ? $"'{name}' 생성 · 공동작업은 켜지 못함" : $"'{name}' 공동작업 재생목록 생성됨");
                 return id;
             }
             catch (Exception e)
             {
                 Log.Warn($"공동작업 켜기 실패: {e.Message}");
-                Toast.Show($"'{name}' 을(를) 만들었지만 공동작업은 켜지 못했어요");
+                Toast.Show($"'{name}' 생성 · 공동작업은 켜지 못함");
                 return id;
             }
         }
-        Toast.Show($"'{name}' 재생목록을 만들었어요");
+        Toast.Show($"'{name}' 재생목록 생성됨");
         return id;
     }
 

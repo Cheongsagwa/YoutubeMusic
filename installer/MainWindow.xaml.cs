@@ -36,7 +36,7 @@ public partial class MainWindow : Window
         PathText.ToolTip = _dir;
         if (!HasPayload())
         {
-            ErrorText.Text = "설치 파일이 비어 있어요 (payload.zip 없음)";
+            ErrorText.Text = "설치 파일이 비어 있음 (payload.zip 없음)";
             ErrorText.Visibility = Visibility.Visible;
             InstallButton.IsEnabled = false;
         }
@@ -104,7 +104,7 @@ public partial class MainWindow : Window
         PathText.ToolTip = _dir;
         // 우리 것이 아닌 파일이 든 폴더(예: 음악\YouTube Music = 오프라인 저장 폴더)에는 깔지 않는다
         var foreign = Directory.Exists(_dir) && !File.Exists(Path.Combine(_dir, "install.json")) && Directory.EnumerateFileSystemEntries(_dir).Any();
-        ErrorText.Text = foreign ? "다른 파일이 있는 폴더예요. 빈 폴더를 골라 주세요" : "";
+        ErrorText.Text = foreign ? "다른 파일이 있는 폴더. 빈 폴더 선택 필요" : "";
         ErrorText.Visibility = foreign ? Visibility.Visible : Visibility.Collapsed;
         InstallButton.IsEnabled = !foreign && HasPayload();
     }
@@ -197,7 +197,7 @@ public partial class MainWindow : Window
     {
         var old = ReadInstallJson();
         ProgressTitle.Text = "업데이트하는 중…";
-        DoneTitle.Text = "업데이트를 마쳤어요";
+        DoneTitle.Text = "업데이트 완료";
         Run(MaintainPage, old?.startMenu ?? true, old?.desktop ?? true);
     }
 
@@ -217,7 +217,7 @@ public partial class MainWindow : Window
         SetProgress(1);
         await Task.Delay(450);
         CloseButton.IsEnabled = true;
-        DoneTitle.Text = error == null ? "제거했어요" : "제거하지 못했어요";
+        DoneTitle.Text = error == null ? "제거 완료" : "제거 실패";
         if (error != null)
         {
             DoneText.Text = error;
@@ -250,7 +250,7 @@ public partial class MainWindow : Window
         CloseButton.IsEnabled = true;
         if (error != null)
         {
-            DoneTitle.Text = from == MaintainPage ? "업데이트하지 못했어요" : "설치하지 못했어요";
+            DoneTitle.Text = from == MaintainPage ? "업데이트 실패" : "설치 실패";
             DoneText.Text = error;
             DoneText.Visibility = Visibility.Visible;
             DoneCircle.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x5A, 0x5F));
@@ -375,7 +375,7 @@ public partial class MainWindow : Window
         Directory.CreateDirectory(_dir);
         var installed = new List<string>();
 
-        using (var zip = OpenPayload() ?? throw new InvalidOperationException("설치 파일이 비어 있어요"))
+        using (var zip = OpenPayload() ?? throw new InvalidOperationException("설치 파일이 비어 있음"))
         {
             var total = Math.Max(1, zip.Entries.Sum(x => x.Length));
             long done = 0;

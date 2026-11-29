@@ -32,7 +32,7 @@ public static class TrackMenu
             {
                 var linked = VideoLinks.Get(t.VideoId) != null;
                 rows.Add(44, x => x.Item(linked ? "연결한 동영상 바꾸기" : "동영상 연결", Icons.Link, () => VideoLinkDialog.Show(t)));
-                if (linked) rows.Add(44, x => x.Item("동영상 연결 해제", Icons.Link, () => { PlayerService.Instance.LinkVideo(t, null); Toast.Show("동영상 연결을 풀었어요"); }));
+                if (linked) rows.Add(44, x => x.Item("동영상 연결 해제", Icons.Link, () => { PlayerService.Instance.LinkVideo(t, null); Toast.Show("동영상 연결 해제됨"); }));
             }
             var ctx = new Ctx(at, pos, t, null, queueIndex);
             if (items != null) AddYt(rows, items, ctx);
@@ -50,7 +50,7 @@ public static class TrackMenu
         catch (Exception e)
         {
             Log.Error("메뉴 만들기 실패", e);
-            Toast.Show("메뉴를 열지 못했어요: " + e.Message);
+            Toast.Show("메뉴를 열지 못함: " + e.Message);
         }
     }
 
@@ -198,7 +198,7 @@ public static class TrackMenu
             {
                 if (ctx.Track is not { } t) continue;
                 var off = Offline.Instance;
-                if (off.Has(t.VideoId)) rows.Add(32, x => x.Item("오프라인 저장 삭제", Icons.Download, () => { off.Remove(t.VideoId); Toast.Show("오프라인 저장에서 뺐어요"); }));
+                if (off.Has(t.VideoId)) rows.Add(32, x => x.Item("오프라인 저장 삭제", Icons.Download, () => { off.Remove(t.VideoId); Toast.Show("오프라인 저장 삭제됨"); }));
                 else rows.Add(32, x => x.Item(it.Text, Icons.Download, () => SaveOffline(new[] { t })));
                 continue;
             }
@@ -220,10 +220,10 @@ public static class TrackMenu
         if (ctx.Track is not { } t) return;
         var p = PlayerService.Instance;
         rows.Add(15, x => x.Item("믹스 시작", Icons.Radio, () => _ = p.PlaySong(t)));
-        rows.Add(12, x => x.Item("다음에 재생", Icons.PlayNextIcon, () => { p.PlayNext(t); Toast.Show("다음에 재생할 곡에 추가했어요"); }));
-        rows.Add(13, x => x.Item("현재 재생목록에 추가", Icons.QueueAdd, () => { p.AddToQueue(t); Toast.Show("현재 재생목록에 추가했어요"); }));
+        rows.Add(12, x => x.Item("다음에 재생", Icons.PlayNextIcon, () => { p.PlayNext(t); Toast.Show("다음 곡으로 추가됨"); }));
+        rows.Add(13, x => x.Item("현재 재생목록에 추가", Icons.QueueAdd, () => { p.AddToQueue(t); Toast.Show("현재 재생목록에 추가됨"); }));
         var off = Offline.Instance;
-        if (off.Has(t.VideoId)) rows.Add(32, x => x.Item("오프라인 저장 삭제", Icons.Download, () => { off.Remove(t.VideoId); Toast.Show("오프라인 저장에서 뺐어요"); }));
+        if (off.Has(t.VideoId)) rows.Add(32, x => x.Item("오프라인 저장 삭제", Icons.Download, () => { off.Remove(t.VideoId); Toast.Show("오프라인 저장 삭제됨"); }));
         else rows.Add(32, x => x.Item("오프라인 저장", Icons.Download, () => SaveOffline(new[] { t })));
         rows.Add(14, x => x.Item("재생목록에 저장", Icons.PlaylistAddPath, () => SaveToPlaylist(ctx, t.VideoId, null), keepOpen: true));
         if (t.AlbumId != null) rows.Add(20, x => x.Item("앨범으로 이동", Icons.Album, () => App.MainWin?.OpenBrowse(t.AlbumId)));
@@ -267,7 +267,7 @@ public static class TrackMenu
     {
         try
         {
-            if (endpoint == null) { Toast.Show("이 항목은 지원하지 않아요"); return; }
+            if (endpoint == null) { Toast.Show("지원하지 않는 항목"); return; }
             var ep = JsonNode.Parse(endpoint);
             if (await RunNode(ep, text, ctx)) return;
             // '재생목록 수정' — 이름 바꾸기 (YT 웹의 수정 대화상자 대신)
@@ -276,16 +276,16 @@ public static class TrackMenu
                 var name = await Prompt.Ask(ctx.At.XamlRoot, "재생목록 이름 바꾸기", ctx.Card?.Title ?? "새 이름", "바꾸기", ctx.Card?.Title);
                 if (string.IsNullOrWhiteSpace(name)) return;
                 var ok = await InnerTube.Instance.RenamePlaylist(pl, name.Trim());
-                Toast.Show(ok ? $"'{name.Trim()}'(으)로 바꿨어요" : "하지 못했어요");
+                Toast.Show(ok ? $"'{name.Trim()}'(으)로 변경됨" : "실패");
                 return;
             }
             Log.Warn($"메뉴 동작 모름: {text} {endpoint[..Math.Min(200, endpoint.Length)]}");
-            Toast.Show($"'{text}'은(는) 아직 지원하지 않아요");
+            Toast.Show($"'{text}' 미지원");
         }
         catch (Exception e)
         {
             Log.Error($"메뉴 동작 실패: {text}", e);
-            Toast.Show("하지 못했어요: " + e.Message);
+            Toast.Show("실패: " + e.Message);
         }
     }
 
@@ -312,7 +312,7 @@ public static class TrackMenu
         var message = dialog.P("dialogMessages") is JsonArray msgs ? string.Join("\n", msgs.Select(m => m.Text()).Where(x => x.Length > 0)) : "";
         var ok = dialog.P("confirmButton").FindFirst("text").Text();
         var cancel = dialog.P("cancelButton").FindFirst("text").Text();
-        return await OneDialog.Show(title.Length > 0 ? title : "계속할까요?",
+        return await OneDialog.Show(title.Length > 0 ? title : "확인",
             message.Length > 0 ? Theme.Text(message, 15, FontWeights.Normal, Theme.Secondary, 6) : null,
             ok.Length > 0 ? ok : "확인", cancel.Length > 0 ? cancel : "취소");
     }
@@ -373,7 +373,7 @@ public static class TrackMenu
             {
                 var on = key == "subscribeEndpoint";
                 var ok = node.P("channelIds", 0).Str() is { } ch && await api.Subscribe(ch, on);
-                Toast.Show(!ok ? "로그인이 필요해요" : on ? "구독했어요" : "구독을 취소했어요");
+                Toast.Show(!ok ? "로그인 필요" : on ? "구독 완료" : "구독 취소됨");
                 return ok;
             }
             case "queueAddEndpoint":
@@ -387,7 +387,7 @@ public static class TrackMenu
                     tracks = (await api.GetQueue(null, pl)).Tracks;
                 else return false;
                 if (next) p.PlayNext(tracks); else p.AddToQueue(tracks);
-                Toast.Show(next ? "다음에 재생할 곡에 추가했어요" : "현재 재생목록에 추가했어요");
+                Toast.Show(next ? "다음 곡으로 추가됨" : "현재 재생목록에 추가됨");
                 return true;
             }
             case "browseEndpoint":
@@ -402,19 +402,19 @@ public static class TrackMenu
             case "feedbackEndpoint":
             {
                 var ok = node.P("feedbackToken").Str() is { } tok && await api.Feedback(tok);
-                Toast.Show(ok ? Done(text) : "로그인이 필요해요");
+                Toast.Show(ok ? Done(text) : "로그인 필요");
                 return true;
             }
             case "likeEndpoint":
             {
                 var ok = await api.RateTarget(node.P("target") ?? new JsonObject(), node.P("status").Str() ?? "INDIFFERENT");
-                Toast.Show(ok ? Done(text) : "로그인이 필요해요");
+                Toast.Show(ok ? Done(text) : "로그인 필요");
                 return true;
             }
             case "playlistEditEndpoint":
             {
                 var ok = await api.EditPlaylist(node);
-                Toast.Show(ok ? Done(text) : "하지 못했어요");
+                Toast.Show(ok ? Done(text) : "실패");
                 if (ok && node.P("playlistId").Str() is { } epl)
                     PlaylistEdited?.Invoke(epl, node.P("actions", 0, "removedVideoId").Str());
                 return true;
@@ -423,7 +423,7 @@ public static class TrackMenu
             {
                 if (node.P("playlistId").Str() is not { } dpl) return false;
                 var ok = await api.DeletePlaylist(dpl);
-                Toast.Show(ok ? "재생목록을 삭제했어요" : "하지 못했어요");
+                Toast.Show(ok ? "재생목록 삭제됨" : "실패");
                 if (ok) PlaylistDeleted?.Invoke(dpl);
                 return true;
             }
@@ -446,7 +446,7 @@ public static class TrackMenu
                 var id = ctx.Track?.VideoId ?? ctx.Card?.VideoId;
                 var url = id != null ? $"https://www.youtube.com/watch?v={id}" : LinkOf(ctx) ?? "https://www.youtube.com/";
                 await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
-                Toast.Show("YouTube 에서 신고할 수 있게 열었어요");
+                Toast.Show("YouTube 신고 페이지 열림");
                 return true;
             }
             case "urlEndpoint":
@@ -456,12 +456,12 @@ public static class TrackMenu
         return false;
     }
 
-    /// <summary>'보관함에 추가' → '보관함에 추가했어요'</summary>
+    /// <summary>'보관함에 추가' → '보관함에 추가됨'</summary>
     private static string Done(string text)
     {
         foreach (var verb in new[] { "추가", "삭제", "고정", "해제", "저장", "취소" })
-            if (text.EndsWith(verb)) return text + "했어요";
-        return "완료했어요";
+            if (text.EndsWith(verb)) return text + "됨";
+        return "완료";
     }
 
     private static string? PlaylistIdOf(Ctx ctx) =>
@@ -483,7 +483,7 @@ public static class TrackMenu
         var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
         pkg.SetText(link);
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-        Toast.Show("링크를 복사했어요");
+        Toast.Show("링크 복사됨");
     }
 
     private static async void Rate(Track t, bool? like)
@@ -491,11 +491,11 @@ public static class TrackMenu
         try
         {
             var ok = await InnerTube.Instance.Rate(t.VideoId, like);
-            Toast.Show(!ok ? "로그인이 필요해요" : like switch
+            Toast.Show(!ok ? "로그인 필요" : like switch
             {
-                true => "좋아요 표시한 노래에 추가했어요",
-                false => "싫어요를 표시했어요",
-                _ => "평가를 취소했어요",
+                true => "좋아요 표시한 노래에 추가됨",
+                false => "싫어요 표시됨",
+                _ => "평가 취소됨",
             });
             // 싫어요 한 곡이 지금 곡이면 넘긴다 (pear skip-disliked-songs)
             if (ok && like == false && PlayerService.Instance.Current?.VideoId == t.VideoId) _ = PlayerService.Instance.Next();
@@ -511,7 +511,7 @@ public static class TrackMenu
             var probe = videoId ?? ctx.Track?.VideoId;
             var lists = await InnerTube.Instance.MyPlaylists(probe, sourcePlaylistId);
             OneMenu.CloseAll();
-            if (lists.Count == 0) { Toast.Show("재생목록이 없어요"); return; }
+            if (lists.Count == 0) { Toast.Show("재생목록 없음"); return; }
             var m = new OneMenu();
             m.Header("재생목록에 저장");
             m.Item("새 재생목록", Icons.QueueAdd, () => NewPlaylist(ctx, videoId, sourcePlaylistId));
@@ -519,11 +519,11 @@ public static class TrackMenu
             foreach (var (title, id, contains) in lists.Take(30))
                 m.Item(title, Icons.PlaylistAddPath, check: contains, click: async () =>
                 {
-                    if (contains) { Toast.Show($"이미 '{title}'에 있어요"); return; }
+                    if (contains) { Toast.Show($"이미 '{title}'에 있음"); return; }
                     var ok = sourcePlaylistId != null
                         ? await InnerTube.Instance.AddPlaylistToPlaylist(id, sourcePlaylistId)
                         : videoId != null && await InnerTube.Instance.AddToPlaylist(id, videoId);
-                    Toast.Show(ok ? $"'{title}'에 저장했어요" : "저장하지 못했어요");
+                    Toast.Show(ok ? $"'{title}'에 저장됨" : "저장 실패");
                 });
             m.Show(ctx.At, ctx.Pos);
         }
@@ -531,7 +531,7 @@ public static class TrackMenu
         {
             Log.Warn($"재생목록 목록 실패: {e.Message}");
             OneMenu.CloseAll();
-            Toast.Show("재생목록을 불러오지 못했어요");
+            Toast.Show("재생목록을 불러오지 못함");
         }
     }
 
@@ -595,7 +595,7 @@ public static class TrackMenu
         Toast.Show(list.Count == 1 ? $"'{list[0].Title}' 오프라인 저장 중…" : $"{list.Count}곡 오프라인 저장 중…");
         var ok = 0;
         foreach (var t in list) if (await Offline.Instance.Save(t)) ok++;
-        Toast.Show(ok == list.Count ? "오프라인 저장했어요" : $"{ok}/{list.Count}곡 저장 (나머지 실패)");
+        Toast.Show(ok == list.Count ? "오프라인 저장 완료" : $"{ok}/{list.Count}곡 저장 (나머지 실패)");
     }
 }
 

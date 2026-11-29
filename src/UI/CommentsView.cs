@@ -113,7 +113,7 @@ public sealed class CommentsView : Grid
             }
             if (page.Items.Count == 0)
             {
-                status.Text = "댓글이 없거나 사용 중지된 곡이에요";
+                status.Text = "댓글 없음 또는 사용 중지됨";
                 _list.Children.Add(status);
                 return;
             }
@@ -123,7 +123,7 @@ public sealed class CommentsView : Grid
         catch (Exception e)
         {
             Log.Warn($"댓글 실패: {e.Message}");
-            if (gen == _gen) { status.Text = "댓글을 불러오지 못했어요"; _for = token == null ? null : _for; }
+            if (gen == _gen) { status.Text = "댓글을 불러오지 못함"; _for = token == null ? null : _for; }
         }
     }
 
@@ -144,28 +144,28 @@ public sealed class CommentsView : Grid
     {
         var text = _input.Text.Trim();
         if (text.Length == 0 || _createParams == null) return;
-        if (!Auth.IsLoggedIn) { Toast.Show("로그인이 필요해요"); return; }
+        if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
         var forVideo = _for;
         _input.IsEnabled = false;
         try
         {
             var ok = await InnerTube.Instance.PostComment(text, _createParams);
             // 올리는 사이 곡이 바뀌었으면 새 곡 목록에 내 댓글 줄을 끼우지 않는다
-            if (ok && forVideo != _for) Toast.Show("댓글을 올렸어요");
+            if (ok && forVideo != _for) Toast.Show("댓글 등록됨");
             else if (ok)
             {
                 _input.Text = "";
                 var mine = Row(new Comment("나", _myAvatarUrl, text, "방금 전", "", ""), reply: false);
                 _list.Children.Insert(0, mine);
                 Anim.Appear(mine);
-                Toast.Show("댓글을 올렸어요");
+                Toast.Show("댓글 등록됨");
             }
-            else Toast.Show("댓글을 올리지 못했어요");
+            else Toast.Show("댓글을 등록하지 못함");
         }
         catch (Exception e)
         {
             Log.Warn($"댓글 쓰기 실패: {e.Message}");
-            Toast.Show("댓글을 올리지 못했어요");
+            Toast.Show("댓글을 등록하지 못함");
         }
         finally { _input.IsEnabled = true; }
     }
@@ -351,7 +351,7 @@ public sealed class CommentsView : Grid
         {
             e.Handled = true;
             var p = PlayerService.Instance;
-            if (p.Duration > 0 && seconds > p.Duration) { Toast.Show("곡 길이를 넘는 시간이에요"); return; }
+            if (p.Duration > 0 && seconds > p.Duration) { Toast.Show("곡 길이를 넘는 시간"); return; }
             p.Seek(seconds);
             if (!p.IsPlaying) p.TogglePlay();
         };
@@ -422,7 +422,7 @@ public sealed class CommentsView : Grid
                 catch (Exception e)
                 {
                     Log.Warn($"답글 실패: {e.Message}");
-                    wait.Text = "답글을 불러오지 못했어요";
+                    wait.Text = "답글을 불러오지 못함";
                     loaded = false;
                 }
             };
@@ -441,13 +441,13 @@ public sealed class CommentsView : Grid
                 var mine = Row(new Comment("나", _myAvatarUrl, t, "방금 전", "", ""), reply: true);
                 replies.Children.Insert(0, mine);
                 Anim.Appear(mine, 0, 8);
-                Toast.Show("답글을 올렸어요");
+                Toast.Show("답글 등록됨");
                 return true;
             });
             body.Children.Insert(body.Children.IndexOf(thread), box);
             replyClicked = () =>
             {
-                if (!Auth.IsLoggedIn) { Toast.Show("로그인이 필요해요"); return; }
+                if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
                 var open = box.Visibility != Visibility.Visible;
                 box.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                 if (!open) return;
@@ -481,10 +481,10 @@ public sealed class CommentsView : Grid
         Draw();
         async void Press(bool up)
         {
-            if (!Auth.IsLoggedIn) { Toast.Show("로그인이 필요해요"); return; }
+            if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
             var on = up ? state == "LIKED" : state == "DISLIKED";
             var action = up ? (on ? c.UnlikeAction : c.LikeAction) : (on ? c.UndislikeAction : c.DislikeAction);
-            if (action == null) { Toast.Show("이 댓글에는 할 수 없어요"); return; }
+            if (action == null) { Toast.Show("이 댓글에는 사용할 수 없음"); return; }
             var prev = state;
             state = on ? "INDIFFERENT" : up ? "LIKED" : "DISLIKED";
             Draw();
@@ -498,7 +498,7 @@ public sealed class CommentsView : Grid
             catch (Exception e) { Log.Warn($"댓글 좋아요 실패: {e.Message}"); }
             state = prev;
             Draw();
-            Toast.Show("하지 못했어요");
+            Toast.Show("실패");
         }
         like.Click += () => Press(true);
         dislike.Click += () => Press(false);
@@ -559,12 +559,12 @@ public sealed class CommentsView : Grid
                     input.Text = "";
                     g.Visibility = Visibility.Collapsed;
                 }
-                else Toast.Show("답글을 올리지 못했어요");
+                else Toast.Show("답글을 등록하지 못함");
             }
             catch (Exception ex)
             {
                 Log.Warn($"답글 쓰기 실패: {ex.Message}");
-                Toast.Show("답글을 올리지 못했어요");
+                Toast.Show("답글을 등록하지 못함");
             }
             finally { input.IsEnabled = true; }
         };

@@ -87,7 +87,7 @@ public static class Shortcuts
                 return true;
             case VirtualKey.S when !ctrl:
                 p.Shuffle();
-                Toast.Show("목록을 섞었어요");
+                Toast.Show("목록 섞음");
                 return true;
             case VirtualKey.F when ctrl:
             case (VirtualKey)191 when !shift: // '/'
@@ -128,7 +128,7 @@ public static class Shortcuts
     private static async Task Rate(Track t, bool like)
     {
         var ok = await InnerTube.Instance.Rate(t.VideoId, like);
-        Toast.Show(!ok ? "로그인이 필요해요" : like ? "좋아요 표시한 노래에 추가했어요" : "싫어요를 표시했어요");
+        Toast.Show(!ok ? "로그인 필요" : like ? "좋아요 표시한 노래에 추가됨" : "싫어요 표시됨");
         if (ok && !like && PlayerService.Instance.Current?.VideoId == t.VideoId) _ = PlayerService.Instance.Next();
     }
 
@@ -233,7 +233,7 @@ public static class SleepTimer
     {
         Until = null;
         PlayerService.Instance.Pause();
-        Toast.Show("취침 타이머로 멈췄어요");
+        Toast.Show("취침 타이머로 정지됨");
     }
 
     public static void ShowMenu(FrameworkElement at)
@@ -358,14 +358,14 @@ public static class CacheMenu
             {
                 await AudioCache.SetLimit(v);
                 // 끄면 있던 캐시를 지운다 — 눈에 안 보이는 결과라 알린다
-                if (v <= 0) Toast.Show("캐시를 비웠어요");
+                if (v <= 0) Toast.Show("캐시 비움");
             });
         }
         m.Separator();
         m.Item("캐시 비우기", Icons.MinusCircle, async () =>
         {
             await AudioCache.ClearAsync();
-            Toast.Show("캐시를 비웠어요");
+            Toast.Show("캐시 비움");
         });
         m.Show(at);
     }
@@ -400,9 +400,6 @@ public static class AccountMenu
         m.Item("설정", string.Join(" ", Icons.Settings.Select(x => x.Item1)),() => SettingsMenu.Show(at), keepOpen: true);
         m.Item("단축키", Icons.Keyboard, () => Shortcuts.ShowHelp(w));
         m.Item("앱 정보", Icons.Info, AboutDialog.Show);
-        // 새 버전을 받아 뒀을 때만 — 지금 깔고 다시 켠다 (안 눌러도 앱을 끄면 깔린다)
-        if (Updater.ReadyVersion is { } nv)
-            m.Item("업데이트하고 다시 시작", Icons.Download, () => { if (Updater.Apply(restart: true)) w.Close(); }, value: nv);
         if (Auth.IsLoggedIn)
         {
             m.Separator();
@@ -429,7 +426,7 @@ public static class SettingsMenu
             s.Save();
             // 켰는데 쓸 수 없는 상태면 무엇이 필요한지
             if (s.HighQuality && !StreamResolver.Instance.PremiumReady)
-                Toast.Show(Auth.IsLoggedIn ? "높은 음질엔 Node.js 가 필요해요" : "높은 음질은 프리미엄 계정으로 로그인해야 돼요");
+                Toast.Show(Auth.IsLoggedIn ? "높은 음질에는 Node.js 필요" : "높은 음질은 프리미엄 계정 로그인 필요");
         });
         m.Toggle("지수 볼륨", Icons.Curve, () => p.ExponentialVolume, () => p.ExponentialVolume = !p.ExponentialVolume);
         m.Separator();
@@ -487,13 +484,22 @@ public static class AboutDialog
             var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
             pkg.SetText($"YouTube Music {version} · Windows {Environment.OSVersion.Version} · {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-            Toast.Show("버전 정보를 복사했어요");
+            Toast.Show("버전 정보 복사됨");
         };
-        head.Children.Add(verHit);
+        // 버전 줄 오른쪽에 업데이트 확인 (상태는 같은 자리에서 바뀐다)
+        var verRow = new Grid();
+        verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        verHit.VerticalAlignment = VerticalAlignment.Center;
+        verRow.Children.Add(verHit);
+        var slot = UpdateDialog.AboutSlot();
+        Grid.SetColumn(slot, 1);
+        verRow.Children.Add(slot);
+        head.Children.Add(verRow);
         body.Children.Add(head);
         var legal = new StackPanel { Spacing = 6 };
         legal.Children.Add(Theme.Text(copyright, 13, FontWeights.Normal, Theme.Secondary));
-        legal.Children.Add(Theme.Text("Google 의 공식 앱이 아니에요. YouTube Music 은 Google LLC 의 상표예요.", 13, FontWeights.Normal, Theme.Secondary, 3));
+        legal.Children.Add(Theme.Text("Google 비공식 앱. YouTube Music 은 Google LLC 의 상표.", 13, FontWeights.Normal, Theme.Secondary, 3));
         body.Children.Add(legal);
         body.Children.Add(Licenses());
         _ = OneDialog.Show("앱 정보", body, "확인", close: "", width: 420);

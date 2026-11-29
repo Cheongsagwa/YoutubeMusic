@@ -145,7 +145,7 @@
                             <Path.LayoutTransform><ScaleTransform ScaleX="2" ScaleY="2" /></Path.LayoutTransform>
                         </Path>
                     </Grid>
-                    <TextBlock x:Name="DoneTitle" Text="설치를 마쳤어요" FontSize="26" FontWeight="ExtraBold" Foreground="{StaticResource OnSurface}" HorizontalAlignment="Center" Margin="0,26,0,0" />
+                    <TextBlock x:Name="DoneTitle" Text="설치 완료" FontSize="26" FontWeight="ExtraBold" Foreground="{StaticResource OnSurface}" HorizontalAlignment="Center" Margin="0,26,0,0" />
                     <TextBlock x:Name="DoneText" Visibility="Collapsed" FontSize="15" Foreground="{StaticResource Secondary}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0" />
                 </StackPanel>
                 <Grid Grid.Row="1">

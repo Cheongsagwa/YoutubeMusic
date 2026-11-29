@@ -21,7 +21,8 @@ public static class OneDialog
     }
 
     /// <summary>확인을 누르면 true. ready 에 '확인 누르기' 동작을 넘겨 준다 (입력 칸 Enter 용)</summary>
-    public static Task<bool> Show(string title, FrameworkElement? content, string primary, string close = "취소", Action<Action>? ready = null, double width = 420)
+    /// <summary>plain 이면 버튼 하나를 흰색 대신 회색으로 (진행 중 '취소' 처럼 강조할 게 아닌 버튼)</summary>
+    public static Task<bool> Show(string title, FrameworkElement? content, string primary, string close = "취소", Action<Action>? ready = null, double width = 420, bool plain = false)
     {
         if (_layer == null) return Task.FromResult(false);
         Cancel();
@@ -39,7 +40,7 @@ public static class OneDialog
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         // close 가 "" 이면 확인 버튼 하나만 (알려 주기만 하는 창)
         if (close.Length > 0) buttons.Children.Add(Button(close, false, () => Finish(false)));
-        buttons.Children.Add(Button(primary, true, () => Finish(true)));
+        buttons.Children.Add(Button(primary, !plain, () => Finish(true)));
         stack.Children.Add(buttons);
         _card = new Border
         {
@@ -92,19 +93,20 @@ public static class OneDialog
         _layer.Visibility = Visibility.Collapsed;
     }
 
-    private static FrameworkElement Button(string text, bool primary, Action click)
+    /// <summary>대화상자 버튼 (흰 = 주 동작, 회색 = 나머지). 작은 건 height 34 — 대화상자 안 줄에 넣을 때</summary>
+    internal static FrameworkElement Button(string text, bool primary, Action click, double height = 44)
     {
-        var label = Theme.Text(text, 15, FontWeights.Bold, primary ? Colors.Black : Theme.OnSurface);
+        var label = Theme.Text(text, height < 44 ? 13 : 15, FontWeights.Bold, primary ? Colors.Black : Theme.OnSurface);
         label.VerticalAlignment = VerticalAlignment.Center;
         label.HorizontalAlignment = HorizontalAlignment.Center;
         var idle = primary ? Colors.White : Theme.Chip;
         var hover = primary ? Color.FromArgb(255, 230, 230, 232) : Theme.ChipHover;
         var b = new Border
         {
-            Height = 44,
-            MinWidth = 96,
-            Padding = new Thickness(20, 0, 20, 0),
-            CornerRadius = new CornerRadius(22),
+            Height = height,
+            MinWidth = height < 44 ? 0 : 96,
+            Padding = new Thickness(height < 44 ? 16 : 20, 0, height < 44 ? 16 : 20, 0),
+            CornerRadius = new CornerRadius(height / 2),
             Background = Theme.B(idle),
             Child = label,
         };

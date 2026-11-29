@@ -863,14 +863,14 @@ public sealed class PlayerService
             Loading = false;
             StateChanged?.Invoke();
             if (ct.IsCancellationRequested) return;
-            UI.Toast.Show("이 곡은 이 지역에서 재생할 수 없어요");
+            UI.Toast.Show("이 지역에서 재생할 수 없는 곡");
             if (++_unplayableRun < 5 && Index + 1 < Queue.Count) await Next();
             else _unplayableRun = 0;
         }
         catch (Exception e)
         {
             Log.Error($"스트림 열기 실패: {t.Title}", e);
-            if (vid != null && !ct.IsCancellationRequested) UI.Toast.Show("뮤직비디오를 불러오지 못해 노래로 재생할게요");
+            if (vid != null && !ct.IsCancellationRequested) UI.Toast.Show("뮤직비디오를 불러오지 못해 노래로 재생");
             if (!fallback && !ct.IsCancellationRequested)
             {
                 _triedFallback = true;
