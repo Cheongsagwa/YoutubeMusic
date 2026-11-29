@@ -1,0 +1,9 @@
+﻿<Project>
+  <!--
+    ??쨌 ?ㅼ튂 ?꾨줈洹몃옩 怨듯넻 踰꾩쟾 ???ш린 ??怨노쭔 怨좎튇??(major.minor.patch)
+    major: ??寃쏀뿕???ш쾶 諛붾???쨌 minor: 湲곕뒫 異붽? 쨌 patch: 踰꾧렇 ?섏젙
+  -->
+  <PropertyGroup>
+    <Version>2.3.0</Version>
+  </PropertyGroup>
+</Project>
