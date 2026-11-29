@@ -11,6 +11,8 @@ public sealed class PillTabs : Grid
     private readonly List<TextBlock> _labels = new();
     public int Selected { get; private set; }
     public event Action<int>? Changed;
+    /// <summary>탭을 우클릭 (가사 탭 = 출처 고르기)</summary>
+    public event Action<int>? RightTapped;
 
     public PillTabs(params string[] names)
     {
@@ -30,6 +32,7 @@ public sealed class PillTabs : Grid
             hit.Children.Add(label);
             var idx = i;
             hit.Tapped += (_, _) => Select(idx);
+            hit.RightTapped += (_, e) => { e.Handled = true; RightTapped?.Invoke(idx); };
             hit.PointerPressed += (_, _) => Anim.Scale(label, 0.94f, 0.9f, 30);
             hit.PointerReleased += (_, _) => Anim.Scale(label, 1f);
             hit.PointerExited += (_, _) => Anim.Scale(label, 1f);
@@ -211,9 +214,9 @@ public sealed class PlayerView : Grid
         // 가사 탭: 출처 고르기 카드 + 가사
         _lyricsTab.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _lyricsTab.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        // 출처 카드는 3초만 보이고 접힌다 — 가사 위쪽(90px)에 마우스를 올리면 다시
+        // 출처 카드는 평소엔 숨겨 둔다 — '가사' 탭을 우클릭하면 펼치고(다시 우클릭하면 접힘), 마우스가 떠나고 3초 뒤 접힌다
         _lyricsTab.Children.Add(_sourceBar.Host);
-        _lyricsTab.PointerMoved += (_, e) => { if (e.GetCurrentPoint(_lyricsTab).Position.Y < 90) _sourceBar.Peek(); };
+        _tabs.RightTapped += i => { if (i != 1) return; if (_tabs.Selected != 1) _tabs.Select(1); _sourceBar.Toggle(); };
         Grid.SetRow(_lyrics, 1);
         _lyricsTab.Children.Add(_lyrics);
         content.Children.Add(_lyricsTab);
@@ -240,7 +243,6 @@ public sealed class PlayerView : Grid
         var views = new FrameworkElement[] { _queueTab, _lyricsTab, _comments, _related };
         for (var k = 0; k < views.Length; k++) views[k].Visibility = k == i ? Visibility.Visible : Visibility.Collapsed;
         _lyrics.Active = i == 1 && IsOpen;
-        if (i == 1) _sourceBar.Peek();
         Anim.Appear(views[i], 0, 10);
         if (i == 2) _comments.Load(_p.Current?.VideoId);
         if (i == 3) LoadRelated();

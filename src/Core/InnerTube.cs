@@ -115,6 +115,46 @@ public sealed class InnerTube
         return json;
     }
 
+    // ───────────────────────── 시청 기록 ─────────────────────────
+
+    /// <summary>
+    /// 재생을 YouTube 에 알린다 — 보관함 '기록' 과 추천(알고리즘)에 반영된다.
+    /// 소리 주소는 로그인 없이 다른 클라이언트로 받아서, 이걸 따로 보내지 않으면 서버는 들은 줄 모른다.
+    /// 로그인한 WEB_REMIX player 응답의 playbackTracking.videostatsPlaybackUrl 에 ver · c · cpn 을 붙여 GET (ytmusicapi add_history_item 과 같은 방법).
+    /// 개발판은 보내지 않는다 (테스트로 튼 곡이 사용자 기록에 섞이지 않게)
+    /// </summary>
+    public async Task<bool> ReportPlayback(string videoId)
+    {
+#if DEBUG
+        return false;
+#else
+        if (!Auth.IsLoggedIn) return false;
+        try
+        {
+            var json = await Post("player", new JsonObject { ["videoId"] = videoId });
+            if (json.P("playbackTracking", "videostatsPlaybackUrl", "baseUrl").Str() is not { } url)
+            {
+                Log.Warn("시청 기록: 기록 주소 없음");
+                return false;
+            }
+            const string abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+            var cpn = string.Concat(Enumerable.Range(0, 16).Select(_ => abc[Random.Shared.Next(abc.Length)]));
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{url}&ver=2&c=WEB_REMIX&cver={ClientVersion}&cpn={cpn}");
+            req.Headers.UserAgent.ParseAdd(UserAgent);
+            req.Headers.Referrer = new Uri("https://music.youtube.com/");
+            if (Auth.AuthorizationHeader("https://music.youtube.com") is { } auth)
+            {
+                req.Headers.TryAddWithoutValidation("Authorization", auth);
+                req.Headers.TryAddWithoutValidation("X-Goog-AuthUser", "0");
+            }
+            using var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) { Log.Warn($"시청 기록 실패: HTTP {(int)res.StatusCode}"); return false; }
+            return true;
+        }
+        catch (Exception e) { Log.Warn($"시청 기록 실패: {e.Message}"); return false; }
+#endif
+    }
+
     // ───────────────────────── 검색 ─────────────────────────
 
     /// <summary>노래만 검색 (YT Music 검색의 '노래' 필터)</summary>

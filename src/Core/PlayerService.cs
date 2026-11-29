@@ -307,13 +307,25 @@ public sealed class PlayerService
     public event Action? VolumeChanged;
     public event Action? RepeatChanged;
 
+    /// <summary>재생이 시작되면 시청 기록으로 보낼 영상 ID (보내면 비운다)</summary>
+    private string? _reportPending, _playedId;
+
     public PlayerService(DispatcherQueue ui)
     {
         Instance = this;
         _ui = ui;
         ApplyVolume();
         _mp.IsMuted = Settings.Current.Muted;
-        _mp.PlaybackSession.PlaybackStateChanged += (_, _) => Ui(() => StateChanged?.Invoke());
+        _mp.PlaybackSession.PlaybackStateChanged += (_, _) => Ui(() =>
+        {
+            // 실제로 소리가 나기 시작했을 때 한 번 — YouTube 시청 기록 · 추천에 남긴다
+            if (_reportPending is { } id && IsPlaying)
+            {
+                _reportPending = null;
+                _ = InnerTube.Instance.ReportPlayback(id);
+            }
+            StateChanged?.Invoke();
+        });
         _mp.MediaEnded += (_, _) => Ui(OnEnded);
         _mp.MediaFailed += (_, e) => Ui(() => OnFailed(e.ErrorMessage));
         _mp.MediaOpened += (_, _) => Ui(() =>
@@ -847,6 +859,7 @@ public sealed class PlayerService
             if (gain != null) await Task.WhenAny(gain, Task.Delay(1500));
             if (ct.IsCancellationRequested) return;
             _mp.Source = item;
+            _reportPending = _playedId = vid ?? t.VideoId;
             if (gain != null) ApplyGain(gainId, gain);
             if (play) _mp.Play();
             else { Loading = false; StateChanged?.Invoke(); }
@@ -927,6 +940,7 @@ public sealed class PlayerService
         }
         if (Repeat == RepeatMode.One)
         {
+            _reportPending = _playedId; // 한 곡 반복도 한 번 더 들은 것
             Seek(0);
             _mp.Play();
             return;

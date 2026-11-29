@@ -94,7 +94,7 @@ public sealed class LyricsState
 /// 재생 화면의 실시간 가사 — Win2D 로 직접 그린다. pear synced-lyrics 'fancy' + One UI 테마(21 · 50) 값 그대로:
 ///  · 글자 22px, 줄 사이 여유(위아래 8 + 2), 지금 줄이 화면 가운데에 오도록 부드럽게 스크롤
 ///  · 다른 줄: Bold(700) · 투명도 0.3 · 크기 0.96 (왼쪽 기준) / 지금 줄: ExtraBold(800) · 1 · 1 — 440ms 로 바뀜
-///  · 지금 줄은 앨범 색 빛(text-shadow 24px)이 줄 길이 동안 사그라들고, 그 절반 동안 ±1.75px 살짝 흔들린다
+///  · 지금 줄은 앨범 색 빛(text-shadow 24px)이 줄 길이 동안 사그라든다 (번진 빛은 줄마다 한 번만 그림)
 ///  · 마우스를 올린 줄은 둥근 옅은 바탕, 누르면 그 위치로 이동. 위 · 아래 끝은 흐려진다
 ///  · 시간 없는 가사(YT Music 글자 가사 등)는 전부 밝게, 휠로 넘긴다
 /// </summary>
@@ -111,11 +111,17 @@ public sealed class LyricsView : Grid
     private readonly CanvasControl _canvas = new();
     private readonly TextBlock _empty;
     private float _scroll, _scrollTarget;
+    private const float ScrollMs = 520;
+    private float _lineScroll, _tweenFrom, _tweenTo, _wheel;
+    private long _tweenAt;
     private float _userOffset; // 휠로 직접 굴린 양 (몇 초 뒤 제자리로)
     private long _lastWheel;
     private readonly List<(float Top, float Height)> _layout = new();
     /// <summary>줄마다 글자 배치를 한 번만 만들어 둔다 (지금 줄 굵게 · 나머지) — 매 프레임 새로 만들지 않게</summary>
     private readonly List<(CanvasTextLayout On, CanvasTextLayout? Off)> _text = new();
+    private CanvasRenderTarget? _glowBmp;
+    private CanvasTextLayout? _glowFor;
+    private Color _glowColor;
     private static readonly CanvasTextFormat FmtOn = Format(true), FmtOff = Format(false);
     private bool _loaded, _looping, _sleeping;
     private float _layoutWidth = -1;
@@ -204,6 +210,9 @@ public sealed class LyricsView : Grid
             off?.Dispose();
         }
         _text.Clear();
+        _glowBmp?.Dispose();
+        _glowBmp = null;
+        _glowFor = null;
         _layoutLines = null;
     }
 
@@ -214,7 +223,8 @@ public sealed class LyricsView : Grid
         _layoutLines = null;
         _userOffset = 0;
         _current = -1;
-        if (!s.Synced) _scroll = 0;
+        _wheel = 0;
+        if (!s.Synced) _scroll = _lineScroll = _tweenFrom = _tweenTo = -8;
         Array.Clear(_glow);
         Wake();
         _canvas.Invalidate();
@@ -259,7 +269,8 @@ public sealed class LyricsView : Grid
             return;
         }
         var now = Environment.TickCount64;
-        if (now - _last < 15) return;
+        // 화면 주사율 그대로 돈다 — 15ms 로 거르면 60Hz 에서 프레임이 들쭉날쭉 빠졌다
+        if (now == _last) return;
         var dt = _last == 0 ? 0.016f : Math.Min((now - _last) / 1000f, 0.1f);
         _last = now;
         var synced = LyricsState.Instance.Synced;
@@ -276,10 +287,20 @@ public sealed class LyricsView : Grid
             _scrollTarget = top + h / 2 - (float)ActualHeight / 2;
         }
         else _scrollTarget = synced ? -(float)ActualHeight / 2 + 40 : -8;
-        var target = _scrollTarget + _userOffset;
-        _scroll += (target - _scroll) * (1 - MathF.Exp(-dt / 0.14f));
+        // 줄 넘김은 정해진 시간(ScrollMs) 동안 ease-in-out 으로 딱 끝난다.
+        // 예전 지수 감쇠(τ 0.14)는 꼬리가 길어서, 스크롤이 끝난 듯한 뒤에도 나머지 줄이 0.5초쯤 서브픽셀로 기어가며 떨려 보였다
+        var delta = _scrollTarget - _tweenTo;
+        if (MathF.Abs(delta) >= 2) { _tweenFrom = _lineScroll; _tweenTo = _scrollTarget; _tweenAt = now; }
+        else if (delta != 0) { _tweenFrom += delta; _tweenTo += delta; } // 창 크기 바뀜 등 작은 변화는 그대로 따라감
+        var tt = Math.Clamp((now - _tweenAt) / ScrollMs, 0, 1);
+        var ease = tt < 0.5f ? 4 * tt * tt * tt : 1 - MathF.Pow(-2 * tt + 2, 3) / 2;
+        _lineScroll = _tweenFrom + (_tweenTo - _tweenFrom) * ease;
+        // 휠은 따로 부드럽게
+        _wheel += (_userOffset - _wheel) * (1 - MathF.Exp(-dt / 0.1f));
+        if (MathF.Abs(_userOffset - _wheel) < 0.1f) _wheel = _userOffset;
+        _scroll = _lineScroll + _wheel;
         // 줄 상태 전환 440ms (ease) ≈ 시간 상수 0.11초
-        var settled = MathF.Abs(target - _scroll) < 0.3f && (!synced || MathF.Abs(_userOffset) < 0.3f);
+        var settled = tt >= 1 && _wheel == _userOffset && (!synced || MathF.Abs(_userOffset) < 0.3f);
         for (var i = 0; i < _layout.Count && i < _glow.Length; i++)
         {
             var want = i == idx || !synced ? 1f : 0f;
@@ -287,7 +308,7 @@ public sealed class LyricsView : Grid
             if (MathF.Abs(want - _glow[i]) > 0.003f) settled = false;
         }
         _canvas.Invalidate();
-        // 멈춰 있고(또는 시간 없는 가사) 스크롤 · 빛 · 흔들림이 다 끝났으면 쉰다 — 재생 · 마우스 · 휠 · 가사 바뀜에 깬다
+        // 멈춰 있고(또는 시간 없는 가사) 스크롤 · 빛이 다 끝났으면 쉰다 — 재생 · 마우스 · 휠 · 가사 바뀜에 깬다
         if (settled && (!p.IsPlaying || !synced) && now - _currentAt > 6500)
         {
             _sleeping = true;
@@ -337,16 +358,12 @@ public sealed class LyricsView : Grid
 
             var alpha = (0.3f + 0.7f * g) * edge;
             var scale = 0.96f + 0.04f * g;
-            var wobble = 0f;
             var glowAmt = 0f;
             if (isCurrent)
             {
                 var dur = Math.Clamp(LineDuration(lines, i), 600, 6000);
                 var t = (now - _currentAt) / (float)dur;
                 glowAmt = Math.Clamp(1 - t, 0, 1);
-                // lyrics-wobble: 줄 길이의 절반 동안 0 → +1.75 → −1.75 → 0
-                var wt = Math.Clamp(t * 2, 0, 1);
-                wobble = wt < 1 / 3f ? 1.75f * wt * 3 : wt < 2 / 3f ? 1.75f - 3.5f * (wt - 1 / 3f) * 3 : -1.75f + 1.75f * (wt - 2 / 3f) * 3;
             }
             var (on, off) = _text[i];
             if (!(isCurrent || !synced) && off == null)
@@ -362,15 +379,36 @@ public sealed class LyricsView : Grid
             if (glowAmt > 0.01f && Glow.A > 0)
             {
                 // 앨범 색 빛 (text-shadow 0 0 1.5rem, 70%) — 줄 길이 동안 0 으로
-                using var cl = new CanvasCommandList(sender);
-                using (var cds = cl.CreateDrawingSession())
-                    cds.DrawTextLayout(tl, 0, 0, Color.FromArgb((byte)(178 * edge), Glow.R, Glow.G, Glow.B));
-                using var blur = new GaussianBlurEffect { Source = cl, BlurAmount = 12 * glowAmt, BorderMode = EffectBorderMode.Soft };
-                ds.DrawImage(blur, x, y + wobble);
+                // 번진 빛은 줄이 바뀔 때 한 번만 그려 두고, 프레임마다 투명도만 바꾼다 (매 프레임 블러 → 프레임 끊김)
+                var bmp = GlowBitmap(sender, tl);
+                ds.DrawImage(bmp, x - GlowPad, y - GlowPad, bmp.Bounds, glowAmt * edge);
             }
-            ds.DrawTextLayout(tl, x, y + wobble, Colors.White.WithAlpha(alpha));
+            ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
             ds.Transform = oldTransform;
         }
+    }
+
+    private const float GlowPad = 36; // 블러 12 의 번짐(≈3σ)이 잘리지 않을 여백
+
+    private CanvasRenderTarget GlowBitmap(CanvasControl sender, CanvasTextLayout tl)
+    {
+        if (_glowBmp != null && _glowFor == tl && _glowColor == Glow) return _glowBmp;
+        _glowBmp?.Dispose();
+        var b = tl.LayoutBounds;
+        var bmp = new CanvasRenderTarget(sender, (float)b.Right + GlowPad * 2, (float)b.Bottom + GlowPad * 2);
+        using (var cl = new CanvasCommandList(sender))
+        {
+            using (var cds = cl.CreateDrawingSession())
+                cds.DrawTextLayout(tl, GlowPad, GlowPad, Color.FromArgb(178, Glow.R, Glow.G, Glow.B));
+            using var blur = new GaussianBlurEffect { Source = cl, BlurAmount = 12, BorderMode = EffectBorderMode.Soft };
+            using var bds = bmp.CreateDrawingSession();
+            bds.Clear(Colors.Transparent);
+            bds.DrawImage(blur);
+        }
+        _glowBmp = bmp;
+        _glowFor = tl;
+        _glowColor = Glow;
+        return bmp;
     }
 
     private static int LineDuration(List<LyricLine> lines, int i) =>
@@ -400,12 +438,19 @@ public sealed class LyricsSourceBar : Grid
     private readonly StackPanel _dots = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
 
     /// <summary>바깥 칸 — 이 높이를 0 ↔ 84 로 접었다 폈다 한다 (카드는 그 안에서 잘린다)</summary>
-    public Grid Host { get; } = new() { Height = FullHeight, VerticalAlignment = VerticalAlignment.Top };
+    public Grid Host { get; } = new() { Height = 0, VerticalAlignment = VerticalAlignment.Top };
     private const double FullHeight = 84;
     private readonly DispatcherQueueTimer _hideTimer;
-    private bool _pointerIn, _shown = true;
+    private bool _pointerIn, _shown;
 
-    /// <summary>잠깐 보여 주고 3초 뒤 접는다 (가사 탭을 열 때 · 곡 · 출처가 바뀔 때 · 가사 위쪽에 마우스를 올릴 때)</summary>
+    /// <summary>펼쳐져 있으면 접고, 접혀 있으면 펼친다 ('가사' 탭 우클릭)</summary>
+    public void Toggle()
+    {
+        if (_shown) { _hideTimer.Stop(); _shown = false; AnimateHost(0, 0); }
+        else Peek();
+    }
+
+    /// <summary>펼치고 3초 뒤 접는다 (마우스가 카드 위에 있는 동안은 안 접힌다)</summary>
     public void Peek()
     {
         if (!_shown)
@@ -444,6 +489,7 @@ public sealed class LyricsSourceBar : Grid
     public LyricsSourceBar()
     {
         Host.Children.Add(this);
+        Anim.V(this).Opacity = 0; // 처음엔 접힌 채로
         VerticalAlignment = VerticalAlignment.Top;
         _hideTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _hideTimer.Interval = TimeSpan.FromSeconds(3);
@@ -481,7 +527,7 @@ public sealed class LyricsSourceBar : Grid
 
     private void Update()
     {
-        Peek();
+        if (_shown) Peek(); // 펼쳐 둔 동안 출처를 바꾸면 접히는 시간을 다시 센다 (곡이 바뀐다고 펼치지는 않는다)
         var s = LyricsState.Instance;
         var i = IndexOf(s.Source);
         _center.Children.Clear();
