@@ -194,7 +194,6 @@ public sealed class ShelvesView : ScrollPage
         var card = new StackPanel { Spacing = 14, Padding = new Thickness(28) };
         var border = new Border { CornerRadius = new CornerRadius(Theme.RadiusCard), Background = Theme.Glass(0.4), Child = card, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 520, Margin = new Thickness(Left, 32, 0, 0) };
         card.Children.Add(Theme.Text("YouTube Music 로그인", 22, FontWeights.ExtraBold, Theme.OnSurface));
-        card.Children.Add(Theme.Text("한국에서는 로그인해야 YouTube Music 을 쓸 수 있어요. 구글 계정으로 로그인하면 홈 추천 · 검색 · 재생이 열려요.", 15, FontWeights.Normal, Theme.Secondary, 3));
         var btn = new Border { CornerRadius = new CornerRadius(22), Background = Theme.B(Colors.White), Padding = new Thickness(24, 12, 24, 12), HorizontalAlignment = HorizontalAlignment.Left };
         btn.Child = Theme.Text("구글 계정으로 로그인", 15, FontWeights.Bold, Colors.Black);
         Anim.Pressable(btn);

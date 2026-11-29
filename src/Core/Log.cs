@@ -4,8 +4,12 @@ namespace OneMusic.Core;
 public static class Log
 {
     private static readonly object Gate = new();
-    public static string AppDataDir { get; } = IOPath.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneMusic");
+    public static string AppDataDir { get; } =
+#if DEBUG
+        // 개발용: 빈 폴더로 띄우면 로그인 · 기록 없는 상태 (README 스크린샷 등)
+        Environment.GetEnvironmentVariable("ONEMUSIC_DATA") is { Length: > 0 } dev ? dev :
+#endif
+        IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OneMusic");
 
     /// <summary>개발 중(소스 폴더에서 실행)이면 프로젝트 루트 — dev-watch.ps1 이 있는 폴더</summary>
     public static string? DevRoot { get; } = FindDevRoot();
