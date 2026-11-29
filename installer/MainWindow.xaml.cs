@@ -183,7 +183,13 @@ public partial class MainWindow : Window
             if (restart) Launch();
             return 0;
         }
-        catch (Exception ex) { App.Log($"조용한 업데이트 실패: {ex}"); return 1; }
+        catch (Exception ex)
+        {
+            App.Log($"조용한 업데이트 실패: {ex}");
+            // 깔기에 실패해도 앱은 꺼진 채로 두지 않는다 (예전 버전 그대로라도 다시 켬)
+            if (restart && _dir != null) Launch();
+            return 1;
+        }
     }
 
     private void OnInstall(object sender, RoutedEventArgs e)

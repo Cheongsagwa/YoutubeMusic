@@ -19,7 +19,8 @@ public partial class App : Application
         // 앱 안 업데이트: --update --pid <앱> [--restart] — 창 없이 앱이 꺼지길 기다렸다 깔고 끝낸다
         if (e.Args.Contains("--update"))
         {
-            StartupUri = null;
+            // StartupUri = null 은 ArgumentNullException 으로 죽는다 — 2.3.3 까지 앱 안 업데이트가 한 번도 안 깔리던 원인.
+            // 그래서 StartupUri 는 XAML 에서 빼고, 보통 실행일 때만 창을 직접 띄운다
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var i = Array.IndexOf(e.Args, "--pid");
             int? pid = i >= 0 && i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var p) ? p : null;
@@ -33,5 +34,6 @@ public partial class App : Application
             return;
         }
         base.OnStartup(e);
+        new MainWindow().Show();
     }
 }

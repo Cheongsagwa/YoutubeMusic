@@ -1,7 +1,6 @@
 <Application x:Class="OneMusicSetup.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             StartupUri="MainWindow.xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <!-- One UI 다크 색 (OneMusic Theme 과 같은 값) -->
         <SolidColorBrush x:Key="Bg" Color="#17171A" />
