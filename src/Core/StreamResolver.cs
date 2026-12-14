@@ -237,8 +237,12 @@ public sealed class StreamResolver
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception e) { Log.Warn($"빠른 주소 받기 실패 ({videoId}): {e.Message} → yt-dlp"); }
         }
+        // 시작 직후엔 쿠키가 낡아 세션 복구가 도는 경우가 많다 — 낡은 쿠키로 프리미엄을 물으면 'Premium 회원만' 으로 2~3초 버린다.
+        // 복구 중이면 잠깐(2초까지) 기다리고, 그래도 로그아웃 상태면 프리미엄은 건너뛴다
+        if (!useFallback && PremiumReady && Auth.Recovering is { IsCompleted: false } rec)
+            await Task.WhenAny(rec, Task.Delay(2000, ct));
         // 프리미엄: 로그인 쿠키 + web_music 클라이언트로 AAC 256k(141). 안 되면 아래 보통 길(128k)
-        if (!useFallback && PremiumReady)
+        if (!useFallback && PremiumReady && !InnerTube.Instance.LoggedOut && Auth.Recovering is not { IsCompleted: false })
         {
             try
             {
@@ -793,7 +797,7 @@ public sealed class StreamResolver
         var common = $"{what} --no-warnings --no-playlist";
         // 빠른 길: 웹페이지 · 설정 받기를 건너뛰고 방문자 식별값을 직접 넘긴다 (요청 2~3개 줄어듦)
         var visitor = InnerTube.Instance.VisitorData;
-        if (visitor != null && !_skipFastArgs)
+        if (visitor != null && !_skipFastArgs && (Settings.Current.YtDlpFastBroken is not { } broken || broken != YtDlpStamp()))
         {
             try
             {
@@ -804,6 +808,9 @@ public sealed class StreamResolver
             catch (Exception e)
             {
                 _skipFastArgs = true; // 이번 실행 동안은 원래 방식으로
+                // 이 yt-dlp 파일에선 다음 실행에도 건너뛴다 (매번 2~3초 버렸다). yt-dlp 가 바뀌면 다시 시도
+                Settings.Current.YtDlpFastBroken = YtDlpStamp();
+                Settings.Current.SaveSoon();
                 Log.Warn($"yt-dlp 빠른 길 실패 → 원래 방식: {e.Message}");
             }
         }
@@ -811,6 +818,17 @@ public sealed class StreamResolver
     }
 
     private bool _skipFastArgs;
+
+    /// <summary>지금 쓰는 yt-dlp 파일 표시 (크기 · 수정 시각) — 버전을 물으려 실행하지 않아도 업데이트를 알아챈다</summary>
+    private static string? YtDlpStamp()
+    {
+        try
+        {
+            var f = new FileInfo(YtDlpPath);
+            return f.Exists ? $"{f.Length}:{f.LastWriteTimeUtc.Ticks}" : null;
+        }
+        catch { return null; }
+    }
 
     /// <summary>
     /// 짝 영상이 없는 음원의 원본 영상 찾기 — 누가 유튜브 영상 소리를 음원으로 따로 올린 곡(예: 'Main Theme' ← 'Playlist) 오버워치 2026 OWCS KOREA Main Theme').

@@ -109,7 +109,7 @@ public sealed class LoginWindow : Window
     {
         if (_recovering is { IsCompleted: false }) return _recovering;
         if (Environment.TickCount64 - _failedAt < 60_000) return Task.FromResult(false);
-        return _recovering = RunRecover();
+        return Auth.Recovering = _recovering = RunRecover();
     }
 
     private static async Task<bool> RunRecover()

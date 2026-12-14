@@ -18,6 +18,8 @@ public static class Auth
     public static CookieContainer Cookies { get; private set; } = NewJar();
     public static bool IsLoggedIn => Sapisid != null;
     public static event Action? Changed;
+    /// <summary>진행 중인 세션 복구 (LoginWindow.Recover) — 재생 주소를 받기 전에 잠깐 기다릴 수 있게</summary>
+    public static Task<bool>? Recovering { get; set; }
 
     /// <summary>기본 한도는 도메인당 20개 — .youtube.com 쿠키는 25개가 넘어서, 넘치면 오래된 것부터 지워져 __Secure-1PSIDTS 가 빠지고 다음 실행에 로그아웃 취급된다</summary>
     private static CookieContainer NewJar() => new(300, 300, CookieContainer.DefaultCookieLengthLimit);

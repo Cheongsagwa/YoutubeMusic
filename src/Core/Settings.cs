@@ -31,6 +31,8 @@ public sealed class Settings
     public bool PlayOnStart { get; set; } = true;
     /// <summary>들었던 곡 디스크 캐시 상한 (MB, 0 = 끔)</summary>
     public int CacheLimitMB { get; set; } = 2048;
+    /// <summary>yt-dlp 빠른 길(player_skip)이 실패한 yt-dlp 파일 (크기·수정 시각) — 같은 파일이면 다음 실행에도 건너뛴다. 업데이트되면 다시 시도</summary>
+    public string? YtDlpFastBroken { get; set; }
     public int WindowWidth { get; set; }
     public int WindowHeight { get; set; }
 
