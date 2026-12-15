@@ -77,6 +77,7 @@ public sealed class DevBridge
         if (cmd == "nav:library") { _w.SelectTab(2); return "ok"; }
         if (cmd.StartsWith("scroll:")) { _w.ScrollCurrent(double.Parse(cmd[7..])); return "ok"; }
         if (cmd == "webcookies") return await LoginWindow.MeasureProfile();
+        if (cmd == "silent") return await LoginWindow.TestSilent();
         if (cmd == "login") { var lw = new LoginWindow(); lw.Activate(); _ = lw.Result.ContinueWith(t => { if (t.Result) _w.DispatcherQueue.TryEnqueue(() => _w.ReloadAll()); }); return "login window opened"; }
         if (cmd.StartsWith("ytdlp:"))
         {

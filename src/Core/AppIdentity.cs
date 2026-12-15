@@ -35,6 +35,8 @@ public static class AppIdentity
         catch (Exception e) { Log.Warn($"앱 ID 레지스트리 실패: {e.Message}"); }
         // 설치 프로그램으로 깔았으면(install.json) 바로가기는 설치 때 고른 대로 — 앱이 마음대로 만들지 않는다
         if (File.Exists(IOPath.Combine(AppContext.BaseDirectory, "install.json"))) return;
+        // 개발판을 따로 데이터 폴더(ONEMUSIC_DATA)로 띄운 테스트면 만들지 않는다 — 설치판 바로가기를 개발판으로 덮어썼다
+        if (Environment.GetEnvironmentVariable("ONEMUSIC_DATA") is { Length: > 0 }) return;
         // 개발 중 실행 등: 바로가기는 뒤에서 (시작이 늦어지지 않게)
         _ = Task.Run(() => EnsureShortcut(exe, File.Exists(icon) ? icon : exe));
     }

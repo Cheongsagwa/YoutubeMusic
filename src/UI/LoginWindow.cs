@@ -1,4 +1,5 @@
-﻿using Microsoft.Web.WebView2.Core;
+﻿using System.Runtime.InteropServices;
+using Microsoft.Web.WebView2.Core;
 using OneMusic.Core;
 using Windows.Graphics;
 
@@ -127,80 +128,137 @@ public sealed class LoginWindow : Window
         return ok;
     }
 
-    /// <summary>창 없이 숨긴 웹 엔진을 하나 만든다 (보이지 않고 포커스도 가져가지 않는다)</summary>
-    private static async Task<CoreWebView2Controller?> Hidden()
+    /// <summary>
+    /// 숨은 웹 엔진으로 일 하나 — 앱 화면과 떨어진 전용 스레드(자기 메시지 루프 · 숨은 창)에서 돌린다.
+    /// 예전엔 메인 창에 붙여서 화면 스레드에서 돌렸는데, WebView2 가 안에서 꼬이면(잠금을 영영 못 잡음) 앱 화면까지 '응답 없음' 으로 멈췄다 (2.3.5).
+    /// 지금은 그래도 이 스레드만 멈추고, timeoutMs 가 지나면 포기(null)하고 앱은 그대로 간다.
+    /// 쿠키 적용 · 로그인 확인은 부른 쪽에서 한다 (여기선 웹 엔진만 만진다)
+    /// </summary>
+    private static async Task<T?> RunHidden<T>(Func<CoreWebView2, Task<T?>> work, int timeoutMs) where T : class
     {
-        if (App.MainWin is not { } main) return null;
-        var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, IOPath.Combine(Log.AppDataDir, "WebView2"), new CoreWebView2EnvironmentOptions());
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(main);
-        var ctl = await env.CreateCoreWebView2ControllerAsync(CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)hwnd));
-        ctl.IsVisible = false;
-        ctl.CoreWebView2.IsMuted = true;
-        lock (_alive) _alive.Add(ctl);
-        return ctl;
+        var result = new TaskCompletionSource<T?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() => HiddenLoop(work, result)) { IsBackground = true, Name = "숨은 웹 엔진" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (await Task.WhenAny(result.Task, Task.Delay(timeoutMs)) != result.Task)
+        {
+            Log.Warn($"숨은 웹 엔진이 {timeoutMs / 1000}초 동안 답이 없음 → 포기 (앱 화면은 영향 없음)");
+            return null;
+        }
+        return await result.Task;
     }
 
-    /// <summary>닫히기 전까지 숨은 웹 엔진을 붙잡아 둔다 — 중간에 GC 가 래퍼를 걷어 가지 않게</summary>
-    private static readonly List<CoreWebView2Controller> _alive = new();
-
-    /// <summary>
-    /// 숨은 웹 엔진을 안전하게 닫는다.
-    /// 바로 Close 하면 아직 돌아오는 중인 콜백(페이지 이벤트 · 렌더)이 이미 풀린 대상으로 들어와
-    /// coreclr 에서 AccessViolation 으로 앱이 통째로 죽었다 (2.1.12 부터 시작 직후 가끔 튕긴 원인).
-    /// 이벤트를 떼고 · 로딩을 멈추고 · 잠깐 기다려 남은 콜백을 다 받은 뒤에 닫는다
-    /// </summary>
-    private static async void Release(CoreWebView2Controller ctl, Action? detach = null)
+    /// <summary>전용 스레드 본체 — 숨은 창을 만들고, 웹 엔진 일을 하고, 정리한 뒤 메시지 루프를 끝낸다</summary>
+    private static void HiddenLoop<T>(Func<CoreWebView2, Task<T?>> work, TaskCompletionSource<T?> result) where T : class
     {
-        try { detach?.Invoke(); } catch { }
-        try { ctl.CoreWebView2.Stop(); } catch { }
-        try { ctl.CoreWebView2.Navigate("about:blank"); } catch { }
-        await Task.Delay(3000);
-        try { ctl.Close(); } catch (Exception e) { Log.Warn($"웹 엔진 닫기 실패: {e.Message}"); }
-        lock (_alive) _alive.Remove(ctl);
+        Microsoft.UI.Dispatching.DispatcherQueueController? dqc = null;
+        var hwnd = IntPtr.Zero;
+        try
+        {
+            dqc = Microsoft.UI.Dispatching.DispatcherQueueController.CreateOnCurrentThread();
+            // await 뒤에도 이 스레드로 돌아오게 (WebView2 는 만든 스레드에서만 만질 수 있다)
+            SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(dqc.DispatcherQueue));
+            // 웹 엔진을 붙일 숨은 창 — 보이지도, 작업 표시줄에 뜨지도, 포커스를 가져가지도 않는다
+            hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "Static", "", WS_POPUP, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (hwnd == IntPtr.Zero) throw new InvalidOperationException($"숨은 창을 못 만듦 ({Marshal.GetLastWin32Error()})");
+            var target = hwnd;
+            dqc.DispatcherQueue.TryEnqueue(async () =>
+            {
+                CoreWebView2Controller? ctl = null;
+                try
+                {
+                    var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, IOPath.Combine(Log.AppDataDir, "WebView2"), new CoreWebView2EnvironmentOptions());
+                    ctl = await env.CreateCoreWebView2ControllerAsync(CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)target));
+                    ctl.IsVisible = false;
+                    ctl.CoreWebView2.IsMuted = true;
+                    result.TrySetResult(await work(ctl.CoreWebView2));
+                }
+                catch (Exception e) { result.TrySetException(e); }
+                finally
+                {
+                    // 바로 Close 하면 아직 돌아오는 콜백이 이미 풀린 대상으로 들어와 프로세스가 죽었다 (2.1.12) —
+                    // 로딩을 멈추고 · 빈 페이지로 보내고 · 잠깐 기다려 남은 콜백을 다 받은 뒤에 닫는다
+                    if (ctl != null)
+                    {
+                        try { ctl.CoreWebView2.Stop(); } catch { }
+                        try { ctl.CoreWebView2.Navigate("about:blank"); } catch { }
+                        await Task.Delay(3000);
+                        try { ctl.Close(); } catch (Exception e) { Log.Warn($"웹 엔진 닫기 실패: {e.Message}"); }
+                    }
+                    PostQuitMessage(0);
+                }
+            });
+            while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessageW(ref msg);
+            }
+        }
+        catch (Exception e) { result.TrySetException(e); }
+        finally
+        {
+            if (hwnd != IntPtr.Zero) DestroyWindow(hwnd);
+            try { dqc?.ShutdownQueue(); } catch { }
+        }
+    }
+
+    private const uint WS_POPUP = 0x80000000;
+    private const uint WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WS_EX_NOACTIVATE = 0x08000000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG { public IntPtr hwnd; public uint message; public UIntPtr wParam; public IntPtr lParam; public uint time; public int x, y; }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int GetMessageW(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] private static extern IntPtr DispatchMessageW(ref MSG msg);
+    [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);
+
+    /// <summary>개발용: 세션 복구 전체(남은 쿠키 → 페이지 열기)를 돌려 본다 — 로그인 안 된 개발 폴더에선 쿠키를 안 바꾸고 false</summary>
+    internal static async Task<string> TestSilent()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ok = await Silent();
+        return $"silent {ok} {sw.ElapsedMilliseconds} ms";
     }
 
     /// <summary>개발용: 웹 엔진 프로필에서 쿠키를 꺼내는 데 걸리는 시간만 잰다 (앱 쿠키는 안 바꾼다)</summary>
     internal static async Task<string> MeasureProfile()
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var ctl = await Hidden();
-        if (ctl == null) return "no window";
-        try
-        {
-            var made = sw.ElapsedMilliseconds;
-            var list = await Cookies(ctl.CoreWebView2);
-            return $"engine {made} ms, cookies {sw.ElapsedMilliseconds} ms, logged-in cookies {(list == null ? "none" : list.Count.ToString())}";
-        }
-        finally { Release(ctl); }
+        var list = await RunHidden(Cookies, 15_000);
+        return $"cookies {sw.ElapsedMilliseconds} ms, logged-in cookies {(list == null ? "none" : list.Count.ToString())}";
     }
 
     /// <summary>
     /// 로그인 창이 쓰던 웹 엔진 프로필에서 쿠키를 받아 세션을 살린다 — 살렸으면 true.
     /// ① 프로필에 남은 쿠키가 아직 살아 있으면 그걸로 끝 (페이지를 안 열어서 1~2초)
-    /// ② 그것도 낡았으면 YouTube Music 을 한 번 열어 새로 받는다 (10~20초 — 예전엔 늘 이 길로 가서 그동안 홈이 비어 있었다)
+    /// ② 그것도 낡았으면 YouTube Music 을 한 번 열어 새로 받는다 (10~20초 — 그동안에도 앱 화면은 멈추지 않는다)
     /// </summary>
     private static async Task<bool> Silent()
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        CoreWebView2Controller? ctl = null;
-        Windows.Foundation.TypedEventHandler<CoreWebView2, CoreWebView2DOMContentLoadedEventArgs>? onLoaded = null;
         try
         {
-            ctl = await Hidden();
-            if (ctl == null) return false;
-            if (await Cookies(ctl.CoreWebView2) is { } saved)
+            if (await RunHidden(Cookies, 15_000) is { } saved)
             {
                 Auth.SetCookies(saved);
                 if (await InnerTube.Instance.SignedIn()) { Log.Info($"세션 복구: 웹 엔진에 남은 쿠키로 {sw.ElapsedMilliseconds} ms"); return true; }
             }
-            var loaded = new TaskCompletionSource();
-            onLoaded = (_, _) => loaded.TrySetResult();
-            ctl.CoreWebView2.DOMContentLoaded += onLoaded;
-            ctl.CoreWebView2.Navigate("https://music.youtube.com/");
-            await Task.WhenAny(loaded.Task, Task.Delay(15000));
+            var list = await RunHidden(async web =>
+            {
+                var loaded = new TaskCompletionSource();
+                web.DOMContentLoaded += (_, _) => loaded.TrySetResult();
+                web.Navigate("https://music.youtube.com/");
+                await Task.WhenAny(loaded.Task, Task.Delay(15000));
+                if (!(web.Source ?? "").StartsWith("https://music.youtube.com")) return null;
+                return await Cookies(web);
+            }, 40_000);
             Log.Info($"웹 엔진: 페이지 끝 {sw.ElapsedMilliseconds} ms");
-            if (!(ctl.CoreWebView2.Source ?? "").StartsWith("https://music.youtube.com")) return false;
-            if (await Cookies(ctl.CoreWebView2) is not { } list) return false;
+            if (list == null) return false;
             Auth.SetCookies(list);
             return await InnerTube.Instance.SignedIn();
         }
@@ -208,14 +266,6 @@ public sealed class LoginWindow : Window
         {
             Log.Warn($"세션 복구 실패: {e.Message}");
             return false;
-        }
-        finally
-        {
-            if (ctl != null)
-            {
-                var c = ctl; var h = onLoaded;
-                Release(c, h == null ? null : () => c.CoreWebView2.DOMContentLoaded -= h);
-            }
         }
     }
 }
