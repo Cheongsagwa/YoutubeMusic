@@ -19,7 +19,7 @@ public sealed class InnerTube
     public static InnerTube Instance { get; } = new();
 
     private HttpClient _http = Create();
-    private CookieContainer? _jar;
+    private CookieContainer? _jar = Auth.Cookies;
 
     private static HttpClient Create()
     {
@@ -56,7 +56,8 @@ public sealed class InnerTube
     }
 
     /// <summary>쿠키는 있는데 마지막 응답이 로그아웃 상태였다 — 세션이 풀렸다는 뜻</summary>
-    public bool LoggedOut { get; private set; }
+    private volatile bool _loggedOut;
+    public bool LoggedOut => _loggedOut;
 
     private string? _visitorData;
     /// <summary>방문자 식별값 — 재생 주소 요청(StreamResolver)도 같이 보내야 '로그인 필요'로 막히지 않는다</summary>
@@ -97,21 +98,25 @@ public sealed class InnerTube
             req.Headers.TryAddWithoutValidation("X-Goog-AuthUser", "0");
         }
 
-        using var res = await Http.SendAsync(req, ct);
-        var text = await res.Content.ReadAsStringAsync(ct);
+        var http = Http;
+        using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
+        var utf8 = await res.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
         {
-            Log.Warn($"InnerTube {endpoint} HTTP {(int)res.StatusCode}: {text[..Math.Min(300, text.Length)]}");
+            Log.Warn($"InnerTube {endpoint} HTTP {(int)res.StatusCode}: {Encoding.UTF8.GetString(utf8, 0, Math.Min(300, utf8.Length))}");
             return null;
         }
         if (Log.DevRoot != null)
         {
             // 개발 중엔 마지막 응답을 남겨 두고 구조를 확인한다
-            try { File.WriteAllText(IOPath.Combine(Log.DevRoot, ".dev", $"last-{(web ? "web-" : "")}{endpoint.Split('?')[0].Replace('/', '_')}.json"), text); } catch { }
+            try { File.WriteAllBytes(IOPath.Combine(Log.DevRoot, ".dev", $"last-{(web ? "web-" : "")}{endpoint.Split('?')[0].Replace('/', '_')}.json"), utf8); } catch { }
         }
-        var json = JsonNode.Parse(text);
-        if (!web) LoggedOut = auth != null && text.Contains("\"key\":\"logged_in\",\"value\":\"0\"");
-        if (!web) _visitorData ??= json.P("responseContext", "visitorData").Str();
+        var json = JsonNode.Parse(utf8);
+        if (!web && http == _http && _jar == Auth.Cookies)
+        {
+            _loggedOut = auth != null && utf8.AsSpan().IndexOf("\"key\":\"logged_in\",\"value\":\"0\""u8) >= 0;
+            if (_visitorData == null) Interlocked.CompareExchange(ref _visitorData, json.P("responseContext", "visitorData").Str(), null);
+        }
         return json;
     }
 
@@ -177,7 +182,7 @@ public sealed class InnerTube
     {
         var body = new JsonObject { ["query"] = query };
         if (@params != null) body["params"] = @params;
-        var json = await Post("search", body, ct);
+        var json = await Post("search", body, ct).ConfigureAwait(false);
         var chips = json.FindAll("chipCloudChipRenderer").Select(c => new Chip(
             c.P("text").Text(), null,
             c.P("navigationEndpoint", "searchEndpoint", "params").Str(),
@@ -593,7 +598,7 @@ public sealed class InnerTube
     {
         var body = new JsonObject { ["browseId"] = browseId ?? "FEmusic_home" };
         if (@params != null) body["params"] = @params;
-        var json = await Post("browse", body, ct);
+        var json = await Post("browse", body, ct).ConfigureAwait(false);
         var chips = json.FindAll("chipCloudChipRenderer").Select(c => new Chip(
             c.P("text").Text(),
             c.P("navigationEndpoint", "browseEndpoint", "browseId").Str(),
@@ -626,7 +631,7 @@ public sealed class InnerTube
     /// <summary>홈을 끝까지 내리면 이어지는 셸프들 (YT Music 홈은 6개쯤씩 나눠서 준다)</summary>
     public async Task<HomeData> HomeMore(string token, CancellationToken ct = default)
     {
-        var json = await Post($"browse?ctoken={Uri.EscapeDataString(token)}&continuation={Uri.EscapeDataString(token)}&type=next", new JsonObject(), ct);
+        var json = await Post($"browse?ctoken={Uri.EscapeDataString(token)}&continuation={Uri.EscapeDataString(token)}&type=next", new JsonObject(), ct).ConfigureAwait(false);
         return new HomeData(new(), ParseShelves(json), NextToken(json));
     }
 
@@ -637,7 +642,7 @@ public sealed class InnerTube
     /// <summary>화면(홈 · 둘러보기 · 보관함 · 관련 항목) 응답에서 셸프들을 뽑는다</summary>
     public async Task<List<Shelf>> BrowseShelves(string browseId, CancellationToken ct = default)
     {
-        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct);
+        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct).ConfigureAwait(false);
         return ParseShelves(json);
     }
 
@@ -731,7 +736,7 @@ public sealed class InnerTube
         if (videoId != null) body["videoId"] = videoId;
         body["playlistId"] = playlistId ?? (videoId != null ? "RDAMVM" + videoId : null);
         if (@params != null) body["params"] = @params;
-        var json = await Post("next", body, ct);
+        var json = await Post("next", body, ct).ConfigureAwait(false);
         if (videoId != null) RememberLike(videoId, json);
         return ParseQueue(json);
     }
@@ -821,7 +826,7 @@ public sealed class InnerTube
     /// <summary>앨범 · 플레이리스트 · 아티스트 페이지의 곡들</summary>
     public async Task<List<Track>> BrowseTracks(string browseId, CancellationToken ct = default)
     {
-        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct);
+        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct).ConfigureAwait(false);
         var albumThumb = json.P("header").BestThumb() ?? json.P("contents").FindFirst("musicResponsiveHeaderRenderer").BestThumb();
         var list = json.FindAll("musicResponsiveListItemRenderer").Select(ParseResponsive).OfType<Track>()
             .DistinctBy(t => t.VideoId).ToList();
@@ -834,7 +839,7 @@ public sealed class InnerTube
     /// <summary>앨범 · 플레이리스트 · 아티스트 상세 화면 (머리 + 곡 목록 + 아래 셸프들)</summary>
     public async Task<PageData> BrowsePage(string browseId, CancellationToken ct = default)
     {
-        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct);
+        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct).ConfigureAwait(false);
         var artistHeader = json.FindFirst("musicImmersiveHeaderRenderer") ?? json.FindFirst("musicVisualHeaderRenderer");
         var header = artistHeader ?? json.FindFirst("musicResponsiveHeaderRenderer") ?? json.FindFirst("musicDetailHeaderRenderer");
         var kind = artistHeader != null || browseId.StartsWith("UC") ? PageKind.Artist

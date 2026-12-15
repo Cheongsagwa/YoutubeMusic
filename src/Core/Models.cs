@@ -247,7 +247,9 @@ public sealed class SessionState
     {
         try
         {
-            return File.Exists(FilePath) ? System.Text.Json.JsonSerializer.Deserialize<SessionState>(File.ReadAllText(FilePath)) : null;
+            if (!File.Exists(FilePath)) return null;
+            using var file = File.OpenRead(FilePath);
+            return System.Text.Json.JsonSerializer.Deserialize<SessionState>(file);
         }
         catch (Exception e)
         {
@@ -256,9 +258,30 @@ public sealed class SessionState
         }
     }
 
-    public void Save()
+    private static readonly object SaveLock = new();
+    private static int _revision;
+
+    public void SaveInBackground()
     {
-        try { File.WriteAllText(FilePath, System.Text.Json.JsonSerializer.Serialize(this)); }
-        catch (Exception e) { Log.Warn($"이어 듣기 저장 실패: {e.Message}"); }
+        var revision = Interlocked.Increment(ref _revision);
+        _ = Task.Run(() => SaveIfCurrent(revision));
+    }
+
+    // 종료 직전의 동기 저장이 항상 마지막에 남아야 한다.
+    public void Save() => SaveIfCurrent(Interlocked.Increment(ref _revision));
+
+    private void SaveIfCurrent(int revision)
+    {
+        lock (SaveLock)
+        {
+            if (revision != Volatile.Read(ref _revision)) return;
+            try
+            {
+                var tmp = FilePath + ".tmp";
+                using (var file = File.Create(tmp)) System.Text.Json.JsonSerializer.Serialize(file, this);
+                File.Move(tmp, FilePath, true);
+            }
+            catch (Exception e) { Log.Warn($"이어 듣기 저장 실패: {e.Message}"); }
+        }
     }
 }

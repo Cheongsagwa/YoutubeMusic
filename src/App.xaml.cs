@@ -6,9 +6,11 @@ namespace OneMusic;
 public partial class App : Application
 {
     public static MainWindow? MainWin { get; private set; }
+    internal static readonly System.Diagnostics.Stopwatch Startup = new();
 
     public App()
     {
+        Startup.Start();
         // 작업 표시줄 미디어 창 · 알림에 '알 수 없는 앱' 대신 YouTube Music + 아이콘 (창을 만들기 전에)
         AppIdentity.Apply();
         InitializeComponent();
@@ -26,19 +28,29 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // 창을 만드는 동안 설정과 긴 대기열을 읽어 둔다. UI 객체는 만들지 않는다.
+        var session = Task.Run(() => Settings.Current.ResumeSession ? SessionState.Load() : null);
         Log.Info("앱 시작");
         // yt-dlp 에 잠깐 넘기는 쿠키 파일 — 앱이 죽으면 finally 가 못 돌아서 평문으로 남는다
         foreach (var f in Directory.EnumerateFiles(Log.AppDataDir, "yt-cookies-*.txt"))
             try { File.Delete(f); } catch { }
         await Auth.Load();
-        // 개발판은 설치판과 같은 세션을 쓴다 — 둘이 따로 갱신하면 세션이 깨진다
+        // 첫 홈 요청을 창 구성과 겹친다. 로그인 정보가 바뀌면 새 요청을 쓴다.
+        var home = Auth.IsLoggedIn ? InnerTube.Instance.Home() : null;
 #if !DEBUG
         _ = Auth.KeepAlive();
 #endif
-        StreamResolver.Instance.WarmUp();
-        UI.Notifier.Register();
-        MainWin = new MainWindow();
+        if (Auth.IsLoggedIn) _ = Task.Run(() => StreamResolver.Instance.WarmUp());
+        MainWin = new MainWindow(session, home);
+        CompositionTarget.Rendering += FirstRender;
         MainWin.Activate();
+    }
+
+    private static void FirstRender(object? sender, object args)
+    {
+        CompositionTarget.Rendering -= FirstRender;
+        Log.Info($"성능: App 생성 → 첫 렌더링 {Startup.ElapsedMilliseconds} ms");
+        MainWin?.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, UI.Notifier.Register);
     }
 
     /// <summary>

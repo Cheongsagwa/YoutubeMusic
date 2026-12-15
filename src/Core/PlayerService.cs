@@ -187,13 +187,17 @@ public sealed class PlayerService
     /// 먼저 YT 에 그 곡의 공식 짝(뮤직비디오)을 묻고, YT 도 모르는 곡(누가 영상 소리를 음원으로 올린 곡)만 유튜브 검색.
     /// 찾으면 동영상 버튼이 켜지고, 이미 동영상 모드였으면 그 영상으로 다시 연다
     /// </summary>
-    private async void AutoLink(Track t)
+    private async void AutoLink(Track t, Task<QueueData>? radio)
     {
         if (IsVideo(t) || t.CounterpartId != null || VideoLinks.Known(t.VideoId) || !_autoLinkTried.Add(t.VideoId)) return;
         try
         {
             string? pair = null;
-            try { pair = await InnerTube.Instance.Counterpart(t.VideoId); }
+            try
+            {
+                pair = radio == null ? await InnerTube.Instance.Counterpart(t.VideoId)
+                    : (await radio).Tracks.FirstOrDefault(row => row.VideoId == t.VideoId)?.CounterpartId;
+            }
             catch (Exception e) { Log.Warn($"공식 짝 묻기 실패 ({t.Title}): {e.Message}"); }
             if (pair != null)
             {
@@ -275,6 +279,7 @@ public sealed class PlayerService
         VideoChanged?.Invoke();
         if (!VideoMode) return;
         _resumeAt = Position;
+        _playRequest = Environment.TickCount64;
         _loadCts?.Cancel();
         var cts = _loadCts = new CancellationTokenSource();
         Loading = true;
@@ -294,6 +299,7 @@ public sealed class PlayerService
         var wanted = on ? VideoIdFor(t) != null : PlayingVideo;
         if (!wanted) return;
         _resumeAt = Position;
+        _playRequest = Environment.TickCount64;
         _loadCts?.Cancel();
         var cts = _loadCts = new CancellationTokenSource();
         Loading = true;
@@ -310,6 +316,8 @@ public sealed class PlayerService
     /// <summary>재생이 시작되면 시청 기록으로 보낼 영상 ID (보내면 비운다)</summary>
     private string? _reportPending, _playedId;
 
+    private long _playRequest, _pendingStart;
+
     public PlayerService(DispatcherQueue ui)
     {
         Instance = this;
@@ -322,6 +330,11 @@ public sealed class PlayerService
             if (_reportPending is { } id && IsPlaying)
             {
                 _reportPending = null;
+                if (_pendingStart != 0)
+                {
+                    Log.Info($"성능: 곡 로드 → Playing {Environment.TickCount64 - _pendingStart} ms");
+                    _pendingStart = 0;
+                }
                 _ = InnerTube.Instance.ReportPlayback(id);
             }
             StateChanged?.Invoke();
@@ -439,7 +452,7 @@ public sealed class PlayerService
 
     /// <summary>
     /// 곡의 소리 크기로 배율을 정한다 (+12 ~ -12 dB). 재생기가 이 곡으로 넘어간 뒤에 불러야 한다 — 먼저 부르면 앞 곡 소리가 바뀐다.
-    /// 아직 못 받았으면 0 dB 로 시작하고, 늦게 오면 그때 맞춘다
+    /// 아직 못 받았으면 들었던 곡의 중앙값으로 시작하고, 늦게 오면 그때 맞춘다
     /// </summary>
     private void ApplyGain(string videoId, Task<double?> loudness)
     {
@@ -499,11 +512,13 @@ public sealed class PlayerService
         var version = ++_autoVersion;
         AutoLoading = true;
         QueueChanged?.Invoke();
-        await Load();
+        // 라디오와 짝 영상은 같은 next 응답이다. 음원을 여는 동안 한 번만 받는다.
+        var radio = InnerTube.Instance.GetQueue(t.VideoId, null);
+        await Load(radio);
         try
         {
             // YT Music 처럼: 고른 곡 하나 + 그 곡의 라디오가 '자동재생' 구간
-            var data = await InnerTube.Instance.GetQueue(t.VideoId, null);
+            var data = await radio;
             if (version != _autoVersion) return; // 그 사이 다른 곡을 틀었음
             QueueTitle = data.Title;
             RelatedBrowseId = data.RelatedBrowseId;
@@ -679,6 +694,8 @@ public sealed class PlayerService
         _loadCts?.Cancel();
         _mp.Pause();
         _mp.Source = null;
+        _gainFor = _reportPending = null;
+        _pendingStart = 0;
         Queue = new();
         Index = -1;
         AutoStart = 0;
@@ -803,23 +820,26 @@ public sealed class PlayerService
 
     // ───────────────────────── 내부 ─────────────────────────
 
-    private async Task Load()
+    private async Task Load(Task<QueueData>? radio = null)
     {
         var t = Current;
         if (t == null) return;
+        _playRequest = Environment.TickCount64;
         MaybePage();
         _loadCts?.Cancel();
         var cts = _loadCts = new CancellationTokenSource();
         _triedFallback = false;
         Loading = true;
+        // 앨범아트와 가사 UI를 갱신하는 동안 오디오도 먼저 준비한다.
+        if (!VideoMode) StreamResolver.Instance.Prefetch(t.VideoId);
         TrackChanged?.Invoke();
         StateChanged?.Invoke();
-        await Open(t, false, cts.Token);
+        await Open(t, false, cts.Token, radio: radio);
     }
 
-    private async Task Open(Track t, bool fallback, CancellationToken ct, bool play = true)
+    private async Task Open(Track t, bool fallback, CancellationToken ct, bool play = true, Task<QueueData>? radio = null)
     {
-        if (!fallback) AutoLink(t);
+        if (!fallback) AutoLink(t, radio);
         var vid = VideoMode && !fallback ? VideoIdFor(t) : null;
         // 소리 크기는 스트림을 받는 동안 같이 받는다 (영상이면 영상 쪽 소리)
         var gainId = vid ?? t.VideoId;
@@ -856,10 +876,12 @@ public sealed class PlayerService
             SetDisplay(item, t);
             // 표시를 먼저 깔고 나서 영상 정보로 덮는다 (거꾸로면 원래 곡 정보가 작업 표시줄에 남는다)
             ShowAs(t.VideoId, vid);
-            if (gain != null) await Task.WhenAny(gain, Task.Delay(1500));
             if (ct.IsCancellationRequested) return;
             _mp.Source = item;
+            _pendingStart = play ? _playRequest : 0;
             _reportPending = _playedId = vid ?? t.VideoId;
+            // 음량 서버가 느려도 재생은 바로 시작한다. 이전 곡에는 적용하지 않는다.
+            _gainFor = null;
             if (gain != null) ApplyGain(gainId, gain);
             if (play) _mp.Play();
             else { Loading = false; StateChanged?.Invoke(); }
@@ -887,7 +909,7 @@ public sealed class PlayerService
             if (!fallback && !ct.IsCancellationRequested)
             {
                 _triedFallback = true;
-                await Open(t, true, ct);
+                await Open(t, true, ct, play);
             }
             else
             {
@@ -966,7 +988,7 @@ public sealed class PlayerService
         AutoStart = Math.Max(0, AutoStart - start),
         Radio = Radio,
         ShowAutoplayToggle = ShowAutoplayToggle,
-        AutoChips = AutoChips,
+        AutoChips = AutoChips.ToList(),
         QueueTitle = QueueTitle,
         RelatedBrowseId = RelatedBrowseId,
     };
@@ -975,6 +997,7 @@ public sealed class PlayerService
     public async void Restore(SessionState s, bool play = false)
     {
         if (s.Queue.Count == 0 || s.Index < 0 || s.Index >= s.Queue.Count) return;
+        _playRequest = Environment.TickCount64;
         Queue = s.Queue;
         Index = s.Index;
         AutoStart = Math.Min(s.AutoStart, Queue.Count);
@@ -983,6 +1006,7 @@ public sealed class PlayerService
         AutoChips = s.AutoChips ?? new();
         QueueTitle = s.QueueTitle;
         RelatedBrowseId = s.RelatedBrowseId;
+        if (!VideoMode) StreamResolver.Instance.Prefetch(Queue[Index].VideoId);
         QueueChanged?.Invoke();
         TrackChanged?.Invoke();
         if (AutoChips.Count == 0) _ = RefetchChips();

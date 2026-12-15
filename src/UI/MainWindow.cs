@@ -18,7 +18,9 @@ public sealed class MainWindow : Window
     public ShelvesView Explore { get; private set; } = null!;
     public ShelvesView Library { get; private set; } = null!;
     public SearchView Search { get; private set; } = null!;
-    public PlayerView PlayerPage { get; private set; } = null!;
+    private PlayerView? _playerPage;
+    public PlayerView PlayerPage => _playerPage ??= CreatePlayerPage();
+    private bool PlayerOpen => _playerPage?.IsOpen == true;
     public FloatingBar Bar { get; private set; } = null!;
     /// <summary>열어 둔 상세 화면들 (맨 뒤가 지금 화면) + 그 밑에 깔린 탭 · 검색 화면</summary>
     private readonly List<DetailView> _details = new();
@@ -71,7 +73,7 @@ public sealed class MainWindow : Window
         AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - w) / 2, work.Y + (work.Height - h) / 2, w, h));
     }
 
-    public MainWindow()
+    public MainWindow(Task<SessionState?> session, Task<HomeData>? home)
     {
         Title = AppIdentity.Name;
         Player = new PlayerService(DispatcherQueue.GetForCurrentThread());
@@ -97,7 +99,8 @@ public sealed class MainWindow : Window
             Settings.Current.Save();
             App.SaveSession();
             // 이어 듣기: 지금 목록 · 위치를 남긴다
-            if (Settings.Current.ResumeSession) Player.Snapshot().Save();
+            if (Settings.Current.ResumeSession && _startupHandled) Player.Snapshot().Save();
+            _startupHandled = true;
             Notifier.Unregister();
             TaskbarButtons.RemoveTray();
             TrayMenu.Close();
@@ -115,7 +118,7 @@ public sealed class MainWindow : Window
             if (e.DidPresenterChange || e.DidSizeChange)
                 if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) MemoryTrim.Now();
         };
-        Build();
+        Build(session, home);
         LyricsState.Instance.Load(null);
         Player.TrackChanged += OnTrack;
         // 작업 표시줄 미리보기의 이전 · 재생 · 다음 (pear taskbar-mediacontrol)
@@ -125,7 +128,20 @@ public sealed class MainWindow : Window
         if (Log.DevRoot != null) _dev = new DevBridge(this);
     }
 
-    private void Build()
+    private bool _startupHandled;
+
+    private PlayerView CreatePlayerPage()
+    {
+        var page = new PlayerView();
+        Grid.SetRow(page, 1);
+        Grid.SetRowSpan(page, 2);
+        Grid.SetColumnSpan(page, 2);
+        Canvas.SetZIndex(page, 5);
+        _layoutGrid.Children.Add(page);
+        return page;
+    }
+
+    private void Build(Task<SessionState?> session, Task<HomeData>? home)
     {
         Root.Background = Theme.B(Theme.Bg);
         Root.RequestedTheme = ElementTheme.Dark;
@@ -244,14 +260,6 @@ public sealed class MainWindow : Window
         menu.Click += ToggleGuide;
         _layoutGrid = layout;
 
-        // 재생 화면 (상단 바 · 레일까지 덮음)
-        PlayerPage = new PlayerView();
-        Grid.SetRow(PlayerPage, 1);
-        Grid.SetRowSpan(PlayerPage, 2);
-        Grid.SetColumnSpan(PlayerPage, 2);
-        Canvas.SetZIndex(PlayerPage, 5);
-        layout.Children.Add(PlayerPage);
-
         // 떠 있는 재생 바
         Bar = new FloatingBar
         {
@@ -270,28 +278,36 @@ public sealed class MainWindow : Window
         OneDialog.Attach(Root);
 
         Content = Root;
-        Root.Loaded += (_, _) =>
+        Root.Loaded += OnLoaded;
+        async void OnLoaded(object sender, RoutedEventArgs args)
         {
-            Home.LoadOnce();
+            Root.Loaded -= OnLoaded;
+            Home.LoadOnce(home);
+            home = null;
             if (Settings.Current.GuideOpen) ToggleGuide();
             // 지난번에 고른 출력 장치
             if (Settings.Current.AudioDevice is { } dev) _ = Player.SetOutput(dev);
             // 이어 듣기: 지난번 목록 · 위치 (멈춘 채로)
-            if (Settings.Current.ResumeSession && SessionState.Load() is { } session) Player.Restore(session, Settings.Current.PlayOnStart);
+            if (!session.IsCompleted && Player.Current == null) ShowBar(false);
+            var saved = await session;
+            // 디스크가 느린 사이에 직접 선택한 곡을 덮어쓰지 않는다.
+            if (_startupHandled) return;
+            _startupHandled = true;
+            if (Settings.Current.ResumeSession && saved != null) Player.Restore(saved, Settings.Current.PlayOnStart);
             if (Player.Current == null) ShowBar(false);
-        };
+        }
         // 단축키 — 목록 · 스크롤이 키를 먼저 써도(handled) 받도록
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
             _tabPressed = e.Key == Windows.System.VirtualKey.Tab;
             if (e.Key != Windows.System.VirtualKey.Escape && !OneDialog.IsOpen && Shortcuts.Handle(this, e)) { e.Handled = true; return; }
             if (e.Key != Windows.System.VirtualKey.Escape) return;
-            if (PlayerPage.IsFullScreen) { PlayerPage.ToggleFullScreen(); e.Handled = true; return; }
+            if (_playerPage is { IsFullScreen: true } page) { page.ToggleFullScreen(); e.Handled = true; return; }
             // 대화상자는 입력 칸에서 Esc 를 눌러도 닫는다
             if (OneDialog.IsOpen) { OneDialog.Cancel(); e.Handled = true; return; }
             if (e.Handled) return;
             if (OneMenu.IsOpen) OneMenu.CloseAll();
-            else if (PlayerPage.IsOpen) ClosePlayer();
+            else if (PlayerOpen) ClosePlayer();
             else if (e.OriginalSource is not TextBox) Back();
         }), true);
         // 마우스 뒤로 · 앞으로 버튼
@@ -300,7 +316,7 @@ public sealed class MainWindow : Window
             var pt = e.GetCurrentPoint(Root).Properties;
             if (pt.IsXButton2Pressed) Forward();
             else if (!pt.IsXButton1Pressed) return;
-            else if (PlayerPage.IsOpen) ClosePlayer();
+            else if (PlayerOpen) ClosePlayer();
             else Back();
             e.Handled = true;
         }), true);
@@ -404,7 +420,7 @@ public sealed class MainWindow : Window
     {
         var views = new ShelvesView[] { Home, Explore, Library };
         // 이미 보고 있는 탭을 다시 누르면 맨 위로
-        if (_details.Count == 0 && !PlayerPage.IsOpen && Search.Visibility != Visibility.Visible && views[i].Visibility == Visibility.Visible)
+        if (_details.Count == 0 && !PlayerOpen && Search.Visibility != Visibility.Visible && views[i].Visibility == Visibility.Visible)
         {
             views[i].ScrollToTop();
             return;
@@ -609,7 +625,7 @@ public sealed class MainWindow : Window
     {
         if (on == _navGlassOn) return;
         _navGlassOn = on;
-        if (!PlayerPage.IsOpen) Anim.Opacity(_navGlass, on ? 1 : 0, Anim.Medium);
+        if (!PlayerOpen) Anim.Opacity(_navGlass, on ? 1 : 0, Anim.Medium);
     }
 
     private void SyncNavGlass()
@@ -630,6 +646,7 @@ public sealed class MainWindow : Window
     public void ReloadAll()
     {
         InnerTube.Instance.ForgetAccount();
+        if (Auth.IsLoggedIn) _ = Task.Run(() => StreamResolver.Instance.WarmUp());
         LoadAvatar();
         if (_guideOpen) LoadGuideLists();
         else _guideLists.Children.Clear();
@@ -768,7 +785,7 @@ public sealed class MainWindow : Window
 
     public void TogglePlayer()
     {
-        if (PlayerPage.IsOpen) ClosePlayer();
+        if (PlayerOpen) ClosePlayer();
         else OpenPlayer();
     }
 
@@ -789,7 +806,7 @@ public sealed class MainWindow : Window
 
     public void ClosePlayer()
     {
-        if (!PlayerPage.IsOpen) return;
+        if (!PlayerOpen) return;
         PlayerPage.Close();
         Anim.Opacity(_wash, 0, Anim.Medium);
         Anim.Opacity(_playerWash, 0, Anim.Medium);
@@ -1014,6 +1031,7 @@ public sealed class MainWindow : Window
 
     private async void OnTrack()
     {
+        _startupHandled = true;
         var t = Player.Current;
         LyricsState.Instance.Load(t);
         ShowBar(t != null);
@@ -1023,7 +1041,7 @@ public sealed class MainWindow : Window
             _notifiedFor = t.VideoId;
             Notifier.TrackChanged(t, IsActiveWindow);
             // 곡이 바뀔 때마다 이어 듣기 상태를 남긴다 — 창을 닫지 않고 끝나도(강제 종료 · 꺼짐) 다음에 이 곡부터
-            if (Settings.Current.ResumeSession) Player.Snapshot().Save();
+            if (Settings.Current.ResumeSession) Player.Snapshot().SaveInBackground();
         }
         // 다음 곡 아트를 미리 받아 둔다 (재생 바 · 재생 화면 · 앰비언트 빛 크기 모두) → 곡이 바뀌면 바로 보이게
         if (Player.Index + 1 < Player.Queue.Count)

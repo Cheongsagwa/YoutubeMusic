@@ -66,6 +66,7 @@ public sealed class SearchDropdown
     private void AddRow(Grid row, object tag, ref int delay)
     {
         var idx = _rows.Count;
+        if (tag is SearchItem { Track: { } track }) StreamResolver.HoverPrefetch(row, () => IsOpen ? track.VideoId : null);
         _rows.Add((row, tag));
         _list.Children.Add(row);
         Anim.Drop(row, delay);

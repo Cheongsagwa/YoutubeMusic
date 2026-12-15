@@ -145,11 +145,6 @@ public sealed class ShelvesView : ScrollPage
             Offline.Instance.Changed += () => DispatcherQueue.TryEnqueue(() => { if (_libTab == OfflineTab && _loaded) Reload(); });
         }
         Body.Padding = new Thickness(0, 0, 0, 0);
-        // 끝 가까이 내리면 다음 셸프들을 이어서 (YT Music 홈은 몇 개씩 나눠 준다)
-        Scroller.ViewChanged += (_, _) =>
-        {
-            if (Scroller.VerticalOffset > Scroller.ScrollableHeight - 900) LoadMore();
-        };
     }
 
     private async void LoadMore()
@@ -162,25 +157,45 @@ public sealed class ShelvesView : ScrollPage
         {
             var data = await InnerTube.Instance.HomeMore(token);
             if (gen != _gen) return;
-            _more = data.Continuation;
-            var at = Body.Children.IndexOf(_bottom);
-            var delay = 0;
-            foreach (var s in data.Shelves)
-            {
-                var shelf = BuildShelf(s);
-                Body.Children.Insert(at++, shelf);
-                Anim.Appear(shelf, delay);
-                delay = Math.Min(delay + 60, 300);
-            }
+            _more = data.Continuation == token || data.Shelves.Count == 0 ? null : data.Continuation;
+            Body.Children.Remove(_bottom);
+            _bottom = null;
+            await AddShelves(data.Shelves, gen);
         }
         catch (Exception e)
         {
             Log.Warn($"셸프 이어 받기 실패: {e.Message}");
-            _more = null;
+            if (gen == _gen) _more = null;
         }
-        finally { _loadingMore = false; }
-        // 화면이 아직 안 찼으면 한 번 더
-        if (gen == _gen && Scroller.ScrollableHeight < 900) LoadMore();
+        finally { if (gen == _gen) _loadingMore = false; }
+    }
+
+    private async Task AddShelves(List<Shelf> shelves, int gen)
+    {
+        for (var i = 0; i < shelves.Count; i++)
+        {
+            if (i > 0)
+            {
+                // 첫 줄을 먼저 배치하고 입력과 재생 이벤트 사이에 나머지를 한 줄씩 만든다.
+                var turn = new TaskCompletionSource();
+                if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => turn.SetResult())) return;
+                await turn.Task;
+                if (gen != _gen) return;
+            }
+            var shelf = BuildShelf(shelves[i]);
+            Body.Children.Add(shelf);
+            Anim.Appear(shelf, Math.Min(i * 60, 360));
+            if (i == 0 && _browseId == "FEmusic_home" && gen == 1 && !_loadingMore)
+                Log.Info($"성능: App 생성 → 홈 첫 줄 구성 {App.Startup.ElapsedMilliseconds} ms");
+        }
+        // 레이아웃 전의 ScrollableHeight(0)를 보고 다음 페이지까지 무조건 받지 않는다.
+        var bottom = _bottom = BottomSpace();
+        if (_more != null)
+            bottom.EffectiveViewportChanged += (_, e) =>
+            {
+                if (gen == _gen && bottom == _bottom && e.BringIntoViewDistanceY < 900) LoadMore();
+            };
+        Body.Children.Add(bottom);
     }
 
     public void Reload()
@@ -207,11 +222,12 @@ public sealed class ShelvesView : ScrollPage
         return border;
     }
 
-    public async void LoadOnce()
+    public async void LoadOnce(Task<HomeData>? initialHome = null)
     {
         if (_loaded) return;
         _loaded = true;
         var gen = ++_gen;
+        _loadingMore = false;
         _more = null;
         _bottom = null;
         Body.Children.Clear();
@@ -244,16 +260,18 @@ public sealed class ShelvesView : ScrollPage
             List<NavButton> buttons = new();
             if (_withChips && !history)
             {
-                var home = await InnerTube.Instance.Home(_chipBrowse ?? _browseId, _chipParams);
+                var home = await (initialHome ?? InnerTube.Instance.Home(_chipBrowse ?? _browseId, _chipParams));
+                if (gen != _gen) return;
                 shelves = home.Shelves;
                 chips = home.Chips;
                 buttons = home.Buttons;
                 _more = home.Continuation;
             }
             else shelves = await InnerTube.Instance.BrowseShelves(history ? "FEmusic_history" : _browseId);
-            Me = await me;
+            var name = await me;
             // 기다리는 사이 탭 · 칩을 바꿨으면 늦게 온 옛 응답이 새 화면을 덮지 않게
             if (gen != _gen) return;
+            Me = name;
             Body.Children.Clear();
             if (_libTabs != null) Body.Children.Add(_libTabs);
             if (chips.Count > 0)
@@ -304,16 +322,7 @@ public sealed class ShelvesView : ScrollPage
                 return;
             }
             _rotated = false;
-            var delay = 0;
-            foreach (var s in shelves)
-            {
-                var shelf = BuildShelf(s);
-                Body.Children.Add(shelf);
-                Anim.Appear(shelf, delay);
-                delay = Math.Min(delay + 60, 360);
-            }
-            Body.Children.Add(_bottom = BottomSpace());
-            DispatcherQueue.TryEnqueue(LoadMore);
+            await AddShelves(shelves, gen);
         }
         catch (Exception e)
         {
@@ -1027,6 +1036,7 @@ public sealed class SearchView : ScrollPage
             Child = g,
             Margin = new Thickness(0, 0, 0, 24),
         };
+        if (it.Track is { } track) StreamResolver.HoverPrefetch(box, () => track.VideoId);
         box.Tapped += (_, _) => Open(it, new());
         box.RightTapped += (_, e) => { e.Handled = true; ShowMenu(box, it, e.GetPosition(null)); };
         return box;
@@ -1127,6 +1137,7 @@ public sealed class SearchView : ScrollPage
         FrameworkElement? overlay = null;
         if (it.Track != null)
         {
+            StreamResolver.HoverPrefetch(g, () => it.Track.VideoId);
             // 아트 자체를 어둡게 + 재생 아이콘 (둥근 덮개를 따로 얹으면 모서리가 깨져 보였다)
             overlay = Theme.Icon(Icons.Play, 22, Colors.White);
             Anim.V(overlay).Opacity = 0;

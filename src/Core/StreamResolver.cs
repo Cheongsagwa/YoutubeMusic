@@ -12,6 +12,8 @@ namespace OneMusic.Core;
 /// </summary>
 public sealed class StreamResolver
 {
+    // Instance의 필드 초기화에서 읽으므로 경로를 먼저 정해야 한다.
+    private static readonly string LoudnessFile = IOPath.Combine(Log.AppDataDir, "loudness.json");
     public static StreamResolver Instance { get; } = new();
     public string LastSource { get; private set; } = "";
 
@@ -26,10 +28,10 @@ public sealed class StreamResolver
     private static string YtDlpPath => File.Exists(YtDlpDirExe) ? YtDlpDirExe : YtDlpOneFile;
     private readonly SemaphoreSlim _ytdlpGate = new(1, 1);
 
-    private readonly Dictionary<string, Task<string>> _prefetch = new();
     private readonly HttpClient _media = new(Net.Handler(TimeSpan.FromMinutes(5))) { Timeout = TimeSpan.FromMinutes(2) };
     /// <summary>오디오 파일 자체 (곡 하나 4~6MB, 30분짜리는 30MB 정도) — 최근 3곡만 들고 있는다 (지금 곡 · 다음 곡 · 마우스로 미리 받은 곡)</summary>
     private readonly Dictionary<string, Task<byte[]>> _audio = new();
+    private readonly LinkedList<string> _recent = new();
 
     /// <summary>
     /// 곡 오디오를 통째로 메모리에 받아 온다 (YouTube 서버가 빨라서 4MB 가 0.1초 정도).
@@ -38,22 +40,44 @@ public sealed class StreamResolver
     /// </summary>
     public Task<byte[]> Audio(string videoId, bool fresh, CancellationToken ct)
     {
+        if (ct.IsCancellationRequested) return Task.FromCanceled<byte[]>(ct);
         lock (_audio)
         {
-            if (!fresh && _audio.TryGetValue(videoId, out var t) && !t.IsFaulted && !t.IsCanceled) return t;
-            var task = Download(videoId, fresh);
+            if (!fresh && _audio.TryGetValue(videoId, out var t) && !t.IsFaulted && !t.IsCanceled)
+            {
+                if (_recent.Remove(videoId)) _recent.AddFirst(videoId);
+                return t.WaitAsync(ct);
+            }
+            // 여러 요청이 같은 다운로드를 공유한다. 곡을 넘기면 그 호출자의 대기만 취소한다.
+            _recent.Remove(videoId);
+            var task = Task.Run(() => Download(videoId, fresh));
             _audio[videoId] = task;
-            // 오래된 것은 버린다 (최근 3곡만 — 그 앞은 디스크 캐시에서 바로 다시 읽는다)
-            while (_audio.Count > 3) _audio.Remove(_audio.Keys.First(k => k != videoId));
+            _ = FinishAudio(videoId, task);
             return task.WaitAsync(ct);
         }
     }
 
-    private readonly SemaphoreSlim _hoverGate = new(2, 2);
+    private async Task FinishAudio(string id, Task<byte[]> task)
+    {
+        try { await task.ConfigureAwait(false); }
+        catch { /* 오류는 재생 요청자가 처리한다. 미리 받기에 실패한 항목은 남기지 않는다. */ }
+        lock (_audio)
+        {
+            if (_audio.GetValueOrDefault(id) != task) return;
+            if (!task.IsCompletedSuccessfully) { _audio.Remove(id); return; }
+            // 진행 중인 요청은 밀어내지 않는다. 완료한 곡 중 최근 3곡만 보존한다.
+            _recent.AddFirst(id);
+            if (_recent.Count <= 3) return;
+            _audio.Remove(_recent.Last!.Value);
+            _recent.RemoveLast();
+        }
+    }
+
+    private readonly SemaphoreSlim _hoverGate = new(1, 1);
 
     /// <summary>
     /// 마우스를 곡 위에 잠깐(0.35초) 올려 두면 미리 받기 시작 — 누를 때 yt-dlp 를 기다리지 않게.
-    /// 동시에 2곡까지만 (훑고 지나가며 yt-dlp 를 여러 개 띄우지 않게)
+    /// 동시에 1곡까지만 (훑고 지나가며 yt-dlp 를 여러 개 띄우지 않게)
     /// </summary>
     public static void HoverPrefetch(UIElement el, Func<string?> videoId)
     {
@@ -68,22 +92,30 @@ public sealed class StreamResolver
             timer.Start();
         };
         el.PointerExited += (_, _) => timer?.Stop();
+        el.PointerPressed += (_, _) => timer?.Stop();
         void Fire(DispatcherQueueTimer t, object o)
         {
             var id = videoId();
             if (string.IsNullOrEmpty(id)) return;
             lock (Instance._audio) if (Instance._audio.ContainsKey(id)) return;
             if (!Instance._hoverGate.Wait(0)) return;
-            _ = Instance.Audio(id, false, CancellationToken.None)
-                .ContinueWith(_ => Instance._hoverGate.Release(), TaskContinuationOptions.ExecuteSynchronously);
+            _ = Instance.PrefetchAudio(id, hover: true);
         }
     }
 
     /// <summary>다음 곡을 미리 받아 둔다 (곡이 바뀔 때 바로 시작되게)</summary>
-    public void Prefetch(string videoId)
+    public void Prefetch(string videoId) => _ = PrefetchAudio(videoId);
+
+    private async Task PrefetchAudio(string videoId, bool hover = false)
     {
-        _ = Audio(videoId, false, CancellationToken.None).ContinueWith(_ => { });
-        if (Settings.Current.Normalize) _ = Loudness(videoId).ContinueWith(_ => { });
+        try
+        {
+            var audio = Audio(videoId, false, CancellationToken.None);
+            if (!hover && Settings.Current.Normalize) await Task.WhenAll(audio, Loudness(videoId)).ConfigureAwait(false);
+            else await audio.ConfigureAwait(false);
+        }
+        catch { /* 실제로 재생할 때 다시 시도 */ }
+        finally { if (hover) _hoverGate.Release(); }
     }
 
     /// <summary>
@@ -107,72 +139,33 @@ public sealed class StreamResolver
         }
         var url = await Resolve(videoId, fresh, CancellationToken.None);
         var sw = Stopwatch.StartNew();
-        const int chunk = 2 << 20;
-        (byte[] Data, long? Total) first;
-        try { first = await Range(url, 0, chunk - 1); }
-        catch (Exception e) when (!fresh)
+        Task<byte[]> Fetch(string address) =>
+            AudioDownload.Read(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null);
+        byte[] bytes;
+        try { bytes = await Fetch(url); }
+        catch (Exception e) when (!fresh && e is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
         {
-            // 빠른 길로 받은 주소가 막혔으면 yt-dlp 주소로 한 번 더
-            Log.Warn($"오디오 첫 조각 실패 ({e.Message}) → 새 주소로");
+            Log.Warn($"오디오 받기 실패 ({e.Message}) → 새 주소로");
             url = await Resolve(videoId, true, CancellationToken.None);
-            first = await Range(url, 0, chunk - 1);
-        }
-        var firstMs = sw.ElapsedMilliseconds;
-        var total = first.Total ?? first.Data.Length;
-        var bytes = new byte[total];
-        first.Data.CopyTo(bytes, 0);
-        if (total > first.Data.Length)
-        {
-            using var gate = new SemaphoreSlim(6);
-            var tasks = new List<Task>();
-            for (long start = first.Data.Length; start < total; start += chunk)
-            {
-                var from = start;
-                var to = Math.Min(start + chunk, total) - 1;
-                tasks.Add(Task.Run(async () =>
-                {
-                    await gate.WaitAsync();
-                    try
-                    {
-                        // 조각 하나가 실패하면 두 번까지 다시
-                        for (var attempt = 0; ; attempt++)
-                        {
-                            try
-                            {
-                                var part = await Range(url, from, to);
-                                part.Data.CopyTo(bytes, from);
-                                return;
-                            }
-                            catch when (attempt < 2) { await Task.Delay(300 * (attempt + 1)); }
-                        }
-                    }
-                    finally { gate.Release(); }
-                }));
-            }
-            await Task.WhenAll(tasks);
+            bytes = await Fetch(url);
         }
         var fixedCount = Mp4Fix.NeutralizeEditLists(bytes);
         var client = System.Text.RegularExpressions.Regex.Match(url, @"[?&]c=([^&]+)").Groups[1].Value;
-        Log.Info($"오디오 받음 {videoId}: {bytes.Length / 1024} KB / {sw.ElapsedMilliseconds} ms (첫 조각 {firstMs} ms, 클라이언트 {client}){(fixedCount > 0 ? " (편집 목록 정리)" : "")}");
+        Log.Info($"오디오 받음 {videoId}: {bytes.Length / 1024} KB / {sw.ElapsedMilliseconds} ms (클라이언트 {client}){(fixedCount > 0 ? " (편집 목록 정리)" : "")}");
         var itag = System.Text.RegularExpressions.Regex.Match(url, @"[?&]itag=(\d+)").Groups[1].Value;
         SetQuality(videoId, itag, null);
         AudioCache.Write(videoId, bytes, itag == "141");
         return bytes;
     }
 
-    private async Task<(byte[] Data, long? Total)> Range(string url, long from, long to)
+    private async Task<byte[]> VideoHeader(string url)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.TryAddWithoutValidation("Range", $"bytes={from}-{to}");
-        // ANDROID_VR 로 받은 주소는 같은 앱인 척 받아야 느려지지 않는다
+        req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 32767);
         if (url.Contains("c=ANDROID_VR")) req.Headers.TryAddWithoutValidation("User-Agent", VrAgent);
         using var res = await _media.SendAsync(req);
         res.EnsureSuccessStatusCode();
-        var data = await res.Content.ReadAsByteArrayAsync();
-        // 범위를 무시하고 전체(200)를 주면 그게 곧 전부
-        long? total = res.StatusCode == System.Net.HttpStatusCode.PartialContent ? res.Content.Headers.ContentRange?.Length : data.Length;
-        if (from > 0 && data.Length != to - from + 1) throw new IOException($"조각 크기 이상 {data.Length}/{to - from + 1}");
-        return (data, total);
+        return await res.Content.ReadAsByteArrayAsync();
     }
 
     /// <summary>전문 통계용 — 받은 주소의 형식(itag · mime) · 크기 · 출처</summary>
@@ -202,17 +195,6 @@ public sealed class StreamResolver
 
     public async Task<string> Resolve(string videoId, bool useFallback, CancellationToken ct)
     {
-        Task<string>? pending = null;
-        lock (_cache)
-        {
-            if (!useFallback && _prefetch.Remove(videoId, out var pf)) pending = pf;
-        }
-        if (pending != null)
-        {
-            try { return await pending.WaitAsync(ct); }
-            catch (OperationCanceledException) { throw; }
-            catch { /* 미리 받기 실패 → 아래에서 다시 */ }
-        }
         lock (_cache)
         {
             // 스트림 주소는 몇 시간 유효 — 1시간 안이면 다시 쓴다
@@ -255,10 +237,10 @@ public sealed class StreamResolver
             catch (Exception e) { Log.Warn($"높은 음질 주소 실패 ({videoId}): {e.Message} → 보통 음질"); }
         }
         try { url = await ViaYtDlp(videoId, ct); }
-        catch (Exception e) when (e is not OperationCanceledException and not UnplayableException && !_updatedAfterFail)
+        catch (Exception e) when (e is not OperationCanceledException and not UnplayableException &&
+                                  Interlocked.Exchange(ref _updatedAfterFail, 1) == 0)
         {
             // YouTube 가 바뀌어서 옛 yt-dlp 가 실패하는 경우가 많다 → 한 번 새 버전으로 올리고 다시
-            _updatedAfterFail = true;
             Log.Warn($"yt-dlp 실패 → 업데이트 후 다시: {e.Message}");
             await UpdateYtDlp();
             url = await ViaYtDlp(videoId, ct);
@@ -290,18 +272,15 @@ public sealed class StreamResolver
     /// <summary>높은 음질을 쓸 수 있나 — 설정 켜짐 + 로그인 + JS 실행기 (yt-dlp 가 web_music 서명을 풀 때 필요) + 이번 실행에서 막히지 않음</summary>
     public bool PremiumReady => Settings.Current.HighQuality && Auth.IsLoggedIn && !_premiumOff && JsRuntime != null;
 
-    private bool _premiumOff;
+    private volatile bool _premiumOff;
     private int _premiumMiss;
-    private static string? _js;
-    private static bool _jsChecked;
+    private static readonly Lazy<string?> Js = new(FindJsRuntime);
 
     /// <summary>yt-dlp 가 쓸 JS 실행기 ("node:경로" / "deno:경로"), 없으면 null</summary>
-    private static string? JsRuntime
+    private static string? JsRuntime => Js.Value;
+
+    private static string? FindJsRuntime()
     {
-        get
-        {
-            if (_jsChecked) return _js;
-            _jsChecked = true;
             var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
                 .Append(IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs"))
                 .Append(IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".deno", "bin"))
@@ -312,13 +291,12 @@ public sealed class StreamResolver
                     try
                     {
                         var path = IOPath.Combine(d.Trim('"'), exe);
-                        if (File.Exists(path)) return _js = $"{name}:{path}";
+                        if (File.Exists(path)) return $"{name}:{path}";
                     }
                     catch { /* 이상한 PATH 항목 */ }
                 }
             Log.Info("JS 실행기(node · deno) 없음 → 높은 음질 못 씀");
             return null;
-        }
     }
 
     /// <summary>
@@ -329,8 +307,8 @@ public sealed class StreamResolver
     {
         await EnsureYtDlp(ct);
         var url = await ViaWarm(videoId, ct) ?? await ViaColdPremium(videoId, ct);
-        if (url.Contains("itag=141")) _premiumMiss = 0;
-        else if (++_premiumMiss >= 3)
+        if (url.Contains("itag=141")) Interlocked.Exchange(ref _premiumMiss, 0);
+        else if (Interlocked.Increment(ref _premiumMiss) >= 3)
         {
             _premiumOff = true;
             Log.Warn("256k 가 3번 연속 안 나옴 → 프리미엄 아닌 계정으로 보고 이번 실행 동안 보통 길로");
@@ -394,7 +372,9 @@ public sealed class StreamResolver
     /// <summary>앱을 켤 때 미리 켜 둔다 (첫 곡도 빠르게)</summary>
     public void WarmUp()
     {
-        if (PremiumReady) KeepWarm();
+        if (!PremiumReady || !_warmGate.Wait(0)) return;
+        try { KeepWarm(); }
+        finally { _warmGate.Release(); }
     }
 
     private void KeepWarm()
@@ -407,10 +387,10 @@ public sealed class StreamResolver
     /// <summary>켜 둔 yt-dlp 로 주소를 받는다 — 못 받으면 null (이어서 새로 켜는 길로)</summary>
     private async Task<string?> ViaWarm(string videoId, CancellationToken ct)
     {
-        KeepWarm();
         await _warmGate.WaitAsync(ct);
         try
         {
+            KeepWarm();
             var sw = Stopwatch.StartNew();
             if (_warm is not { HasExited: false } p || _warmJar != Auth.Cookies) return null;
             await p.StandardInput.WriteLineAsync(videoId);
@@ -419,13 +399,13 @@ public sealed class StreamResolver
             var line = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(12));
             var ok = $"OK {videoId} ";
             if (line == null || !line.StartsWith(ok)) throw new InvalidOperationException(line ?? "응답 없음");
-            _warmFails = 0;
+            Interlocked.Exchange(ref _warmFails, 0);
             Log.Info($"켜 둔 yt-dlp 주소 {videoId}: {sw.ElapsedMilliseconds} ms · itag {Regex.Match(line, @"itag=(\d+)").Groups[1].Value}");
             return line[ok.Length..];
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            _warmFails++;
+            Interlocked.Increment(ref _warmFails);
             Log.Warn($"켜 둔 yt-dlp 실패 ({videoId}): {e.Message}");
             StopWarm();
             return null;
@@ -471,7 +451,7 @@ public sealed class StreamResolver
         }
         catch (Exception e)
         {
-            _warmFails++;
+            Interlocked.Increment(ref _warmFails);
             Log.Warn($"yt-dlp 켜 두기 실패: {e.Message}");
         }
         finally
@@ -588,8 +568,9 @@ public sealed class StreamResolver
         return JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
     }
 
-    private static readonly string LoudnessFile = IOPath.Combine(Log.AppDataDir, "loudness.json");
     private readonly Dictionary<string, double> _loudness = LoadLoudness();
+    private readonly Dictionary<string, Task<double?>> _pendingLoudness = new();
+    private double? _typicalLoudness;
     private Timer? _loudnessSave;
 
     private static Dictionary<string, double> LoadLoudness()
@@ -611,8 +592,7 @@ public sealed class StreamResolver
             lock (_loudness)
             {
                 if (_loudness.Count == 0) return 0;
-                var v = _loudness.Values.OrderBy(x => x).ToList();
-                return v[v.Count / 2];
+                return _typicalLoudness ??= _loudness.Values.Order().ElementAt(_loudness.Count / 2);
             }
         }
     }
@@ -640,23 +620,43 @@ public sealed class StreamResolver
     /// YouTube 가 '로그인 필요'로 막아 값을 못 받고, 그 실패(null)를 기억해 두는 바람에 그 곡이 0 dB(귀 테러)로 굳었다.
     /// 그래서 이제 못 받은 건 기억하지 않는다 (다음에 다시 묻는다). 못 받으면 null
     /// </summary>
-    public async Task<double?> Loudness(string videoId, CancellationToken ct = default)
+    public Task<double?> Loudness(string videoId, CancellationToken ct = default)
     {
-        lock (_loudness) if (_loudness.TryGetValue(videoId, out var known)) return known;
+        if (ct.IsCancellationRequested) return Task.FromCanceled<double?>(ct);
+        lock (_loudness)
+        {
+            if (_loudness.TryGetValue(videoId, out var known)) return Task.FromResult<double?>(known);
+            if (!_pendingLoudness.TryGetValue(videoId, out var task))
+            {
+                task = _pendingLoudness[videoId] = Task.Run(() => FetchLoudness(videoId));
+                _ = task.ContinueWith(_ =>
+                {
+                    lock (_loudness) _pendingLoudness.Remove(videoId);
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            return task.WaitAsync(ct);
+        }
+    }
+
+    private async Task<double?> FetchLoudness(string videoId)
+    {
         double? db = null;
         try
         {
-            var json = await VrPlayer(videoId, ct);
+            var json = await VrPlayer(videoId, CancellationToken.None);
             var n = json.P("playerConfig", "audioConfig", "loudnessDb") ?? json.P("streamingData", "adaptiveFormats").FindFirst("loudnessDb");
             if (n != null && double.TryParse(n.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) db = v;
             else Log.Info($"소리 크기 없음 ({videoId}): {json.P("playabilityStatus", "status").Str() ?? "응답 없음"}");
         }
-        catch (OperationCanceledException) { throw; }
         catch (Exception e) { Log.Warn($"소리 크기 받기 실패 ({videoId}): {e.Message}"); }
         if (db is { } got)
         {
-            lock (_loudness) _loudness[videoId] = got;
-            SaveLoudnessSoon();
+            lock (_loudness)
+            {
+                _loudness[videoId] = got;
+                _typicalLoudness = null;
+                SaveLoudnessSoon();
+            }
         }
         return db;
     }
@@ -697,13 +697,13 @@ public sealed class StreamResolver
         }
     }
 
-    private bool _updateChecked, _updatedAfterFail;
+    private int _updateChecked;
+    private int _updatedAfterFail;
 
     /// <summary>yt-dlp 가 사흘 넘게 묵었으면 뒤에서 조용히 새 버전으로 (YouTube 가 막는 방식을 바꿔도 계속 재생되게)</summary>
     private void MaybeUpdate()
     {
-        if (_updateChecked) return;
-        _updateChecked = true;
+        if (Interlocked.Exchange(ref _updateChecked, 1) != 0) return;
         try
         {
             if (DateTime.UtcNow - File.GetLastWriteTimeUtc(YtDlpPath) < TimeSpan.FromDays(3)) return;
@@ -714,7 +714,9 @@ public sealed class StreamResolver
 
     private async Task UpdateYtDlp()
     {
-        StopWarm(); // 켜 둔 동안은 실행 파일을 못 바꾼다
+        await _warmGate.WaitAsync();
+        try { StopWarm(); } // 주소 요청 중에 프로세스를 끊지 않는다.
+        finally { _warmGate.Release(); }
         await _ytdlpGate.WaitAsync();
         try
         {
@@ -775,7 +777,7 @@ public sealed class StreamResolver
     /// <summary>mp4 앞부분의 상자 위치 — moov 끝까지가 Initialization, sidx 가 indexRange</summary>
     private async Task<(long InitEnd, long IdxStart, long IdxEnd)> BoxRanges(string url)
     {
-        var b = (await Range(url, 0, 32767)).Data;
+        var b = await VideoHeader(url);
         long pos = 0, initEnd = -1;
         while (pos + 8 <= b.Length)
         {
@@ -817,7 +819,7 @@ public sealed class StreamResolver
         return await RunYtDlp(videoId, $"{common} {url}", ct);
     }
 
-    private bool _skipFastArgs;
+    private volatile bool _skipFastArgs;
 
     /// <summary>지금 쓰는 yt-dlp 파일 표시 (크기 · 수정 시각) — 버전을 물으려 실행하지 않아도 업데이트를 알아챈다</summary>
     private static string? YtDlpStamp()

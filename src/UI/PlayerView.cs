@@ -12,7 +12,7 @@ public sealed class PillTabs : Grid
     public int Selected { get; private set; }
     public event Action<int>? Changed;
     /// <summary>탭을 우클릭 (가사 탭 = 출처 고르기)</summary>
-    public event Action<int>? RightTapped;
+    public new event Action<int>? RightTapped;
 
     public PillTabs(params string[] names)
     {
@@ -233,6 +233,7 @@ public sealed class PlayerView : Grid
 
         _p.TrackChanged += OnTrack;
         _p.QueueChanged += BuildQueue;
+        if (_p.PlayingVideo) OnVideo();
         OnTrack();
         BuildQueue();
         Visibility = Visibility.Collapsed;
@@ -267,6 +268,8 @@ public sealed class PlayerView : Grid
         Anim.Rise(_panel, 60);
         _lyrics.Active = _tabs.Selected == 1;
         if (_queueDirty) BuildQueue();
+        if (_tabs.Selected == 2) _comments.Load(_p.Current?.VideoId);
+        if (_tabs.Selected == 3) LoadRelated();
         ScrollToCurrent();
         // 영상 화면(스왑체인)은 부모의 이동 · 투명도를 안 따라서 화면이 다 올라온 뒤에 보인다
         if (_p.PlayingVideo && _fsHost == null)
@@ -413,8 +416,9 @@ public sealed class PlayerView : Grid
         MorphArt(wide ? 377 : 648);
         _artView.Show(t?.Thumb);
         _glow.Show(t?.Thumb);
-        for (var i = 0; i < _rows.Count; i++) _rows[i].SetCurrent(i == _p.Index);
         _relatedFor = null;
+        if (!IsOpen) { _queueDirty = true; return; }
+        for (var i = 0; i < _rows.Count; i++) _rows[i].SetCurrent(i == _p.Index);
         if (_tabs.Selected == 3) LoadRelated();
         if (_tabs.Selected == 2) _comments.Load(t?.VideoId);
         ScrollToCurrent();
@@ -427,7 +431,7 @@ public sealed class PlayerView : Grid
     private void BuildQueue()
     {
         // 닫혀 있으면 열 때 한 번에 (재생 화면 밖에서 목록이 바뀔 때마다 그리지 않게)
-        if (!IsOpen && _rows.Count > 0)
+        if (!IsOpen)
         {
             _queueDirty = true;
             return;

@@ -1,6 +1,6 @@
 namespace OneMusic.Core;
 
-/// <summary>간단한 파일 로그. %LocalAppData%\OneMusic\log.txt (개발 중이면 프로젝트의 .dev\app.log 에도)</summary>
+/// <summary>파일 로그. %LocalAppData%\OneMusic\log.txt (개발 중이면 프로젝트의 .dev\app.log)</summary>
 public static class Log
 {
     private static readonly object Gate = new();
@@ -36,15 +36,20 @@ public static class Log
     {
 #if !DEBUG
         return null; // 배포판(Release)에서는 개발용 통로 · 로그를 쓰지 않는다
-#endif
+#else
         try
         {
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
             for (var i = 0; i < 10 && dir != null; i++, dir = dir.Parent)
-                if (File.Exists(IOPath.Combine(dir.FullName, "dev-watch.ps1"))) return dir.FullName;
+            {
+                // 상위 원본 프로젝트의 .dev 로그와 명령 파일까지 찾으러 가지 않는다.
+                if (File.Exists(IOPath.Combine(dir.FullName, "Directory.Build.props")))
+                    return File.Exists(IOPath.Combine(dir.FullName, "dev-watch.ps1")) ? dir.FullName : null;
+            }
         }
         catch { /* 무시 */ }
         return null;
+#endif
     }
 
     public static void Info(string msg) => Write("INFO", msg);

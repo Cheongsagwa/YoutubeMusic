@@ -1,0 +1,101 @@
+using System.Net;
+using System.Net.Http.Headers;
+
+namespace OneMusic.Core;
+
+/// <summary>첫 응답의 헤더로 전체 크기를 알아낸 뒤, 동시에 최대 6곳에서 최종 버퍼에 직접 쓴다.</summary>
+internal static class AudioDownload
+{
+    private const int Chunk = 2 << 20;
+
+    public static async Task<byte[]> Read(HttpClient http, string url, string? agent, CancellationToken ct = default)
+    {
+        using var firstTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        firstTimeout.CancelAfter(http.Timeout);
+        using var first = await Open(http, url, agent, 0, Chunk - 1, firstTimeout.Token).ConfigureAwait(false);
+        var headers = first.Content.Headers;
+        if (first.StatusCode == HttpStatusCode.OK && headers.ContentLength == null)
+        {
+            var body = await first.Content.ReadAsByteArrayAsync(firstTimeout.Token).ConfigureAwait(false);
+            if (body.Length == 0) throw new InvalidDataException("빈 오디오 응답");
+            return body;
+        }
+
+        // 일부 서버는 Range를 무시하고 처음부터 파일 전체(200)를 준다.
+        var partial = first.StatusCode == HttpStatusCode.PartialContent;
+        var length = partial ? headers.ContentRange?.Length : headers.ContentLength;
+        if (length is not > 0 || length > Array.MaxLength) throw new InvalidDataException("오디오 전체 크기 이상");
+        var total = (int)length;
+        var firstSize = partial && headers.ContentRange?.To is long last && last >= 0 && last < Chunk
+            ? (int)last + 1 : Math.Min(total, partial ? Chunk : total);
+        Check(first, 0, firstSize, total);
+        var bytes = GC.AllocateUninitializedArray<byte>(total);
+        var count = firstSize == total ? 1 : 2 + (total - firstSize - 1) / Chunk;
+        if (!partial || count == 1)
+        {
+            await Fill(first, bytes, firstTimeout.Token).ConfigureAwait(false);
+            return bytes;
+        }
+
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct };
+        await Parallel.ForEachAsync(Enumerable.Range(0, count), options, async (index, token) =>
+        {
+            if (index == 0)
+            {
+                using var stop = token.Register(firstTimeout.Cancel);
+                await Fill(first, bytes.AsMemory(0, firstSize), firstTimeout.Token);
+                return;
+            }
+            var offset = firstSize + (index - 1) * Chunk;
+            var size = Math.Min(Chunk, total - offset);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(http.Timeout);
+                    using var part = await Open(http, url, agent, offset, offset + size - 1, timeout.Token);
+                    Check(part, offset, size, total);
+                    await Fill(part, bytes.AsMemory(offset, size), timeout.Token);
+                    return;
+                }
+                catch (Exception e) when (attempt < 2 && !token.IsCancellationRequested
+                    && e is HttpRequestException or IOException or OperationCanceledException)
+                {
+                    await Task.Delay(300 * (attempt + 1), token);
+                }
+            }
+        }).ConfigureAwait(false);
+        return bytes;
+    }
+
+    private static async Task<HttpResponseMessage> Open(HttpClient http, string url, string? agent,
+        int from, int to, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Range = new RangeHeaderValue(from, to);
+        if (agent != null) request.Headers.TryAddWithoutValidation("User-Agent", agent);
+        var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode) return response;
+        using (response) return response.EnsureSuccessStatusCode();
+    }
+
+    private static void Check(HttpResponseMessage response, int offset, int size, int total)
+    {
+        var headers = response.Content.Headers;
+        if (headers.ContentLength is long n && n != size) throw new InvalidDataException("오디오 조각 크기 이상");
+        if (response.StatusCode == HttpStatusCode.OK && offset == 0 && size == total) return;
+        var range = headers.ContentRange;
+        if (response.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes" ||
+            range.From != offset || range.To != offset + size - 1 || range.Length != total)
+            throw new InvalidDataException("오디오 조각 위치 이상");
+    }
+
+    private static async Task Fill(HttpResponseMessage part, Memory<byte> destination, CancellationToken ct)
+    {
+        var stream = await part.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await stream.ReadExactlyAsync(destination, ct).ConfigureAwait(false);
+        if (part.Content.Headers.ContentLength == null && await stream.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("오디오 조각 데이터 초과");
+    }
+}

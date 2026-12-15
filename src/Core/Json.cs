@@ -54,24 +54,37 @@ public static class J
     /// <summary>key 가 붙은 값을 트리 전체에서 모두 찾는다 (깊이 우선, 문서 순서)</summary>
     public static IEnumerable<JsonNode> FindAll(this JsonNode? node, string key, int maxDepth = 40)
     {
-        if (node == null || maxDepth <= 0) yield break;
+        var matches = new List<JsonNode>();
+        Find(node, key, maxDepth, matches);
+        return matches;
+    }
+
+    public static JsonNode? FindFirst(this JsonNode? node, string key) => Find(node, key, 40, null);
+
+    // 중첩된 응답에서 값마다 재귀 iterator를 만들지 않는다. 첫 항목만 찾을 땐 즉시 끝낸다.
+    private static JsonNode? Find(JsonNode? node, string key, int depth, List<JsonNode>? matches)
+    {
+        if (depth <= 0) return null;
         if (node is JsonObject o)
         {
             foreach (var (k, v) in o)
             {
                 if (v == null) continue;
-                if (k == key) yield return v;
-                foreach (var x in FindAll(v, key, maxDepth - 1)) yield return x;
+                if (k == key)
+                {
+                    if (matches == null) return v;
+                    matches.Add(v);
+                }
+                if (v is JsonObject or JsonArray && Find(v, key, depth - 1, matches) is { } found) return found;
             }
         }
         else if (node is JsonArray a)
         {
             foreach (var v in a)
-                foreach (var x in FindAll(v, key, maxDepth - 1)) yield return x;
+                if (v is JsonObject or JsonArray && Find(v, key, depth - 1, matches) is { } found) return found;
         }
+        return null;
     }
-
-    public static JsonNode? FindFirst(this JsonNode? node, string key) => node.FindAll(key).FirstOrDefault();
 
     /// <summary>thumbnails 배열에서 가장 큰 썸네일 주소</summary>
     public static string? BestThumb(this JsonNode? node)
