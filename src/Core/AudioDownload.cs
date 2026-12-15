@@ -8,11 +8,17 @@ internal static class AudioDownload
 {
     private const int Chunk = 2 << 20;
 
-    public static async Task<byte[]> Read(HttpClient http, string url, string? agent, CancellationToken ct = default)
+    public static Task<byte[]> Read(HttpClient http, string url, string? agent, CancellationToken ct = default) =>
+        Receive(http, url, agent, ct, null);
+
+    public static async Task<byte[]> Receive(HttpClient http, string url, string? agent, CancellationToken ct,
+        Action<ProgressiveBuffer>? onReady)
     {
+        // Windows MediaSource가 MP4를 열면서 첫 262144바이트를 요청한다.
+        int initial = onReady == null ? Chunk : 256 * 1024;
         using var firstTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         firstTimeout.CancelAfter(http.Timeout);
-        using var first = await Open(http, url, agent, 0, Chunk - 1, firstTimeout.Token).ConfigureAwait(false);
+        using var first = await Open(http, url, agent, 0, initial - 1, firstTimeout.Token).ConfigureAwait(false);
         var headers = first.Content.Headers;
         if (first.StatusCode == HttpStatusCode.OK && headers.ContentLength == null)
         {
@@ -26,17 +32,27 @@ internal static class AudioDownload
         var length = partial ? headers.ContentRange?.Length : headers.ContentLength;
         if (length is not > 0 || length > Array.MaxLength) throw new InvalidDataException("오디오 전체 크기 이상");
         var total = (int)length;
-        var firstSize = partial && headers.ContentRange?.To is long last && last >= 0 && last < Chunk
-            ? (int)last + 1 : Math.Min(total, partial ? Chunk : total);
+        var firstSize = partial ? Math.Min(initial, total) : total;
+        if (partial && headers.ContentRange?.To is long last && last >= 0 && last < firstSize)
+            firstSize = (int)last + 1;
         Check(first, 0, firstSize, total);
         var bytes = GC.AllocateUninitializedArray<byte>(total);
-        var count = firstSize == total ? 1 : 2 + (total - firstSize - 1) / Chunk;
-        if (!partial || count == 1)
+        if (firstSize == total)
         {
             await Fill(first, bytes, firstTimeout.Token).ConfigureAwait(false);
             return bytes;
         }
 
+        // 분할 MP4는 Windows가 열면서 마지막 256 KiB 정렬 구간도 읽는다.
+        // 앞뒤를 별도 요청으로 먼저 받고 중간 조각은 겹치지 않게 나눈다.
+        var offsets = new List<int> { 0, firstSize };
+        int tail = onReady == null ? total : Math.Max(firstSize, (total - 1) / initial * initial);
+        if (onReady != null && tail - firstSize > 512 * 1024) offsets.Add(firstSize + 512 * 1024);
+        while (tail - offsets[^1] > Chunk) offsets.Add(offsets[^1] + Chunk);
+        if (tail > offsets[^1] && tail < total) offsets.Add(tail);
+        offsets.Add(total);
+        var count = offsets.Count - 1;
+        var buffer = onReady == null ? null : new ProgressiveBuffer(bytes, offsets.ToArray());
         var options = new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct };
         await Parallel.ForEachAsync(Enumerable.Range(0, count), options, async (index, token) =>
         {
@@ -44,10 +60,16 @@ internal static class AudioDownload
             {
                 using var stop = token.Register(firstTimeout.Cancel);
                 await Fill(first, bytes.AsMemory(0, firstSize), firstTimeout.Token);
+                if (buffer != null && Mp4Fix.PreparePrefix(bytes, firstSize))
+                {
+                    buffer.Publish(0);
+                    onReady!(buffer);
+                }
                 return;
             }
-            var offset = firstSize + (index - 1) * Chunk;
-            var size = Math.Min(Chunk, total - offset);
+            if (buffer != null) index = buffer.TakeNext();
+            var offset = offsets[index];
+            var size = offsets[index + 1] - offset;
             for (int attempt = 0; ; attempt++)
             {
                 try
@@ -57,6 +79,7 @@ internal static class AudioDownload
                     using var part = await Open(http, url, agent, offset, offset + size - 1, timeout.Token);
                     Check(part, offset, size, total);
                     await Fill(part, bytes.AsMemory(offset, size), timeout.Token);
+                    buffer?.Publish(index);
                     return;
                 }
                 catch (Exception e) when (attempt < 2 && !token.IsCancellationRequested

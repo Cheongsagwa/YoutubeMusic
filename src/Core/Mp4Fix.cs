@@ -10,6 +10,25 @@ namespace OneMusic.Core;
 /// </summary>
 public static class Mp4Fix
 {
+    // 첫 조각에 완전한 moov가 있을 때만 조기 재생. 아직 안 받은 영역은 읽지 않는다.
+    internal static bool PreparePrefix(byte[] bytes, int length)
+    {
+        var data = bytes.AsSpan(0, length);
+        for (int pos = 0; pos <= length - 8;)
+        {
+            var size = BinaryPrimitives.ReadUInt32BigEndian(data[pos..]);
+            if (size < 8 || size > length - pos) return false;
+            if (data.Slice(pos + 4, 4).SequenceEqual("moov"u8))
+            {
+                var edits = 0;
+                Walk(bytes, 0, pos + size, 0, ref edits);
+                return size > 8;
+            }
+            pos += (int)size;
+        }
+        return false;
+    }
+
     public static int NeutralizeEditLists(byte[] b)
     {
         var count = 0;
@@ -31,7 +50,7 @@ public static class Mp4Fix
                 hdr = 16;
             }
             else if (size == 0) size = end - off;
-            if (size < 8 || off + size > end) return;
+            if (size < hdr || size > end - off) return;
             var type = System.Text.Encoding.ASCII.GetString(b, (int)off + 4, 4);
             if (type == "edts")
             {

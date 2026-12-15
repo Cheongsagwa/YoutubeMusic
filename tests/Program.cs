@@ -53,11 +53,11 @@ if (variant == "after")
 // 홈에서 쓰는 실제 ParseShelves. 매번 같은 6줄 × 30개 항목의 UTF-8 입력으로 시작한다.
 var card = """{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"노래"}]},"subtitle":{"simpleText":"가수"},"thumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"art","width":200,"height":200}]}},"navigationEndpoint":{"watchEndpoint":{"videoId":"test"}}}}""";
 var shelf = """{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"simpleText":"추천"}}},"contents":[""" + string.Join(",", Enumerable.Repeat(card, 30)) + "]}}";
-var input = System.Text.Encoding.UTF8.GetBytes("[" + string.Join(",", Enumerable.Repeat(shelf, 6)) + "]");
+var jsonInput = System.Text.Encoding.UTF8.GetBytes("[" + string.Join(",", Enumerable.Repeat(shelf, 6)) + "]");
 var parse = Core("InnerTube").GetMethod("ParseShelves", BindingFlags.NonPublic | BindingFlags.Static)!;
 void Parse()
 {
-    var shelves = (IList)parse.Invoke(null, [JsonNode.Parse(input), true])!;
+    var shelves = (IList)parse.Invoke(null, [JsonNode.Parse(jsonInput), true])!;
     Check(shelves.Count == 6 && ((IList)Core("Shelf").GetProperty("Items")!.GetValue(shelves[5])!).Count == 30, "parse");
 }
 for (int i = 0; i < 20; i++) Parse();
@@ -106,6 +106,83 @@ if (variant == "after")
     var last = state.GetMethod("Load")!.Invoke(null, null);
     Check((double)state.GetProperty("Position")!.GetValue(last)! == 29, "old session overwrote final position");
     Console.WriteLine("PASS | range, retry, truncation, cancellation, cache, loudness, session");
+    var open = type.GetMethod("OpenAudio")!;
+    Task<Stream> Start(string id, CancellationToken token = default)
+    {
+        remember.Invoke(resolver, [id, "https://test.invalid/" + id + "?itag=140"]);
+        return ((Task<Stream>)open.Invoke(resolver, [id, false, token])!).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    var gate = new GatedAudio();
+    using var network = new HttpClient(gate);
+    type.GetField("_media", Hidden)!.SetValue(resolver, network);
+    using (var input = await Start("seek"))
+    {
+        Check(input.CanSeek && input.Length == gate.Data.Length, "length");
+        var header = new byte[256 * 1024];
+        await input.ReadExactlyAsync(header);
+        Check(header.AsSpan(12, 4).SequenceEqual("free"u8), "edit list not neutralized");
+        input.Seek(17 << 20, SeekOrigin.Begin);
+        var tail = new byte[300];
+        var pending = input.ReadExactlyAsync(tail).AsTask();
+        Check(!pending.IsCompleted, "unwritten bytes available");
+        gate.Next.TrySetResult();
+        await pending.WaitAsync(TimeSpan.FromSeconds(3));
+        Check(tail.AsSpan().SequenceEqual(gate.Data.AsSpan(17 << 20, 300)), "seek");
+        input.Seek(0, SeekOrigin.End);
+        Check(input.ReadByte() == -1, "EOF");
+        gate.Rest.TrySetResult();
+        var full = await Audio("seek");
+        Check(full.AsSpan(20).SequenceEqual(gate.Data.AsSpan(20)), "full bytes");
+        Check(gate.Requests == 13, "unexpected duplicate");
+    }
+    using (var stop = new CancellationTokenSource())
+    using (var input = await Start("skip", stop.Token))
+    {
+        input.Position = 300000;
+        await gate.Skipping.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var readLater = input.ReadAsync(new byte[50]).AsTask();
+        stop.Cancel();
+        try { await readLater.WaitAsync(TimeSpan.FromSeconds(3)); throw new Exception("skip did not abort"); }
+        catch (IOException) { }
+        Check(gate.Canceled > 0, "HTTP work not canceled");
+    }
+    var slow = Start("late");
+    await gate.Pending.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    Check(!slow.IsCompleted, "incomplete moov opened");
+    gate.Finish.TrySetResult();
+    using (var input = await slow) Check(input is MemoryStream, "whole-file fallback");
+    Console.WriteLine("PASS | 20 MiB prefix before completion, edit list, seek priority, EOF, shared save, skip, late moov");
+    foreach (var name in new[] { "sample", "dash" })
+    {
+        if (!File.Exists($"obj/{name}.m4a")) continue;
+        gate.Sample = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate.Data = File.ReadAllBytes($"obj/{name}.m4a");
+        using var sample = await Start(name);
+        var prefix = new byte[256 * 1024];
+        await sample.ReadExactlyAsync(prefix);
+        File.WriteAllBytes("obj/prefix.m4a", prefix);
+        sample.Position = 0;
+        var clock = Stopwatch.StartNew();
+        using var sourceStream = sample.AsRandomAccessStream();
+        using var winSource = Windows.Media.Core.MediaSource.CreateFromStream(sourceStream, "audio/mp4");
+        var opening = winSource.OpenAsync().AsTask();
+        var early = await Task.WhenAny(opening, Task.Delay(2500)) == opening;
+        gate.Sample.TrySetResult();
+        await opening.WaitAsync(TimeSpan.FromSeconds(6));
+        Console.WriteLine($"Windows MediaSource {name} early={early}, elapsed={clock.ElapsedMilliseconds} ms, duration={winSource.Duration}");
+        Check(winSource.Duration?.TotalSeconds > 115, "duration");
+        Check(early, "Windows waited for the middle of the file");
+        using var completed = await Start(name);
+        using var file = File.Create("obj/rebuilt.m4a");
+        await completed.CopyToAsync(file);
+        Check(file.Length == gate.Data.Length, "sample size");
+        completed.Position = 0;
+        using var fullStream = completed.AsRandomAccessStream();
+        using var fullSource = Windows.Media.Core.MediaSource.CreateFromStream(fullStream, "audio/mp4");
+        await fullSource.OpenAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(6));
+        Console.WriteLine($"Full file duration={fullSource.Duration}");
+        Check(winSource.Duration == fullSource.Duration, "duration changed");
+    }
 }
 
 static async Task Measure(string title, int n, Func<Task> run)
@@ -121,6 +198,53 @@ static async Task Measure(string title, int n, Func<Task> run)
         allocated[i] = GC.GetTotalAllocatedBytes(true) - b;
     }
     Console.WriteLine($"{title} n={n} | median {ms.Order().ElementAt(n / 2):F2} ms | median allocated {allocated.Order().ElementAt(n / 2) / 1024.0:F1} KiB");
+}
+
+sealed class GatedAudio : HttpMessageHandler
+{
+    public byte[] Data = new byte[20 << 20];
+    public int Requests, Canceled;
+    public readonly TaskCompletionSource Next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource Rest = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource Finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Sample = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource Skipping = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public GatedAudio()
+    {
+        new Random(42).NextBytes(Data);
+        byte[] prefix = [0,0,0,20,109,111,111,118,0,0,0,12,101,100,116,115,0,0,0,0];
+        prefix.CopyTo(Data, 0);
+    }
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    {
+        Interlocked.Increment(ref Requests);
+        var path = req.RequestUri!.AbsolutePath;
+        var range = req.Headers.Range!.Ranges.Single();
+        int start = (int)range.From!.Value, end = Math.Min((int)range.To!.Value, Data.Length - 1);
+        if (start == 0 && path == "/late") Data[0] = 1;
+        if (start != 0)
+        {
+            if (path == "/late") Pending.TrySetResult();
+            if (path == "/skip") Skipping.TrySetResult();
+            var wait = path switch
+            {
+                "/skip" => Task.Delay(Timeout.Infinite, ct),
+                "/late" => Finish.Task,
+                "/dash" when end == Data.Length - 1 => Task.CompletedTask,
+                "/sample" or "/dash" => Sample.Task,
+                "/seek" when start <= (17 << 20) && end >= (17 << 20) => Task.CompletedTask,
+                _ when start == 262144 => Next.Task,
+                _ when end == Data.Length - 1 => Task.CompletedTask,
+                _ => Rest.Task
+            };
+            try { await wait.WaitAsync(ct); }
+            catch (OperationCanceledException) { Interlocked.Increment(ref Canceled); throw; }
+        }
+        var content = new ByteArrayContent(Data, start, end - start + 1);
+        content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, Data.Length);
+        return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+    }
 }
 
 sealed class Loudness : HttpMessageHandler

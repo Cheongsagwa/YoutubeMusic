@@ -17,6 +17,7 @@ public sealed class PlayerService
     private readonly MediaPlayer _mp = new() { AudioCategory = MediaPlayerAudioCategory.Media, AutoPlay = false };
     private readonly DispatcherQueue _ui;
     private CancellationTokenSource? _loadCts;
+    private volatile CancellationTokenSource? _sourceLoad;
     private bool _triedFallback;
     private bool _extending;
     private DateTime _openedAt;
@@ -339,9 +340,9 @@ public sealed class PlayerService
             }
             StateChanged?.Invoke();
         });
-        _mp.MediaEnded += (_, _) => Ui(OnEnded);
-        _mp.MediaFailed += (_, e) => Ui(() => OnFailed(e.ErrorMessage));
-        _mp.MediaOpened += (_, _) => Ui(() =>
+        _mp.MediaEnded += (_, _) => ForCurrentSource(OnEnded);
+        _mp.MediaFailed += (_, e) => ForCurrentSource(() => OnFailed(e.ErrorMessage));
+        _mp.MediaOpened += (_, _) => ForCurrentSource(() =>
         {
             _openedAt = DateTime.UtcNow;
             Loading = false;
@@ -361,6 +362,16 @@ public sealed class PlayerService
         cm.PreviousBehavior.EnablingRule = MediaCommandEnablingRule.Always;
         cm.NextReceived += (s, e) => { e.Handled = true; Ui(() => _ = Next()); };
         cm.PreviousReceived += (s, e) => { e.Handled = true; Ui(() => _ = Previous()); };
+    }
+
+    // 곡을 넘길 때 이전 읽기가 중단되며 발생하는 실패/종료가 새 곡을 다시 열거나 넘기지 않도록 한다.
+    private void ForCurrentSource(Action action)
+    {
+        var load = _sourceLoad;
+        Ui(() =>
+        {
+            if (load != null && load == _loadCts && !load.IsCancellationRequested) action();
+        });
     }
 
     private void Ui(Action a) => _ui.TryEnqueue(() =>
@@ -826,18 +837,20 @@ public sealed class PlayerService
         if (t == null) return;
         _playRequest = Environment.TickCount64;
         MaybePage();
+        _resumeAt = 0;
         _loadCts?.Cancel();
         var cts = _loadCts = new CancellationTokenSource();
         _triedFallback = false;
         Loading = true;
         // 앨범아트와 가사 UI를 갱신하는 동안 오디오도 먼저 준비한다.
-        if (!VideoMode) StreamResolver.Instance.Prefetch(t.VideoId);
+        var audio = !VideoMode ? StreamResolver.Instance.OpenAudio(t.VideoId, false, cts.Token) : null;
         TrackChanged?.Invoke();
         StateChanged?.Invoke();
-        await Open(t, false, cts.Token, radio: radio);
+        await Open(t, false, cts.Token, radio: radio, audio: audio);
     }
 
-    private async Task Open(Track t, bool fallback, CancellationToken ct, bool play = true, Task<QueueData>? radio = null)
+    private async Task Open(Track t, bool fallback, CancellationToken ct, bool play = true,
+        Task<QueueData>? radio = null, Task<Stream>? audio = null)
     {
         if (!fallback) AutoLink(t, radio);
         var vid = VideoMode && !fallback ? VideoIdFor(t) : null;
@@ -861,10 +874,9 @@ public sealed class PlayerService
             }
             else
             {
-                var bytes = await StreamResolver.Instance.Audio(t.VideoId, fallback, ct);
-                if (ct.IsCancellationRequested) return;
-                // 받아 둔 배열을 그대로 감싸서 넘긴다 (복사하지 않아 곡 하나만큼 메모리를 아낀다)
-                var ras = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+                var input = await (audio ?? StreamResolver.Instance.OpenAudio(t.VideoId, fallback, ct));
+                if (ct.IsCancellationRequested) { input.Dispose(); return; }
+                var ras = input.AsRandomAccessStream();
                 item = new MediaPlaybackItem(MediaSource.CreateFromStream(ras, "audio/mp4"));
             }
             if (PlayingVideo != (vid != null))
@@ -877,6 +889,7 @@ public sealed class PlayerService
             // 표시를 먼저 깔고 나서 영상 정보로 덮는다 (거꾸로면 원래 곡 정보가 작업 표시줄에 남는다)
             ShowAs(t.VideoId, vid);
             if (ct.IsCancellationRequested) return;
+            _sourceLoad = _loadCts;
             _mp.Source = item;
             _pendingStart = play ? _playRequest : 0;
             _reportPending = _playedId = vid ?? t.VideoId;
@@ -890,7 +903,7 @@ public sealed class PlayerService
             // 다음 곡 주소를 미리 받아 둔다
             if (Index + 1 < Queue.Count) StreamResolver.Instance.Prefetch(Queue[Index + 1].VideoId);
         }
-        catch (OperationCanceledException) { }
+        catch (Exception) when (ct.IsCancellationRequested) { }
         catch (UnplayableException e) when (vid == null)
         {
             // 지역 제한 · 지워진 곡: 다시 해 봐야 소용없으니 알리고 다음 곡으로 (막힌 곡이 줄줄이 이어지면 5곡째에서 멈춘다)
@@ -1006,13 +1019,13 @@ public sealed class PlayerService
         AutoChips = s.AutoChips ?? new();
         QueueTitle = s.QueueTitle;
         RelatedBrowseId = s.RelatedBrowseId;
-        if (!VideoMode) StreamResolver.Instance.Prefetch(Queue[Index].VideoId);
+        var cts = _loadCts = new CancellationTokenSource();
+        var audio = !VideoMode ? StreamResolver.Instance.OpenAudio(Queue[Index].VideoId, false, cts.Token) : null;
         QueueChanged?.Invoke();
         TrackChanged?.Invoke();
         if (AutoChips.Count == 0) _ = RefetchChips();
-        var cts = _loadCts = new CancellationTokenSource();
         _resumeAt = s.Position;
-        await Open(Queue[Index], false, cts.Token, play: play);
+        await Open(Queue[Index], false, cts.Token, play: play, audio: audio);
     }
 
     /// <summary>칩을 안 남긴 예전 이어 듣기 — 목록은 그대로 두고 칩만 다시 받는다 (자동재생 구간을 시작한 곡 기준)</summary>

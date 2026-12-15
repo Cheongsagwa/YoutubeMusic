@@ -29,43 +29,91 @@ public sealed class StreamResolver
     private readonly SemaphoreSlim _ytdlpGate = new(1, 1);
 
     private readonly HttpClient _media = new(Net.Handler(TimeSpan.FromMinutes(5))) { Timeout = TimeSpan.FromMinutes(2) };
-    /// <summary>오디오 파일 자체 (곡 하나 4~6MB, 30분짜리는 30MB 정도) — 최근 3곡만 들고 있는다 (지금 곡 · 다음 곡 · 마우스로 미리 받은 곡)</summary>
-    private readonly Dictionary<string, Task<byte[]>> _audio = new();
+    private sealed class AudioJob
+    {
+        public readonly CancellationTokenSource Stop = new();
+        public readonly TaskCompletionSource<ProgressiveBuffer?> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<byte[]> Complete = null!;
+        public bool Pinned;
+        public int Players;
+    }
+
+    private readonly Dictionary<string, AudioJob> _audio = new();
     private readonly LinkedList<string> _recent = new();
 
-    /// <summary>
-    /// 곡 오디오를 통째로 메모리에 받아 온다 (YouTube 서버가 빨라서 4MB 가 0.1초 정도).
-    /// Windows 재생기가 YouTube 주소를 직접 열면 곡에 따라 열자마자 끝나 버려서, 받아 둔 데이터를 재생기에 넘긴다.
-    /// 덤으로 넘기기(시크)가 즉시 된다.
-    /// </summary>
+    // _audio 잠금 안에서만 호출. 저장 요청과 실제 재생은 같은 전송을 이용한다.
+    private AudioJob Acquire(string id, bool fresh, bool full)
+    {
+        if (!fresh && _audio.TryGetValue(id, out var existing) &&
+            !existing.Complete.IsFaulted && !existing.Complete.IsCanceled)
+        {
+            existing.Pinned |= full;
+            if (_recent.Remove(id)) _recent.AddFirst(id);
+            return existing;
+        }
+        _recent.Remove(id);
+        var job = new AudioJob { Pinned = full };
+        _audio[id] = job;
+        job.Complete = Task.Run(() => Download(id, fresh, job, !fresh && !full));
+        _ = FinishAudio(id, job);
+        return job;
+    }
+
     public Task<byte[]> Audio(string videoId, bool fresh, CancellationToken ct)
     {
         if (ct.IsCancellationRequested) return Task.FromCanceled<byte[]>(ct);
+        lock (_audio) return Acquire(videoId, fresh, true).Complete.WaitAsync(ct);
+    }
+
+    public async Task<Stream> OpenAudio(string id, bool fresh, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        AudioJob job;
         lock (_audio)
         {
-            if (!fresh && _audio.TryGetValue(videoId, out var t) && !t.IsFaulted && !t.IsCanceled)
-            {
-                if (_recent.Remove(videoId)) _recent.AddFirst(videoId);
-                return t.WaitAsync(ct);
-            }
-            // 여러 요청이 같은 다운로드를 공유한다. 곡을 넘기면 그 호출자의 대기만 취소한다.
-            _recent.Remove(videoId);
-            var task = Task.Run(() => Download(videoId, fresh));
-            _audio[videoId] = task;
-            _ = FinishAudio(videoId, task);
-            return task.WaitAsync(ct);
+            // 새로 고른 곡에 필요 없는 대기 중인 미리 받기만 중단한다.
+            foreach (var (key, other) in _audio.ToArray())
+                if (key != id) StopUnused(key, other);
+            job = Acquire(id, fresh, false);
+            job.Players++;
+        }
+        _ = WatchPlayback(id, job, ct);
+        if (!job.Complete.IsCompleted && await job.Ready.Task.WaitAsync(ct).ConfigureAwait(false) is { } buffer
+            && !job.Complete.IsCompleted) return buffer.Open();
+        var data = await job.Complete.WaitAsync(ct).ConfigureAwait(false);
+        return new MemoryStream(data, writable: false);
+    }
+
+    private void StopUnused(string id, AudioJob job)
+    {
+        if (job.Pinned || job.Players != 0 || job.Complete.IsCompleted) return;
+        if (_audio.GetValueOrDefault(id) == job) _audio.Remove(id);
+        _ = job.Stop.CancelAsync();
+    }
+
+    private async Task WatchPlayback(string id, AudioJob job, CancellationToken ct)
+    {
+        try { await job.Complete.WaitAsync(ct).ConfigureAwait(false); }
+        catch { /* OpenAudio 또는 스트림 읽기에서 처리 */ }
+        lock (_audio)
+        {
+            job.Players--;
+            StopUnused(id, job);
         }
     }
 
-    private async Task FinishAudio(string id, Task<byte[]> task)
+    private async Task FinishAudio(string id, AudioJob job)
     {
-        try { await task.ConfigureAwait(false); }
-        catch { /* 오류는 재생 요청자가 처리한다. 미리 받기에 실패한 항목은 남기지 않는다. */ }
+        try { await job.Complete.ConfigureAwait(false); }
+        catch
+        {
+            if (job.Ready.Task.IsCompletedSuccessfully) job.Ready.Task.Result?.Fail();
+        }
+        job.Ready.TrySetResult(null);
         lock (_audio)
         {
-            if (_audio.GetValueOrDefault(id) != task) return;
-            if (!task.IsCompletedSuccessfully) { _audio.Remove(id); return; }
-            // 진행 중인 요청은 밀어내지 않는다. 완료한 곡 중 최근 3곡만 보존한다.
+            if (_audio.GetValueOrDefault(id) != job) return;
+            if (!job.Complete.IsCompletedSuccessfully) { _audio.Remove(id); return; }
             _recent.AddFirst(id);
             if (_recent.Count <= 3) return;
             _audio.Remove(_recent.Last!.Value);
@@ -110,7 +158,8 @@ public sealed class StreamResolver
     {
         try
         {
-            var audio = Audio(videoId, false, CancellationToken.None);
+            Task<byte[]> audio;
+            lock (_audio) audio = Acquire(videoId, false, false).Complete;
             if (!hover && Settings.Current.Normalize) await Task.WhenAll(audio, Loudness(videoId)).ConfigureAwait(false);
             else await audio.ConfigureAwait(false);
         }
@@ -122,8 +171,10 @@ public sealed class StreamResolver
     /// 2MB 조각으로 나눠 동시에 6개씩 받는다.
     /// YouTube 는 큰 파일을 한 번에 달라고 하면 재생 속도 정도로 느리게 줘서, 30분 넘는 곡은 시간 안에 다 못 받았다
     /// </summary>
-    private async Task<byte[]> Download(string videoId, bool fresh)
+    private async Task<byte[]> Download(string videoId, bool fresh, AudioJob job, bool progressive)
     {
+        var ct = job.Stop.Token;
+        ct.ThrowIfCancellationRequested();
         // 오프라인 저장한 곡이면 인터넷 없이
         if (!fresh && await Offline.Instance.Read(videoId) is { } saved)
         {
@@ -137,19 +188,29 @@ public sealed class StreamResolver
             SetQuality(videoId, cached.Hq ? "141" : "140", "디스크 캐시");
             return cached.Bytes;
         }
-        var url = await Resolve(videoId, fresh, CancellationToken.None);
+        ct.ThrowIfCancellationRequested();
+        var url = await Resolve(videoId, fresh, ct);
+        ct.ThrowIfCancellationRequested();
         var sw = Stopwatch.StartNew();
+        void Ready(ProgressiveBuffer buffer)
+        {
+            job.Ready.TrySetResult(buffer);
+            Log.Info($"성능: 주소 확보 → 재생 버퍼 준비 {sw.ElapsedMilliseconds} ms");
+        }
         Task<byte[]> Fetch(string address) =>
-            AudioDownload.Read(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null);
+            AudioDownload.Receive(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null, ct,
+                progressive ? Ready : null);
         byte[] bytes;
         try { bytes = await Fetch(url); }
-        catch (Exception e) when (!fresh && e is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
+        catch (Exception e) when (!fresh && !ct.IsCancellationRequested && !job.Ready.Task.IsCompleted &&
+            e is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
         {
             Log.Warn($"오디오 받기 실패 ({e.Message}) → 새 주소로");
-            url = await Resolve(videoId, true, CancellationToken.None);
+            url = await Resolve(videoId, true, ct);
             bytes = await Fetch(url);
         }
-        var fixedCount = Mp4Fix.NeutralizeEditLists(bytes);
+        ct.ThrowIfCancellationRequested();
+        var fixedCount = job.Ready.Task.IsCompleted ? 0 : Mp4Fix.NeutralizeEditLists(bytes);
         var client = System.Text.RegularExpressions.Regex.Match(url, @"[?&]c=([^&]+)").Groups[1].Value;
         Log.Info($"오디오 받음 {videoId}: {bytes.Length / 1024} KB / {sw.ElapsedMilliseconds} ms (클라이언트 {client}){(fixedCount > 0 ? " (편집 목록 정리)" : "")}");
         var itag = System.Text.RegularExpressions.Regex.Match(url, @"[?&]itag=(\d+)").Groups[1].Value;
@@ -188,8 +249,8 @@ public sealed class StreamResolver
                 list.Add(("주소 만료", DateTimeOffset.FromUnixTimeSeconds(e).ToLocalTime().ToString("HH:mm")));
         }
         lock (_audio)
-            if (_audio.TryGetValue(videoId, out var a) && a.IsCompletedSuccessfully)
-                list.Add(("메모리", $"{a.Result.Length / 1024.0 / 1024.0:0.0} MB"));
+            if (_audio.TryGetValue(videoId, out var a) && a.Complete.IsCompletedSuccessfully)
+                list.Add(("메모리", $"{a.Complete.Result.Length / 1024.0 / 1024.0:0.0} MB"));
         return list;
     }
 
@@ -932,10 +993,14 @@ public sealed class StreamResolver
             CreateNoWindow = true,
         };
         var swYt = Stopwatch.StartNew();
+        ct.ThrowIfCancellationRequested();
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("yt-dlp 실행 실패");
-        var output = await p.StandardOutput.ReadToEndAsync(ct);
-        var err = await p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
+        using var cancel = ct.Register(() => { try { p.Kill(true); } catch { } });
+        var stderr = p.StandardError.ReadToEndAsync();
+        var output = await p.StandardOutput.ReadToEndAsync();
+        var err = await stderr;
+        await p.WaitForExitAsync();
+        ct.ThrowIfCancellationRequested();
         var result = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
         if (string.IsNullOrEmpty(result) || !(result.StartsWith("http") || result.StartsWith('{')))
         {

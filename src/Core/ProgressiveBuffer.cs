@@ -1,0 +1,86 @@
+namespace OneMusic.Core;
+
+// 검증한 조각만 공개한다. 각 재생기의 읽기 위치는 별도로 관리한다.
+internal sealed class ProgressiveBuffer(byte[] bytes, int[] offsets)
+{
+    private readonly TaskCompletionSource<bool>[] _ready = Enumerable.Range(0, offsets.Length - 1)
+        .Select(_ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+    private readonly bool[] _started = new bool[offsets.Length - 1];
+    private int _next = 1, _wanted = offsets.Length - 2;
+    private long Length => bytes.Length;
+
+    // 아직 요청하지 않은 곳으로 이동하면 다음 빈 연결을 거기에 먼저 쓴다.
+    public int TakeNext()
+    {
+        lock (_started)
+        {
+            if (_wanted > 0 && !_started[_wanted])
+            {
+                _started[_wanted] = true;
+                return _wanted;
+            }
+            while (_started[_next]) _next++;
+            _started[_next] = true;
+            return _next++;
+        }
+    }
+
+    public void Publish(int index) => _ready[index].TrySetResult(true);
+    public void Fail()
+    {
+        foreach (var part in _ready) part.TrySetResult(false);
+    }
+    public Stream Open() => new Reader(this);
+
+    private async ValueTask<int> ReadAt(long position, Memory<byte> destination, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (position >= bytes.Length || destination.IsEmpty) return 0;
+        var start = (int)position;
+        int index = Array.BinarySearch(offsets, start);
+        if (index < 0) index = ~index - 1;
+        var available = _ready[index].Task;
+        if (!available.IsCompleted)
+            lock (_started) _wanted = index;
+        if (!await available.WaitAsync(ct).ConfigureAwait(false))
+            throw new IOException("오디오 수신 중단");
+        int size = Math.Min(destination.Length, offsets[index + 1] - start);
+        bytes.AsMemory(start, size).CopyTo(destination);
+        return size;
+    }
+
+    private sealed class Reader(ProgressiveBuffer owner) : Stream
+    {
+        private long _position;
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => owner.Length;
+        public override long Position
+        {
+            get => _position;
+            set => _position = value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+        }
+        public override long Seek(long offset, SeekOrigin origin) => Position = checked(offset + (origin switch
+        {
+            SeekOrigin.Begin => 0,
+            SeekOrigin.Current => Position,
+            SeekOrigin.End => Length,
+            _ => throw new ArgumentOutOfRangeException(nameof(origin))
+        }));
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            var start = Position;
+            var size = await owner.ReadAt(start, buffer, ct).ConfigureAwait(false);
+            Interlocked.CompareExchange(ref _position, start + size, start);
+            return size;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}
