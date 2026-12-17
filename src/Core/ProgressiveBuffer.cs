@@ -56,6 +56,7 @@ internal sealed class ProgressiveBuffer(AudioFile bytes, int[] offsets)
 
     private sealed class Reader(ProgressiveBuffer owner) : Stream
     {
+        private readonly SemaphoreSlim _reads = new(1, 1);
         private long _position;
         public override bool CanRead => true;
         public override bool CanSeek => true;
@@ -75,10 +76,26 @@ internal sealed class ProgressiveBuffer(AudioFile bytes, int[] offsets)
         }));
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
-            var start = Position;
-            var size = await owner.ReadAt(start, buffer, ct).ConfigureAwait(false);
-            Interlocked.CompareExchange(ref _position, start + size, start);
-            return size;
+            // 한 스트림에 읽기가 겹쳐도 같은 위치에서 두 번 시작하지 않는다.
+            await _reads.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var start = Position;
+                var since = Environment.TickCount64;
+                var filled = 0;
+                while (filled < buffer.Length && start + filled < Length)
+                {
+                    int n = await owner.ReadAt(start + filled, buffer[filled..], ct).ConfigureAwait(false);
+                    if (n <= 0) throw new EndOfStreamException();
+                    filled += n;
+                }
+                Interlocked.CompareExchange(ref _position, start + filled, start);
+                var elapsed = Environment.TickCount64 - since;
+                if (elapsed >= 150)
+                    Log.Warn($"오디오 읽기 대기 {elapsed} ms / 위치 {start} / {filled} B");
+                return filled;
+            }
+            finally { _reads.Release(); }
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
             ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();

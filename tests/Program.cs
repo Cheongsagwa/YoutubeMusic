@@ -140,15 +140,52 @@ if (variant == "after")
         remember.Invoke(resolver, [id, "https://test.invalid/" + id + "?itag=140"]);
         return ((Task<Stream>)open.Invoke(resolver, [id, false, token])!).WaitAsync(TimeSpan.FromSeconds(5));
     }
+    // Both reads wait on the same unfinished range. They must advance one shared cursor.
+    var known = Enumerable.Range(0,64).Select(i => (byte)i).ToArray();
+    var backing = Activator.CreateInstance(Core("AudioFile"), [known])!;
+    var bufferType = Core("ProgressiveBuffer");
+    var buffer = Activator.CreateInstance(bufferType, [backing, new int[] { 0,16,64 }])!;
+    using (var reader = (Stream)bufferType.GetMethod("Open")!.Invoke(buffer, null)!)
+    {
+        reader.Position = 16;
+        var pair = new byte[16];
+        var a = reader.ReadAsync(pair, 0, 8);
+        var b = reader.ReadAsync(pair, 8, 8);
+        bufferType.GetMethod("Publish")!.Invoke(buffer, [1]);
+        await Task.WhenAll(a,b).WaitAsync(TimeSpan.FromSeconds(3));
+        Check(reader.Position == 32 && pair.AsSpan().SequenceEqual(known.AsSpan(16,16)), "duplicate pending read");
+        Console.WriteLine("PASS | concurrent readers on one cursor returned 16..23 and 24..31");
+    }
     var gate = new GatedAudio();
     using var network = new HttpClient(gate);
     type.GetField("_media", Hidden)!.SetValue(resolver, network);
-    using (var input = await Start("seek"))
+    using (var input = await Start("boundary"))
     {
         Check(input.CanSeek && input.Length == gate.Data.Length, "length");
         var header = new byte[256 * 1024];
         await input.ReadExactlyAsync(header);
         Check(header.AsSpan(12, 4).SequenceEqual("free"u8), "edit list not neutralized");
+        input.Position = header.Length - 37;
+        var crossing = new byte[513];
+        var across = input.ReadAsync(crossing).AsTask();
+        var following = new byte[127];
+        var consecutive = input.ReadAsync(following).AsTask();
+        await Task.Delay(180);
+        Console.WriteLine($"Delayed boundary first read = {(across.IsCompletedSuccessfully ? across.Result : -1)}, next pending = {!consecutive.IsCompleted}");
+        gate.Next.TrySetResult();
+        await Task.WhenAll(across, consecutive).WaitAsync(TimeSpan.FromSeconds(3));
+        Check(across.Result == crossing.Length && consecutive.Result == following.Length &&
+            crossing.AsSpan().SequenceEqual(gate.Data.AsSpan(header.Length - 37, crossing.Length)) &&
+            following.AsSpan().SequenceEqual(gate.Data.AsSpan(header.Length - 37 + crossing.Length, following.Length)), "boundary continuity");
+        Console.WriteLine("PASS | delayed range boundary and simultaneous reads");
+        gate.Rest.TrySetResult();
+        await Audio("boundary");
+    }
+    gate = new GatedAudio();
+    using var seekNetwork = new HttpClient(gate);
+    type.GetField("_media", Hidden)!.SetValue(resolver, seekNetwork);
+    using (var input = await Start("seek"))
+    {
         input.Seek(17 << 20, SeekOrigin.Begin);
         var tail = new byte[300];
         var pending = input.ReadExactlyAsync(tail).AsTask();

@@ -325,6 +325,12 @@ public sealed class PlayerService
         _ui = ui;
         ApplyVolume();
         _mp.IsMuted = Settings.Current.Muted;
+        _mp.PlaybackSession.BufferingStarted += (s, _) =>
+            Log.Info($"버퍼링 시작 {s.Position.TotalSeconds:F2}s");
+        _mp.PlaybackSession.BufferingEnded += (s, _) =>
+            Log.Info($"버퍼링 종료 {s.Position.TotalSeconds:F2}s");
+        _mp.IsMutedChanged += (p, _) =>
+            Log.Info($"음소거 변경 {p.IsMuted} / {p.PlaybackSession.Position.TotalSeconds:F2}s");
         _mp.PlaybackSession.PlaybackStateChanged += (_, _) => Ui(() =>
         {
             // 실제로 소리가 나기 시작했을 때 한 번 — YouTube 시청 기록 · 추천에 남긴다

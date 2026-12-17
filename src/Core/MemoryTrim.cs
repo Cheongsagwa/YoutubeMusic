@@ -6,7 +6,7 @@ namespace OneMusic.Core;
 
 /// <summary>
 /// 창을 최소화하거나 한동안 다른 창(게임)을 쓰는 동안, 당장 안 쓰는 메모리를 Windows 에 돌려준다.
-/// .NET 힙을 한 번 압축하고 작업 집합을 비운다 — 화면 · 소리 품질과는 상관없고, 다시 쓰는 부분은 그때 돌아온다
+/// 재생 중에는 관리 스트림의 읽기를 멈출 수 있는 강제 GC와 작업 집합 비우기를 피한다.
 /// </summary>
 public static class MemoryTrim
 {
@@ -19,6 +19,7 @@ public static class MemoryTrim
 
     public static void Now()
     {
+        if (PlayerService.Instance is { } player && (player.IsPlaying || player.IsBuffering)) return;
         // 너무 자주 하지 않는다 (30초에 한 번)
         var now = Environment.TickCount64;
         if (now - _last < 30_000) return;

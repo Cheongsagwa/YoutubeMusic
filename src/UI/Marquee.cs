@@ -10,34 +10,29 @@ public sealed class Marquee : Grid
     private readonly TextBlock _label;
     private readonly TranslateTransform _move = new();
     private readonly RectangleGeometry _clip = new();
-    private readonly LinearGradientBrush _fade = new() { StartPoint = new(0, 0), EndPoint = new(1, 0) };
-    private readonly GradientStop _left = new(), _leftSolid = new(), _rightSolid = new(), _right = new();
-    private readonly Color _color;
-    private readonly Color _clear;
+    private readonly Canvas _viewport = new();
+    private SpriteVisual? _strip;
+    private CompositionVisualSurface? _surface;
+    private CompositionColorGradientStop _left = null!, _leftSolid = null!, _rightSolid = null!, _right = null!;
+    private double _lastX = -1;
     private long _start, _lastFrame;
     private bool _running;
 
     public Marquee(double size, FontWeight weight, Color color)
     {
-        _color = color;
-        _clear = Color.FromArgb(0, color.R, color.G, color.B);
         _label = Theme.Text("가A", size, weight, color);
         _label.TextTrimming = TextTrimming.None;
         _label.RenderTransform = _move;
         _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Height = Math.Ceiling(_label.DesiredSize.Height);
         _label.Text = "";
-        _leftSolid.Color = _rightSolid.Color = color;
-        foreach (var stop in new[] { _left, _leftSolid, _rightSolid, _right })
-            _fade.GradientStops.Add(stop);
-
         // Canvas는 폭을 제한하지 않아 긴 제목도 생략되지 않는다. 클립은 표시 영역에만 둔다.
-        var viewport = new Canvas { Clip = _clip };
-        viewport.Children.Add(_label);
-        Children.Add(viewport);
+        _viewport.Clip = _clip;
+        _viewport.Children.Add(_label);
+        Children.Add(_viewport);
         Background = new SolidColorBrush(Colors.Transparent);
         _label.SizeChanged += (_, _) => Restart();
-        SizeChanged += (_, _) => Restart();
+        _viewport.SizeChanged += (_, _) => Restart();
         Loaded += (_, _) => Restart();
         Unloaded += (_, _) => Stop();
     }
@@ -54,22 +49,56 @@ public sealed class Marquee : Grid
         }
     }
 
-    private double Over => _label.ActualWidth - ActualWidth;
+    private double Over => _label.ActualWidth - _viewport.ActualWidth;
+
+    // 글꼴이 바뀌는 구간마다 그라데이션이 반복되지 않도록 단색 글자 바깥에 마스크를 한 번만 씌운다.
+    private void PrepareStrip()
+    {
+        var source = Anim.V(_viewport);
+        if (_strip == null)
+        {
+            var c = source.Compositor;
+            _surface = c.CreateVisualSurface();
+            _surface.SourceVisual = source;
+            var image = c.CreateSurfaceBrush(_surface);
+            image.Stretch = CompositionStretch.Fill;
+            var mask = c.CreateLinearGradientBrush();
+            mask.StartPoint = Vector2.Zero;
+            mask.EndPoint = Vector2.UnitX;
+            mask.ColorStops.Add(_left = c.CreateColorGradientStop(0, Colors.Black));
+            mask.ColorStops.Add(_leftSolid = c.CreateColorGradientStop(0.1f, Colors.Black));
+            mask.ColorStops.Add(_rightSolid = c.CreateColorGradientStop(0.9f, Colors.Black));
+            mask.ColorStops.Add(_right = c.CreateColorGradientStop(1, Colors.Black));
+            var brush = c.CreateMaskBrush();
+            brush.Source = image;
+            brush.Mask = mask;
+            _strip = c.CreateSpriteVisual();
+            _strip.Brush = brush;
+            ElementCompositionPreview.SetElementChildVisual(this, _strip);
+        }
+        _surface!.SourceSize = _strip.Size = new Vector2((float)_viewport.ActualWidth, (float)_viewport.ActualHeight);
+        _strip.IsVisible = true;
+        source.Opacity = 0;
+    }
 
     private void Restart()
     {
         Stop();
-        _clip.Rect = new Rect(0, 0, ActualWidth, ActualHeight);
+        _clip.Rect = new Rect(0, 0, _viewport.ActualWidth, _viewport.ActualHeight);
         _move.X = 0;
-        _label.Opacity = 1;
-        if (!IsLoaded || ActualWidth <= 0 || Over <= 1 || Text.Length == 0)
+        _lastX = -1;
+        if (!IsLoaded || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0 || Over <= 0 || Text.Length == 0)
         {
-            _label.Foreground = Theme.B(_color);
+            if (_strip != null)
+            {
+                _strip.IsVisible = false;
+                Anim.V(_viewport).Opacity = 1;
+            }
             return;
         }
+        PrepareStrip();
         _start = Environment.TickCount64;
         _running = true;
-        _label.Foreground = _fade;
         Draw(0, 1);
         RenderLoop.Rendering += OnFrame;
     }
@@ -83,19 +112,19 @@ public sealed class Marquee : Grid
 
     private void Draw(double x, double alpha)
     {
-        var width = _label.ActualWidth;
-        if (width <= 0) return;
+        var width = _viewport.ActualWidth;
+        if (width <= 0 || _strip == null) return;
         var dpi = XamlRoot?.RasterizationScale ?? 1;
-        x = Math.Clamp(Math.Round(x * dpi) / dpi, 0, Math.Max(0, Over));
+        x = x >= Over ? Over : Math.Clamp(Math.Round(x * dpi) / dpi, 0, Math.Max(0, Over));
+        _strip.Opacity = (float)Math.Clamp(alpha, 0, 1);
+        if (_lastX == x) return;
+        _lastX = x;
         _move.X = -x;
-        _label.Opacity = alpha;
-        double edge = Math.Min(Edge, ActualWidth * 0.45);
-        _left.Color = x > 0 ? _clear : _color;
-        _right.Color = Over - x > 0.01 ? _clear : _color;
-        _left.Offset = x / width;
-        _leftSolid.Offset = (x + edge * Math.Clamp(x / 8, 0, 1)) / width;
-        _rightSolid.Offset = (x + ActualWidth - edge * Math.Clamp((Over - x) / 8, 0, 1)) / width;
-        _right.Offset = Math.Min(1, (x + ActualWidth) / width);
+        double edge = Math.Min(Edge / width, 0.45);
+        _left.Color = x > 0 ? Colors.Transparent : Colors.Black;
+        _right.Color = x < Over ? Colors.Transparent : Colors.Black;
+        _leftSolid.Offset = (float)Math.Max(0.0001, edge * Math.Clamp(x / 8, 0, 1));
+        _rightSolid.Offset = 1 - (float)Math.Max(0.0001, edge * Math.Clamp((Over - x) / 8, 0, 1));
     }
 
     private void OnFrame(object? sender, object args)
@@ -104,7 +133,7 @@ public sealed class Marquee : Grid
         if (!_running || now - _lastFrame < 15) return;
         _lastFrame = now;
         double over = Over;
-        if (over <= 1 || ActualWidth <= 0) { Restart(); return; }
+        if (over <= 0 || _viewport.ActualWidth <= 0) { Restart(); return; }
         var move = Math.Max(900, over / Speed * 1000);
         var end = HoldStart + move + HoldEnd;
         var t = (now - _start) % (end + Fade * 2);
