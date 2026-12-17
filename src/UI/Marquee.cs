@@ -1,105 +1,76 @@
-using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Brushes;
-using Microsoft.Graphics.Canvas.Text;
-using Microsoft.Graphics.Canvas.UI.Xaml;
 using Windows.UI.Text;
 
 namespace OneMusic.UI;
 
-/// <summary>
-/// 칸보다 긴 글자를 버스 LED 처럼 흘려서 끝까지 보여 주는 한 줄 글자 (pear marquee.ts 그대로).
-/// 2.2초 멈춤 → 초당 38px 로 끝까지 (cubic-bezier(.45,0,.55,1)) → 1.4초 멈춤 → 0.28초 사라졌다 처음으로 → 0.28초 나타남 → 반복.
-/// 넘칠 때만 양 끝을 22px 흐린다: 처음엔 오른쪽만 → 흐르기 시작하면 왼쪽도 → 끝에 닿으면 오른쪽은 사라짐.
-/// Win2D 로 직접 그린다 (XAML 글자에는 마스크를 걸 수 없어서).
-/// </summary>
+/// <summary>재생 바 글자는 일반 목록과 같은 XAML TextBlock으로 그리고, 넘칠 때만 이동한다.</summary>
 public sealed class Marquee : Grid
 {
-    private const float Speed = 38, Edge = 22;
+    private const double Speed = 38, Edge = 22;
     private const double HoldStart = 2200, HoldEnd = 1400, Fade = 280;
-
-    private readonly CanvasControl _canvas = new();
-    private readonly float _size;
-    private readonly FontWeight _weight;
-    private Color _color;
-    private string _text = "";
-    private CanvasTextLayout? _layout;
-    private float _need;
-    private long _start;
+    private readonly TextBlock _label;
+    private readonly TranslateTransform _move = new();
+    private readonly RectangleGeometry _clip = new();
+    private readonly LinearGradientBrush _fade = new() { StartPoint = new(0, 0), EndPoint = new(1, 0) };
+    private readonly GradientStop _left = new(), _leftSolid = new(), _rightSolid = new(), _right = new();
+    private readonly Color _color;
+    private readonly Color _clear;
+    private long _start, _lastFrame;
     private bool _running;
-    private float _x, _alpha = 1;
 
     public Marquee(double size, FontWeight weight, Color color)
     {
-        _size = (float)size;
-        _weight = weight;
         _color = color;
-        // 한 줄 높이 (XAML 글자와 같은 줄 간격)
-        var probe = Theme.Text("가A", size, weight, color);
-        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Height = Math.Ceiling(probe.DesiredSize.Height);
-        _canvas.Draw += OnDraw;
-        _canvas.CreateResources += (_, _) => _layout = null;
-        Children.Add(_canvas);
+        _clear = Color.FromArgb(0, color.R, color.G, color.B);
+        _label = Theme.Text("가A", size, weight, color);
+        _label.TextTrimming = TextTrimming.None;
+        _label.RenderTransform = _move;
+        _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Height = Math.Ceiling(_label.DesiredSize.Height);
+        _label.Text = "";
+        _leftSolid.Color = _rightSolid.Color = color;
+        foreach (var stop in new[] { _left, _leftSolid, _rightSolid, _right })
+            _fade.GradientStops.Add(stop);
+
+        // Canvas는 폭을 제한하지 않아 긴 제목도 생략되지 않는다. 클립은 표시 영역에만 둔다.
+        var viewport = new Canvas { Clip = _clip };
+        viewport.Children.Add(_label);
+        Children.Add(viewport);
         Background = new SolidColorBrush(Colors.Transparent);
+        _label.SizeChanged += (_, _) => Restart();
         SizeChanged += (_, _) => Restart();
-        Unloaded += (_, _) => Stop();
         Loaded += (_, _) => Restart();
+        Unloaded += (_, _) => Stop();
     }
 
     public string Text
     {
-        get => _text;
+        get => _label.Text;
         set
         {
             value ??= "";
-            if (_text == value) return;
-            _text = value;
-            _layout = null;
+            if (_label.Text == value) return;
+            _label.Text = value;
             Restart();
         }
     }
 
-    public Brush Foreground
-    {
-        set
-        {
-            if (value is SolidColorBrush b) _color = b.Color;
-            _canvas.Invalidate();
-        }
-    }
-
-    private CanvasTextLayout Layout(ICanvasResourceCreator rc)
-    {
-        if (_layout != null) return _layout;
-        using var fmt = new CanvasTextFormat
-        {
-            FontFamily = Win2DFont.Family,
-            FontSize = _size,
-            FontWeight = _weight,
-            WordWrapping = CanvasWordWrapping.NoWrap,
-        };
-        _layout = new CanvasTextLayout(rc, _text, fmt, 100000, 1000);
-        _need = (float)_layout.LayoutBounds.Width;
-        return _layout;
-    }
-
-    private float Over => _need - (float)ActualWidth;
+    private double Over => _label.ActualWidth - ActualWidth;
 
     private void Restart()
     {
-        _x = 0;
-        _alpha = 1;
+        Stop();
+        _clip.Rect = new Rect(0, 0, ActualWidth, ActualHeight);
+        _move.X = 0;
+        _label.Opacity = 1;
+        if (!IsLoaded || ActualWidth <= 0 || Over <= 1 || Text.Length == 0)
+        {
+            _label.Foreground = Theme.B(_color);
+            return;
+        }
         _start = Environment.TickCount64;
-        if (_canvas.IsLoaded && _canvas.ReadyToDraw) Layout(_canvas);
-        if (_layout != null && Over > 1 && ActualWidth > 0) Begin();
-        else Stop();
-        _canvas.Invalidate();
-    }
-
-    private void Begin()
-    {
-        if (_running) return;
         _running = true;
+        _label.Foreground = _fade;
+        Draw(0, 1);
         RenderLoop.Rendering += OnFrame;
     }
 
@@ -110,56 +81,37 @@ public sealed class Marquee : Grid
         RenderLoop.Rendering -= OnFrame;
     }
 
-    private long _lastFrame;
-
-    private void OnFrame(object? s, object e)
+    private void Draw(double x, double alpha)
     {
-        var now = Environment.TickCount64;
-        if (now - _lastFrame < 15) return; // 60fps 면 충분
-        _lastFrame = now;
-        var over = Over;
-        if (over <= 1) { Stop(); _x = 0; _alpha = 1; _canvas.Invalidate(); return; }
-        var move = Math.Max(900, over / Speed * 1000);
-        var total = HoldStart + move + HoldEnd + Fade * 2;
-        var t = (now - _start) % total;
-        if (t < HoldStart) { _x = 0; _alpha = 1; }
-        else if (t < HoldStart + move) { _x = over * (float)Tween.Bezier(0.45, 0, 0.55, 1, (t - HoldStart) / move); _alpha = 1; }
-        else if (t < HoldStart + move + HoldEnd) { _x = over; _alpha = 1; }
-        else if (t < HoldStart + move + HoldEnd + Fade) { _x = over; _alpha = 1 - (float)((t - HoldStart - move - HoldEnd) / Fade); }
-        else { _x = 0; _alpha = (float)((t - HoldStart - move - HoldEnd - Fade) / Fade); }
-        _canvas.Invalidate();
+        var width = _label.ActualWidth;
+        if (width <= 0) return;
+        var dpi = XamlRoot?.RasterizationScale ?? 1;
+        x = Math.Clamp(Math.Round(x * dpi) / dpi, 0, Math.Max(0, Over));
+        _move.X = -x;
+        _label.Opacity = alpha;
+        double edge = Math.Min(Edge, ActualWidth * 0.45);
+        _left.Color = x > 0 ? _clear : _color;
+        _right.Color = Over - x > 0.01 ? _clear : _color;
+        _left.Offset = x / width;
+        _leftSolid.Offset = (x + edge * Math.Clamp(x / 8, 0, 1)) / width;
+        _rightSolid.Offset = (x + ActualWidth - edge * Math.Clamp((Over - x) / 8, 0, 1)) / width;
+        _right.Offset = Math.Min(1, (x + ActualWidth) / width);
     }
 
-    private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    private void OnFrame(object? sender, object args)
     {
-        if (_text.Length == 0) return;
-        var hadLayout = _layout != null;
-        var layout = Layout(sender);
-        // 처음 그릴 때 글자 폭을 알게 되면 흐름을 시작한다
-        if (!hadLayout && Over > 1 && !_running) { _start = Environment.TickCount64; Begin(); }
-        var w = (float)ActualWidth;
-        var h = (float)ActualHeight;
-        if (w <= 0) return;
-        var y = (h - (float)layout.LayoutBounds.Height) / 2 - (float)layout.LayoutBounds.Top;
-        var ds = args.DrawingSession;
-        var over = _need - w;
-        if (over <= 1)
-        {
-            ds.DrawTextLayout(layout, 0, y, _color);
-            return;
-        }
-        // 양 끝 흐림: 왼쪽은 흐르기 시작하면(8px 안에서 서서히), 오른쪽은 끝에 닿기 전까지
-        var l = Edge * Math.Clamp(_x / 8f, 0, 1);
-        var r = Edge * Math.Clamp((over - _x) / 8f, 0, 1);
-        var stops = new[]
-        {
-            new CanvasGradientStop { Position = 0, Color = Color.FromArgb((byte)(l > 0.5f ? 0 : 255), 0, 0, 0) },
-            new CanvasGradientStop { Position = Math.Clamp(l / w, 0, 0.49f), Color = Colors.Black },
-            new CanvasGradientStop { Position = Math.Clamp(1 - r / w, 0.51f, 1), Color = Colors.Black },
-            new CanvasGradientStop { Position = 1, Color = Color.FromArgb((byte)(r > 0.5f ? 0 : 255), 0, 0, 0) },
-        };
-        using var mask = new CanvasLinearGradientBrush(sender, stops) { StartPoint = new Vector2(0, 0), EndPoint = new Vector2(w, 0) };
-        using (ds.CreateLayer(mask))
-            ds.DrawTextLayout(layout, -_x, y, Color.FromArgb((byte)(_color.A * Math.Clamp(_alpha, 0, 1)), _color.R, _color.G, _color.B));
+        var now = Environment.TickCount64;
+        if (!_running || now - _lastFrame < 15) return;
+        _lastFrame = now;
+        double over = Over;
+        if (over <= 1 || ActualWidth <= 0) { Restart(); return; }
+        var move = Math.Max(900, over / Speed * 1000);
+        var end = HoldStart + move + HoldEnd;
+        var t = (now - _start) % (end + Fade * 2);
+        if (t < HoldStart) Draw(0, 1);
+        else if (t < HoldStart + move) Draw(over * Tween.Bezier(0.45, 0, 0.55, 1, (t - HoldStart) / move), 1);
+        else if (t < end) Draw(over, 1);
+        else if (t < end + Fade) Draw(over, 1 - (t - end) / Fade);
+        else Draw(0, (t - end - Fade) / Fade);
     }
 }

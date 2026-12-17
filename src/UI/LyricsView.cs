@@ -124,7 +124,7 @@ public sealed class LyricsView : Grid
     private Color _glowColor;
     private static readonly CanvasTextFormat FmtOn = Format(true), FmtOff = Format(false);
     private bool _loaded, _looping, _sleeping;
-    private float _layoutWidth = -1;
+    private float _layoutWidth = -1, _layoutDpi;
     private List<LyricLine>? _layoutLines;
     private readonly float[] _glow = new float[4096];
     private long _last;
@@ -243,7 +243,8 @@ public sealed class LyricsView : Grid
     private void EnsureLayout(CanvasControl sender, float width)
     {
         var lines = LyricsState.Instance.Lines;
-        if (lines == _layoutLines && Math.Abs(width - _layoutWidth) < 0.5f) return;
+        if (lines == _layoutLines && sender.Dpi == _layoutDpi && Math.Abs(width - _layoutWidth) < 0.5f) return;
+        _layoutDpi = sender.Dpi;
         ClearText();
         _layoutLines = lines;
         _layoutWidth = width;
@@ -336,6 +337,7 @@ public sealed class LyricsView : Grid
         if (w <= 0) return;
         EnsureLayout(sender, w);
         var ds = args.DrawingSession;
+        float pixels = sender.Dpi / 96f;
         var synced = LyricsState.Instance.Synced;
         var now = Environment.TickCount64;
         for (var i = 0; i < _layout.Count; i++)
@@ -357,7 +359,6 @@ public sealed class LyricsView : Grid
                 ds.FillRoundedRectangle(4, y - 8, (float)ActualWidth - 16, lh + 16, 16, 16, Color.FromArgb((byte)(15 * edge), 255, 255, 255));
 
             var alpha = (0.3f + 0.7f * g) * edge;
-            var scale = 0.96f + 0.04f * g;
             var glowAmt = 0f;
             if (isCurrent)
             {
@@ -372,10 +373,9 @@ public sealed class LyricsView : Grid
                 _text[i] = (on, off);
             }
             var tl = isCurrent || !synced ? on : off!;
-            var x = Inset;
-            var oldTransform = ds.Transform;
-            // 크기는 왼쪽 가운데 기준 (transform-origin: 0 50%)
-            ds.Transform = Matrix3x2.CreateScale(scale, scale, new Vector2(x, y + lh / 2)) * oldTransform;
+            // 글자 크기를 변환 행렬로 축소하지 않고 굵기와 밝기로 현재 줄을 표시한다.
+            float x = MathF.Round(Inset * pixels) / pixels;
+            y = MathF.Round(y * pixels) / pixels;
             if (glowAmt > 0.01f && Glow.A > 0)
             {
                 // 앨범 색 빛 (text-shadow 0 0 1.5rem, 70%) — 줄 길이 동안 0 으로
@@ -384,7 +384,6 @@ public sealed class LyricsView : Grid
                 ds.DrawImage(bmp, x - GlowPad, y - GlowPad, bmp.Bounds, glowAmt * edge);
             }
             ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
-            ds.Transform = oldTransform;
         }
     }
 

@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Documents;
 using OneMusic.Core;
 
 namespace OneMusic.UI;
@@ -60,9 +60,9 @@ public sealed class CommentsView : Grid
         Children.Add(_compose);
 
         _scroll.Content = _list;
-        EdgeMask.Attach(_scroll);
-        SetRow(_scroll, 2);
-        Children.Add(_scroll);
+        var viewport = EdgeMask.PanelViewport(_scroll);
+        SetRow(viewport, 2);
+        Children.Add(viewport);
         _scroll.ViewChanged += (_, _) =>
         {
             if (_scroll.VerticalOffset > _scroll.ScrollableHeight - 400) More();

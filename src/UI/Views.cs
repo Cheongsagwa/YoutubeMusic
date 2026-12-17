@@ -505,7 +505,7 @@ public sealed class ShelvesView : ScrollPage
         return sv;
     }
 
-    /// <param name="pixelFade">메인 화면 줄은 픽셀 마스크(EdgeMask). 재생 화면 패널 안은 이미 EdgeMask 목록 안이라 겹치지 않게 옛 방식(ListFade)</param>
+    /// <param name="pixelFade">메인 화면 줄은 픽셀 마스크(EdgeMask). 재생 화면 안은 원본 텍스트를 유지하고 양 끝 항목의 투명도만 바꾼다</param>
     internal static ScrollViewer HorizontalRow(out StackPanel row, bool pixelFade = true)
     {
         var sv = new ScrollViewer

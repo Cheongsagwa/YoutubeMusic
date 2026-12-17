@@ -149,6 +149,108 @@ public static class Tip
 /// </summary>
 public static class EdgeMask
 {
+    // 재생 패널은 중앙의 XAML을 그대로 표시하고 위아래 띠만 합성한다.
+    public static Grid PanelViewport(ScrollViewer sv)
+    {
+        var viewport = new Grid();
+        var center = new Grid();
+        var overlay = new Grid { IsHitTestVisible = false };
+        center.Children.Add(sv);
+        viewport.Children.Add(center);
+        viewport.Children.Add(overlay);
+
+        var source = Anim.V(sv);
+        var c = source.Compositor;
+        var clip = c.CreateInsetClip();
+        Anim.V(center).Clip = clip;
+        var edges = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(overlay, edges);
+
+        // 원본 스크롤 뷰는 자르지 않는다. 가운데 영역만 부모에서 클립한다.
+        Action<float, float, float, bool> Strip(bool top)
+        {
+            var surface = c.CreateVisualSurface();
+            surface.SourceVisual = source;
+            var image = c.CreateSurfaceBrush(surface);
+            image.Stretch = CompositionStretch.Fill;
+            var mask = c.CreateLinearGradientBrush();
+            mask.StartPoint = new Vector2(0, top ? 0 : 1);
+            mask.EndPoint = new Vector2(0, top ? 1 : 0);
+            var outer = c.CreateColorGradientStop(0, Colors.Black);
+            mask.ColorStops.Add(outer);
+            mask.ColorStops.Add(c.CreateColorGradientStop(1, Colors.Black));
+            var brush = c.CreateMaskBrush();
+            brush.Source = image;
+            brush.Mask = mask;
+            var sprite = c.CreateSpriteVisual();
+            sprite.Brush = brush;
+            edges.Children.InsertAtTop(sprite);
+            bool? previous = null;
+            return (width, y, height, fade) =>
+            {
+                if (height <= 0 || width <= 0)
+                {
+                    sprite.IsVisible = false;
+                    previous = null;
+                    return;
+                }
+                sprite.IsVisible = true;
+                var size = new Vector2(width, height);
+                var offset = new Vector2(0, y);
+                if (sprite.Size != size || surface.SourceOffset != offset)
+                {
+                    sprite.Offset = new Vector3(offset, 0);
+                    surface.SourceOffset = offset;
+                    surface.SourceSize = sprite.Size = size;
+                }
+                if (previous == fade) return;
+                var target = fade ? Color.FromArgb(0, 0, 0, 0) : Colors.Black;
+                if (previous == null || !Anim.Enabled)
+                {
+                    outer.StopAnimation("Color");
+                    outer.Color = target;
+                }
+                else
+                {
+                    var animation = c.CreateColorKeyFrameAnimation();
+                    animation.InsertKeyFrame(1, target, c.CreateLinearEasingFunction());
+                    animation.Duration = TimeSpan.FromMilliseconds(300);
+                    outer.StartAnimation("Color", animation);
+                }
+                previous = fade;
+            };
+        }
+
+        var upper = Strip(true);
+        var lower = Strip(false);
+        Vector4? last = null;
+        void Sync()
+        {
+            var w = (float)sv.ActualWidth;
+            var h = (float)sv.ActualHeight;
+            var scale = (float)(sv.XamlRoot?.RasterizationScale ?? 1);
+            var flags = (sv.VerticalOffset > 1 ? 1 : 0) |
+                        (sv.VerticalOffset < sv.ScrollableHeight - 1 ? 2 : 0);
+            var state = new Vector4(w, h, scale, flags);
+            if (state == last) return;
+            last = state;
+            float Band(float dip) => flags == 0 || w <= 0 ? 0 :
+                MathF.Floor(Math.Min(dip, h * 0.45f) * scale) / scale;
+            var top = Band(44);
+            var bottom = Band(56);
+            clip.TopInset = top;
+            clip.BottomInset = bottom;
+            upper(w, 0, top, (flags & 1) != 0);
+            lower(w, h - bottom, bottom, (flags & 2) != 0);
+        }
+
+        sv.Loaded += (_, _) => Sync();
+        sv.SizeChanged += (_, _) => Sync();
+        sv.ViewChanged += (_, _) => Sync();
+        sv.RegisterPropertyChangedCallback(ScrollViewer.ScrollableHeightProperty, (_, _) => Sync());
+        return viewport;
+    }
+
     /// <param name="start">위(가로면 왼쪽) 흐림 띠 — 0 이면 흐리지 않는다</param>
     /// <param name="end">아래(가로면 오른쪽) 흐림 띠</param>
     /// <param name="horizontal">가로 줄 — 왼쪽 · 오른쪽 끝을 흐린다</param>

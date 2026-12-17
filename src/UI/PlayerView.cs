@@ -103,6 +103,7 @@ public sealed class PlayerView : Grid
     private readonly LyricsSourceBar _sourceBar = new();
     private readonly CommentsView _comments = new();
     private readonly ScrollViewer _related = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+    private readonly Grid _relatedTab;
     private readonly StackPanel _relatedList = new() { Spacing = 8 };
     private string? _relatedFor;
     private readonly List<TrackRow> _rows = new();
@@ -205,10 +206,9 @@ public sealed class PlayerView : Grid
         Grid.SetRow(autoRow, 1);
         _queueTab.Children.Add(autoRow);
         _queueScroll.Content = _queue;
-        // 패널 안 목록도 더 있는 쪽 끝을 흐린다 (pear scroll-fade: 위 44 · 아래 56)
-        EdgeMask.Attach(_queueScroll);
-        Grid.SetRow(_queueScroll, 2);
-        _queueTab.Children.Add(_queueScroll);
+        var queueViewport = EdgeMask.PanelViewport(_queueScroll);
+        Grid.SetRow(queueViewport, 2);
+        _queueTab.Children.Add(queueViewport);
         content.Children.Add(_queueTab);
 
         // 가사 탭: 출처 고르기 카드 + 가사
@@ -222,8 +222,8 @@ public sealed class PlayerView : Grid
         content.Children.Add(_lyricsTab);
         content.Children.Add(_comments);
         _related.Content = _relatedList;
-        EdgeMask.Attach(_related);
-        content.Children.Add(_related);
+        _relatedTab = EdgeMask.PanelViewport(_related);
+        content.Children.Add(_relatedTab);
         Grid.SetRow(content, 1);
         _panel.Children.Add(content);
         Grid.SetColumn(_panel, 1);
@@ -241,7 +241,7 @@ public sealed class PlayerView : Grid
 
     private void ShowTab(int i)
     {
-        var views = new FrameworkElement[] { _queueTab, _lyricsTab, _comments, _related };
+        var views = new FrameworkElement[] { _queueTab, _lyricsTab, _comments, _relatedTab };
         for (var k = 0; k < views.Length; k++) views[k].Visibility = k == i ? Visibility.Visible : Visibility.Collapsed;
         _lyrics.Active = i == 1 && IsOpen;
         Anim.Appear(views[i], 0, 10);
