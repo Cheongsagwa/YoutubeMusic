@@ -1,4 +1,4 @@
-﻿using Windows.Media;
+using Windows.Media;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Media.Streaming.Adaptive;
@@ -538,7 +538,7 @@ public sealed class PlayerService
             var keep = Queue.Take(Math.Max(AutoStart, Index + 1)).ToList();
             var known = keep.Select(x => x.VideoId).ToHashSet();
             Queue = keep.Concat(data.Tracks.Where(x => known.Add(x.VideoId))).ToList();
-            if (Index + 1 < Queue.Count) StreamResolver.Instance.Prefetch(Queue[Index + 1].VideoId);
+            if (Index + 1 < Queue.Count) PrepareNext(Queue[Index + 1].VideoId);
         }
         catch (Exception e) { Log.Warn($"라디오 불러오기 실패: {e.Message}"); }
         finally
@@ -616,7 +616,7 @@ public sealed class PlayerService
             Queue = keep.Concat(data.Tracks.Where(t => known.Add(t.VideoId))).ToList();
             if (!keepChips || AutoChips.Count == 0) AutoChips = data.Chips;
             RelatedBrowseId ??= data.RelatedBrowseId;
-            if ((Autoplay || !ShowAutoplayToggle) && Index + 1 < Queue.Count) StreamResolver.Instance.Prefetch(Queue[Index + 1].VideoId);
+            if ((Autoplay || !ShowAutoplayToggle) && Index + 1 < Queue.Count) PrepareNext(Queue[Index + 1].VideoId);
         }
         catch (Exception e) { Log.Warn($"자동재생 목록 불러오기 실패: {e.Message}"); }
         finally
@@ -655,7 +655,7 @@ public sealed class PlayerService
         if (Index + 1 < AutoStart) AutoStart += added;
         else AutoStart = Index + 1 + added;
         QueueChanged?.Invoke();
-        StreamResolver.Instance.Prefetch(tracks[0].VideoId);
+        PrepareNext(tracks[0].VideoId);
     }
 
     /// <summary>고른 곡들 끝(자동재생 구간 앞)에 붙인다 ('현재 재생목록에 추가')</summary>
@@ -704,6 +704,7 @@ public sealed class PlayerService
         SetPager(null);
         _loadCts?.Cancel();
         _mp.Pause();
+        ResetNext();
         _mp.Source = null;
         _gainFor = _reportPending = null;
         _pendingStart = 0;
@@ -735,7 +736,7 @@ public sealed class PlayerService
         if (from >= AutoStart && to < AutoStart) AutoStart++;
         else if (from < AutoStart && to >= AutoStart) AutoStart--;
         QueueChanged?.Invoke();
-        if (Index + 1 < Queue.Count) StreamResolver.Instance.Prefetch(Queue[Index + 1].VideoId);
+        if (Index + 1 < Queue.Count) PrepareNext(Queue[Index + 1].VideoId);
     }
 
     /// <summary>목록에서 뺀다 (지금 곡은 못 뺌)</summary>
@@ -831,6 +832,39 @@ public sealed class PlayerService
 
     // ───────────────────────── 내부 ─────────────────────────
 
+    private string? _nextId;
+    private MediaSource? _prepared;
+    private int _nextGeneration;
+
+    private void ResetNext()
+    {
+        ++_nextGeneration;
+        _nextId = null;
+        _prepared?.Dispose();
+        _prepared = null;
+    }
+
+    private async void PrepareNext(string id)
+    {
+        if (VideoMode || _nextId == id) return;
+        ResetNext();
+        _nextId = id;
+        int generation = _nextGeneration;
+        MediaSource? source = null;
+        try
+        {
+            var input = await StreamResolver.Instance.PrepareNext(id);
+            if (generation != _nextGeneration) { input.Dispose(); return; }
+            source = MediaSource.CreateFromStream(input.AsRandomAccessStream(), "audio/mp4");
+            await source.OpenAsync();
+            if (generation != _nextGeneration) return;
+            _prepared = source;
+            source = null;
+        }
+        catch { if (generation == _nextGeneration) _nextId = null; }
+        finally { source?.Dispose(); }
+    }
+
     private async Task Load(Task<QueueData>? radio = null)
     {
         var t = Current;
@@ -843,7 +877,8 @@ public sealed class PlayerService
         _triedFallback = false;
         Loading = true;
         // 앨범아트와 가사 UI를 갱신하는 동안 오디오도 먼저 준비한다.
-        var audio = !VideoMode ? StreamResolver.Instance.OpenAudio(t.VideoId, false, cts.Token) : null;
+        var audio = !VideoMode && (_nextId != t.VideoId || _prepared == null)
+            ? StreamResolver.Instance.OpenAudio(t.VideoId, false, cts.Token) : null;
         TrackChanged?.Invoke();
         StateChanged?.Invoke();
         await Open(t, false, cts.Token, radio: radio, audio: audio);
@@ -852,6 +887,9 @@ public sealed class PlayerService
     private async Task Open(Track t, bool fallback, CancellationToken ct, bool play = true,
         Task<QueueData>? radio = null, Task<Stream>? audio = null)
     {
+        var prepared = !fallback && !VideoMode && audio == null && _nextId == t.VideoId ? _prepared : null;
+        if (prepared != null) _prepared = null;
+        ResetNext();
         if (!fallback) AutoLink(t, radio);
         var vid = VideoMode && !fallback ? VideoIdFor(t) : null;
         // 소리 크기는 스트림을 받는 동안 같이 받는다 (영상이면 영상 쪽 소리)
@@ -871,6 +909,11 @@ public sealed class PlayerService
                     throw new InvalidOperationException($"영상 목록 열기 실패: {r.Status} {r.ExtendedError?.Message}");
                 if (ct.IsCancellationRequested) return;
                 item = new MediaPlaybackItem(MediaSource.CreateFromAdaptiveMediaSource(r.MediaSource));
+            }
+            else if (prepared != null)
+            {
+                item = new MediaPlaybackItem(prepared);
+                Log.Info("다음 곡 사전 열기 사용");
             }
             else
             {
@@ -901,7 +944,7 @@ public sealed class PlayerService
             Log.Info($"재생: {t.Artist} - {t.Title} ({(vid != null ? "뮤직비디오 " + vid : StreamResolver.Instance.LastSource)})");
             _unplayableRun = 0;
             // 다음 곡 주소를 미리 받아 둔다
-            if (Index + 1 < Queue.Count) StreamResolver.Instance.Prefetch(Queue[Index + 1].VideoId);
+            if (Index + 1 < Queue.Count) PrepareNext(Queue[Index + 1].VideoId);
         }
         catch (Exception) when (ct.IsCancellationRequested) { }
         catch (UnplayableException e) when (vid == null)

@@ -33,7 +33,7 @@ public sealed class StreamResolver
     {
         public readonly CancellationTokenSource Stop = new();
         public readonly TaskCompletionSource<ProgressiveBuffer?> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<byte[]> Complete = null!;
+        public Task<AudioFile> Complete = null!;
         public bool Pinned;
         public int Players;
     }
@@ -59,10 +59,12 @@ public sealed class StreamResolver
         return job;
     }
 
-    public Task<byte[]> Audio(string videoId, bool fresh, CancellationToken ct)
+    public async Task<byte[]> Audio(string videoId, bool fresh, CancellationToken ct)
     {
-        if (ct.IsCancellationRequested) return Task.FromCanceled<byte[]>(ct);
-        lock (_audio) return Acquire(videoId, fresh, true).Complete.WaitAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        Task<AudioFile> task;
+        lock (_audio) task = Acquire(videoId, fresh, true).Complete;
+        return await (await task.WaitAsync(ct).ConfigureAwait(false)).Bytes().ConfigureAwait(false);
     }
 
     public async Task<Stream> OpenAudio(string id, bool fresh, CancellationToken ct)
@@ -81,7 +83,7 @@ public sealed class StreamResolver
         if (!job.Complete.IsCompleted && await job.Ready.Task.WaitAsync(ct).ConfigureAwait(false) is { } buffer
             && !job.Complete.IsCompleted) return buffer.Open();
         var data = await job.Complete.WaitAsync(ct).ConfigureAwait(false);
-        return new MemoryStream(data, writable: false);
+        return data.Stream();
     }
 
     private void StopUnused(string id, AudioJob job)
@@ -147,36 +149,50 @@ public sealed class StreamResolver
             if (string.IsNullOrEmpty(id)) return;
             lock (Instance._audio) if (Instance._audio.ContainsKey(id)) return;
             if (!Instance._hoverGate.Wait(0)) return;
-            _ = Instance.PrefetchAudio(id, hover: true);
+            _ = Instance.PrefetchHover(id);
         }
     }
 
     /// <summary>다음 곡을 미리 받아 둔다 (곡이 바뀔 때 바로 시작되게)</summary>
-    public void Prefetch(string videoId) => _ = PrefetchAudio(videoId);
+    internal async Task<Stream> PrepareNext(string id)
+    {
+        Task<AudioFile> task;
+        lock (_audio)
+        {
+            foreach (var (key, other) in _audio.ToArray())
+                if (key != id) StopUnused(key, other);
+            task = Acquire(id, false, false).Complete;
+        }
+        if (Settings.Current.Normalize) _ = Loudness(id);
+        return (await task.ConfigureAwait(false)).Stream();
+    }
 
-    private async Task PrefetchAudio(string videoId, bool hover = false)
+    private async Task PrefetchHover(string videoId)
     {
         try
         {
-            Task<byte[]> audio;
-            lock (_audio) audio = Acquire(videoId, false, false).Complete;
-            if (!hover && Settings.Current.Normalize) await Task.WhenAll(audio, Loudness(videoId)).ConfigureAwait(false);
-            else await audio.ConfigureAwait(false);
+            Task<AudioFile> audio;
+            lock (_audio)
+            {
+                if (ImageCache.Paused || _audio.Values.Any(j => !j.Complete.IsCompleted)) return;
+                audio = Acquire(videoId, false, false).Complete;
+            }
+            await audio.ConfigureAwait(false);
         }
         catch { /* 실제로 재생할 때 다시 시도 */ }
-        finally { if (hover) _hoverGate.Release(); }
+        finally { _hoverGate.Release(); }
     }
 
     /// <summary>
     /// 2MB 조각으로 나눠 동시에 6개씩 받는다.
     /// YouTube 는 큰 파일을 한 번에 달라고 하면 재생 속도 정도로 느리게 줘서, 30분 넘는 곡은 시간 안에 다 못 받았다
     /// </summary>
-    private async Task<byte[]> Download(string videoId, bool fresh, AudioJob job, bool progressive)
+    private async Task<AudioFile> Download(string videoId, bool fresh, AudioJob job, bool progressive)
     {
         var ct = job.Stop.Token;
         ct.ThrowIfCancellationRequested();
         // 오프라인 저장한 곡이면 인터넷 없이
-        if (!fresh && await Offline.Instance.Read(videoId) is { } saved)
+        if (!fresh && await Offline.Instance.Open(videoId) is { } saved)
         {
             lock (_quality) _quality[videoId] = "오프라인 저장본 (저장할 때 받은 음질)";
             return saved;
@@ -197,10 +213,10 @@ public sealed class StreamResolver
             job.Ready.TrySetResult(buffer);
             Log.Info($"성능: 주소 확보 → 재생 버퍼 준비 {sw.ElapsedMilliseconds} ms");
         }
-        Task<byte[]> Fetch(string address) =>
+        Task<AudioFile> Fetch(string address) =>
             AudioDownload.Receive(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null, ct,
                 progressive ? Ready : null);
-        byte[] bytes;
+        AudioFile bytes;
         try { bytes = await Fetch(url); }
         catch (Exception e) when (!fresh && !ct.IsCancellationRequested && !job.Ready.Task.IsCompleted &&
             e is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
@@ -210,7 +226,7 @@ public sealed class StreamResolver
             bytes = await Fetch(url);
         }
         ct.ThrowIfCancellationRequested();
-        var fixedCount = job.Ready.Task.IsCompleted ? 0 : Mp4Fix.NeutralizeEditLists(bytes);
+        var fixedCount = job.Ready.Task.IsCompleted ? 0 : bytes.Fix();
         var client = System.Text.RegularExpressions.Regex.Match(url, @"[?&]c=([^&]+)").Groups[1].Value;
         Log.Info($"오디오 받음 {videoId}: {bytes.Length / 1024} KB / {sw.ElapsedMilliseconds} ms (클라이언트 {client}){(fixedCount > 0 ? " (편집 목록 정리)" : "")}");
         var itag = System.Text.RegularExpressions.Regex.Match(url, @"[?&]itag=(\d+)").Groups[1].Value;
@@ -250,7 +266,7 @@ public sealed class StreamResolver
         }
         lock (_audio)
             if (_audio.TryGetValue(videoId, out var a) && a.Complete.IsCompletedSuccessfully)
-                list.Add(("메모리", $"{a.Complete.Result.Length / 1024.0 / 1024.0:0.0} MB"));
+                list.Add((a.Complete.Result.Memory == null ? "디스크" : "메모리", $"{a.Complete.Result.Length / 1024.0 / 1024.0:0.0} MB"));
         return list;
     }
 
@@ -380,17 +396,11 @@ public sealed class StreamResolver
     private async Task<string> ViaColdPremium(string videoId, CancellationToken ct)
     {
         var cookies = IOPath.Combine(Log.AppDataDir, $"yt-cookies-{Guid.NewGuid():N}.txt");
-        try
-        {
-            Auth.WriteNetscape(cookies);
-            return await RunYtDlp(videoId,
+        try { Auth.WriteNetscape(cookies); }
+        catch { try { File.Delete(cookies); } catch { } throw; }
+        return await RunYtDlp(videoId,
                 $"-f \"141/bestaudio[ext=m4a]\" -g --no-warnings --no-playlist --js-runtimes \"{JsRuntime}\" --cookies \"{cookies}\" " +
-                $"--extractor-args \"youtube:player_client=web_music\" \"https://music.youtube.com/watch?v={videoId}\"", ct);
-        }
-        finally
-        {
-            try { File.Delete(cookies); } catch { }
-        }
+                $"--extractor-args \"youtube:player_client=web_music\" \"https://music.youtube.com/watch?v={videoId}\"", ct, cookies);
     }
 
     // ── 켜 둔 yt-dlp ──
@@ -448,7 +458,9 @@ public sealed class StreamResolver
     /// <summary>켜 둔 yt-dlp 로 주소를 받는다 — 못 받으면 null (이어서 새로 켜는 길로)</summary>
     private async Task<string?> ViaWarm(string videoId, CancellationToken ct)
     {
-        await _warmGate.WaitAsync(ct);
+        bool foreground;
+        lock (_audio) foreground = _audio.TryGetValue(videoId, out var job) && job.Players > 0;
+        if (!await _warmGate.WaitAsync(foreground ? 150 : Timeout.Infinite, ct)) return null;
         try
         {
             KeepWarm();
@@ -983,7 +995,22 @@ public sealed class StreamResolver
         return list;
     }
 
-    private async Task<string> RunYtDlp(string videoId, string args, CancellationToken ct)
+    private Task<string> RunYtDlp(string videoId, string args, CancellationToken ct, string? cookies = null)
+    {
+        var ready = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Drain();
+        return ready.Task;
+
+        async Task Drain()
+        {
+            try { ready.TrySetResult(await Extract(videoId, args, ct, ready).ConfigureAwait(false)); }
+            catch (OperationCanceledException) { ready.TrySetCanceled(ct); }
+            catch (Exception e) { ready.TrySetException(e); }
+            finally { if (cookies != null) try { File.Delete(cookies); } catch { } }
+        }
+    }
+
+    private async Task<string> Extract(string videoId, string args, CancellationToken ct, TaskCompletionSource<string> ready)
     {
         var psi = new ProcessStartInfo(YtDlpPath, args)
         {
@@ -992,16 +1019,28 @@ public sealed class StreamResolver
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        psi.Environment["PYTHONUNBUFFERED"] = "1";
         var swYt = Stopwatch.StartNew();
         ct.ThrowIfCancellationRequested();
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("yt-dlp 실행 실패");
         using var cancel = ct.Register(() => { try { p.Kill(true); } catch { } });
         var stderr = p.StandardError.ReadToEndAsync();
-        var output = await p.StandardOutput.ReadToEndAsync();
+        string? result = null;
+        while (await p.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            if (result != null || string.IsNullOrWhiteSpace(line)) continue;
+            result = line.Trim();
+            if (!ct.IsCancellationRequested && Uri.TryCreate(result, UriKind.Absolute, out var uri)
+                && uri.Scheme == Uri.UriSchemeHttps)
+            {
+                ready.TrySetResult(result);
+                Log.Info($"주소 준비 {videoId}: {swYt.ElapsedMilliseconds} ms");
+            }
+        }
         var err = await stderr;
         await p.WaitForExitAsync();
         ct.ThrowIfCancellationRequested();
-        var result = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        // Keep draining the process after handing off its first complete URL.
         if (string.IsNullOrEmpty(result) || !(result.StartsWith("http") || result.StartsWith('{')))
         {
             // 지역 제한 · 삭제된 곡 — 어떤 클라이언트 · 로그인으로도 안 열린다 (yt-dlp 를 올려도 소용없음)

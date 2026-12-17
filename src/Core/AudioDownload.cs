@@ -8,10 +8,10 @@ internal static class AudioDownload
 {
     private const int Chunk = 2 << 20;
 
-    public static Task<byte[]> Read(HttpClient http, string url, string? agent, CancellationToken ct = default) =>
-        Receive(http, url, agent, ct, null);
+    public static async Task<byte[]> Read(HttpClient http, string url, string? agent, CancellationToken ct = default) =>
+        await (await Receive(http, url, agent, ct, null)).Bytes();
 
-    public static async Task<byte[]> Receive(HttpClient http, string url, string? agent, CancellationToken ct,
+    public static async Task<AudioFile> Receive(HttpClient http, string url, string? agent, CancellationToken ct,
         Action<ProgressiveBuffer>? onReady)
     {
         // Windows MediaSource가 MP4를 열면서 첫 262144바이트를 요청한다.
@@ -22,9 +22,8 @@ internal static class AudioDownload
         var headers = first.Content.Headers;
         if (first.StatusCode == HttpStatusCode.OK && headers.ContentLength == null)
         {
-            var body = await first.Content.ReadAsByteArrayAsync(firstTimeout.Token).ConfigureAwait(false);
-            if (body.Length == 0) throw new InvalidDataException("빈 오디오 응답");
-            return body;
+            var input = await first.Content.ReadAsStreamAsync(firstTimeout.Token).ConfigureAwait(false);
+            return await AudioFile.ReceiveUnknown(input, firstTimeout.Token).ConfigureAwait(false);
         }
 
         // 일부 서버는 Range를 무시하고 처음부터 파일 전체(200)를 준다.
@@ -36,10 +35,10 @@ internal static class AudioDownload
         if (partial && headers.ContentRange?.To is long last && last >= 0 && last < firstSize)
             firstSize = (int)last + 1;
         Check(first, 0, firstSize, total);
-        var bytes = GC.AllocateUninitializedArray<byte>(total);
+        var bytes = new AudioFile(total);
         if (firstSize == total)
         {
-            await Fill(first, bytes, firstTimeout.Token).ConfigureAwait(false);
+            await Fill(first, bytes, 0, total, firstTimeout.Token).ConfigureAwait(false);
             return bytes;
         }
 
@@ -59,8 +58,11 @@ internal static class AudioDownload
             if (index == 0)
             {
                 using var stop = token.Register(firstTimeout.Cancel);
-                await Fill(first, bytes.AsMemory(0, firstSize), firstTimeout.Token);
-                if (buffer != null && Mp4Fix.PreparePrefix(bytes, firstSize))
+                var prefix = bytes.Memory ?? new byte[firstSize];
+                await Fill(first, new AudioFile(prefix), 0, firstSize, firstTimeout.Token);
+                bool ready = buffer != null && Mp4Fix.PreparePrefix(prefix, firstSize);
+                if (bytes.Handle != null) await RandomAccess.WriteAsync(bytes.Handle, prefix, 0, token);
+                if (ready && buffer != null)
                 {
                     buffer.Publish(0);
                     onReady!(buffer);
@@ -78,7 +80,7 @@ internal static class AudioDownload
                     timeout.CancelAfter(http.Timeout);
                     using var part = await Open(http, url, agent, offset, offset + size - 1, timeout.Token);
                     Check(part, offset, size, total);
-                    await Fill(part, bytes.AsMemory(offset, size), timeout.Token);
+                    await Fill(part, bytes, offset, size, timeout.Token);
                     buffer?.Publish(index);
                     return;
                 }
@@ -114,10 +116,10 @@ internal static class AudioDownload
             throw new InvalidDataException("오디오 조각 위치 이상");
     }
 
-    private static async Task Fill(HttpResponseMessage part, Memory<byte> destination, CancellationToken ct)
+    private static async Task Fill(HttpResponseMessage part, AudioFile file, int offset, int size, CancellationToken ct)
     {
         var stream = await part.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await stream.ReadExactlyAsync(destination, ct).ConfigureAwait(false);
+        await file.Fill(stream, offset, size, ct).ConfigureAwait(false);
         if (part.Content.Headers.ContentLength == null && await stream.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0)
             throw new InvalidDataException("오디오 조각 데이터 초과");
     }

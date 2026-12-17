@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Input;
+using Microsoft.UI.Input;
 using OneMusic.Core;
 
 namespace OneMusic.UI;
@@ -237,7 +237,7 @@ public sealed class Equalizer : StackPanel
         _running = true;
         _last = 0;
         _idle?.Stop();
-        CompositionTarget.Rendering += OnFrame;
+        RenderLoop.Rendering += OnFrame;
     }
 
     public void Stop()
@@ -245,7 +245,7 @@ public sealed class Equalizer : StackPanel
         _idle?.Stop();
         if (!_running) return;
         _running = false;
-        CompositionTarget.Rendering -= OnFrame;
+        RenderLoop.Rendering -= OnFrame;
     }
 
     /// <summary>
@@ -257,7 +257,7 @@ public sealed class Equalizer : StackPanel
         if (_running)
         {
             _running = false;
-            CompositionTarget.Rendering -= OnFrame;
+            RenderLoop.Rendering -= OnFrame;
         }
         if (_idle == null)
         {

@@ -100,14 +100,14 @@ public sealed class Marquee : Grid
     {
         if (_running) return;
         _running = true;
-        CompositionTarget.Rendering += OnFrame;
+        RenderLoop.Rendering += OnFrame;
     }
 
     private void Stop()
     {
         if (!_running) return;
         _running = false;
-        CompositionTarget.Rendering -= OnFrame;
+        RenderLoop.Rendering -= OnFrame;
     }
 
     private long _lastFrame;

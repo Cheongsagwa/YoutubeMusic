@@ -16,6 +16,9 @@ public sealed class Offline
     /// <summary>예전 다운로드 폴더(음악\OneMusic)가 있으면 새 이름(음악\YouTube Music)으로 옮겨 둔다</summary>
     private static string MoveOldDownloads(string dir)
     {
+#if DEBUG
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ONEMUSIC_DATA"))) return dir;
+#endif
         var old = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "OneMusic");
         try
         {
@@ -67,6 +70,13 @@ public sealed class Offline
     private static string PathOf(string videoId) => IOPath.Combine(Dir, videoId + ".m4a");
 
     /// <summary>저장된 오디오 (없으면 null)</summary>
+    internal async Task<AudioFile?> Open(string id)
+    {
+        if (!Has(id)) return null;
+        try { return await AudioFile.Open(PathOf(id)); }
+        catch { return null; }
+    }
+
     public async Task<byte[]?> Read(string videoId)
     {
         if (!Has(videoId)) return null;

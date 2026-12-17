@@ -1,7 +1,7 @@
 namespace OneMusic.Core;
 
 // 검증한 조각만 공개한다. 각 재생기의 읽기 위치는 별도로 관리한다.
-internal sealed class ProgressiveBuffer(byte[] bytes, int[] offsets)
+internal sealed class ProgressiveBuffer(AudioFile bytes, int[] offsets)
 {
     private readonly TaskCompletionSource<bool>[] _ready = Enumerable.Range(0, offsets.Length - 1)
         .Select(_ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
@@ -45,7 +45,12 @@ internal sealed class ProgressiveBuffer(byte[] bytes, int[] offsets)
         if (!await available.WaitAsync(ct).ConfigureAwait(false))
             throw new IOException("오디오 수신 중단");
         int size = Math.Min(destination.Length, offsets[index + 1] - start);
-        bytes.AsMemory(start, size).CopyTo(destination);
+        if (bytes.Memory == null)
+        {
+            int read = await RandomAccess.ReadAsync(bytes.Handle!, destination[..size], start, ct).ConfigureAwait(false);
+            return read > 0 ? read : throw new EndOfStreamException();
+        }
+        bytes.Memory.AsMemory(start, size).CopyTo(destination);
         return size;
     }
 

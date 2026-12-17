@@ -53,8 +53,8 @@ internal static class Tween
             frame(ease(t));
             if (t >= 1) Stop(key);
         };
-        CompositionTarget.Rendering += h;
-        Running[key] = () => CompositionTarget.Rendering -= h;
+        RenderLoop.Rendering += h;
+        Running[key] = () => RenderLoop.Rendering -= h;
     }
 
     public static void Stop(object key)

@@ -177,14 +177,14 @@ public sealed class WaveSeekBar : Grid
         if (_rendering) return;
         _rendering = true;
         _lastTicks = 0;
-        CompositionTarget.Rendering += OnFrame;
+        RenderLoop.Rendering += OnFrame;
     }
 
     private void StopRendering()
     {
         if (!_rendering) return;
         _rendering = false;
-        CompositionTarget.Rendering -= OnFrame;
+        RenderLoop.Rendering -= OnFrame;
     }
 
     private long _lastDraw;

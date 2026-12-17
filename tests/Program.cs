@@ -63,6 +63,34 @@ void Parse()
 for (int i = 0; i < 20; i++) Parse();
 await Measure("home JSON (180 cards)", 31, () => { Parse(); return Task.CompletedTask; });
 
+if (variant == "after")
+{
+    var home = Core("HomeCache");
+    var jar = (CookieContainer)Core("Auth").GetProperty("Cookies")!.GetValue(null)!;
+    jar.Add(new Cookie("SAPISID", "test-session", "/", ".youtube.com"));
+    var key = (string)home.GetMethod("Key")!.Invoke(null, null)!;
+    home.GetMethod("Clear")!.Invoke(null, null);
+    home.GetMethod("Save")!.Invoke(null, [key, parse.Invoke(null, [JsonNode.Parse(jsonInput), true])]);
+    async Task<IList?> ReadHome(string account)
+    {
+        var task = (Task)home.GetMethod("Read")!.Invoke(null, [account])!;
+        await task;
+        return (IList?)task.GetType().GetProperty("Result")!.GetValue(task);
+    }
+    IList? rows = null;
+    for (int i=0; i<100 && rows == null; i++) { await Task.Delay(10); rows = await ReadHome(key); }
+    Check(rows?.Count == 2 && ((IList)Core("Shelf").GetProperty("Items")!.GetValue(rows[0])!).Count == 12, "home snapshot bounds");
+    Check(await ReadHome("other-account") == null, "cross-account preview");
+    Core("Auth").GetMethod("Logout")!.Invoke(null, null);
+    Check(await ReadHome(key) == null, "logout cache clear");
+    string url = "https://test.invalid/cover";
+    var dirArt = Directory.CreateDirectory(Path.Combine(data, "cache", "art"));
+    var artPath = Path.Combine(dirArt.FullName, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url))));
+    File.WriteAllBytes(artPath, [1,2,3]);
+    var art = await (Task<byte[]>)Core("ImageCache").GetMethod("Get")!.Invoke(null,[url])!;
+    Check(art.SequenceEqual(new byte[]{1,2,3}), "art disk hit");
+    Console.WriteLine("PASS | bounded home preview, account isolation, logout, cover cache");
+}
 await Audio("warmup");
 var seq = 0;
 await Measure("audio (6 MiB, 40 ms per body)", 11, async () =>
@@ -146,17 +174,26 @@ if (variant == "after")
         catch (IOException) { }
         Check(gate.Canceled > 0, "HTTP work not canceled");
     }
+    var beforeLarge = GC.GetTotalAllocatedBytes(true);
     var slow = Start("late");
     await gate.Pending.Task.WaitAsync(TimeSpan.FromSeconds(3));
     Check(!slow.IsCompleted, "incomplete moov opened");
     gate.Finish.TrySetResult();
-    using (var input = await slow) Check(input is MemoryStream, "whole-file fallback");
+    using (var input = await slow) Check(input.CanSeek && input.Length == gate.Data.Length && input is not MemoryStream, "disk fallback");
+    var allocatedLarge = GC.GetTotalAllocatedBytes(true) - beforeLarge;
+    Console.WriteLine($"20 MiB late moov managed allocations = {allocatedLarge / 1024} KiB");
+    Check(allocatedLarge < (8 << 20), "unexpected whole-file allocation");
     Console.WriteLine("PASS | 20 MiB prefix before completion, edit list, seek priority, EOF, shared save, skip, late moov");
-    foreach (var name in new[] { "sample", "dash" })
+    foreach (var name in new[] { "sample", "dash", "long" })
     {
         if (!File.Exists($"obj/{name}.m4a")) continue;
         gate.Sample = new(TaskCreationOptions.RunContinuationsAsynchronously);
         gate.Data = File.ReadAllBytes($"obj/{name}.m4a");
+        if (name == "long")
+        {
+            Core("Settings").GetProperty("CacheLimitMB")!.SetValue(settings, 512);
+            await (Task)Core("AudioCache").GetMethod("ClearAsync")!.Invoke(null, null)!;
+        }
         using var sample = await Start(name);
         var prefix = new byte[256 * 1024];
         await sample.ReadExactlyAsync(prefix);
@@ -172,7 +209,8 @@ if (variant == "after")
         Console.WriteLine($"Windows MediaSource {name} early={early}, elapsed={clock.ElapsedMilliseconds} ms, duration={winSource.Duration}");
         Check(winSource.Duration?.TotalSeconds > 115, "duration");
         Check(early, "Windows waited for the middle of the file");
-        using var completed = await Start(name);
+        using var completed = await ((Task<Stream>)type.GetMethod("PrepareNext", Hidden)!.Invoke(resolver, [name])!);
+        if (name == "long") Check(completed is not MemoryStream && completed.Length > (8 << 20), "disk-backed next track");
         using var file = File.Create("obj/rebuilt.m4a");
         await completed.CopyToAsync(file);
         Check(file.Length == gate.Data.Length, "sample size");
@@ -180,8 +218,23 @@ if (variant == "after")
         using var fullStream = completed.AsRandomAccessStream();
         using var fullSource = Windows.Media.Core.MediaSource.CreateFromStream(fullStream, "audio/mp4");
         await fullSource.OpenAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(6));
+        var item = new Windows.Media.Playback.MediaPlaybackItem(fullSource);
+        Check(item.Source.Duration == fullSource.Duration, "prepared item duration");
         Console.WriteLine($"Full file duration={fullSource.Duration}");
         Check(winSource.Duration == fullSource.Duration, "duration changed");
+        if (name == "long")
+        {
+            var cache = Core("AudioCache");
+            for (var i=0; i<100 && (long)cache.GetMethod("Size")!.Invoke(null,null)! == 0; i++) await Task.Delay(30);
+            Check((long)cache.GetMethod("Size")!.Invoke(null,null)! == gate.Data.Length, "disk cache write");
+            var requestsBefore = gate.Requests;
+            using var replay = await (Task<Stream>)open.Invoke(Activator.CreateInstance(type, true), [name, false, CancellationToken.None])!;
+            Check(replay is not MemoryStream && replay.Length == gate.Data.Length && requestsBefore == gate.Requests, "disk cache replay");
+            await (Task)cache.GetMethod("ClearAsync")!.Invoke(null,null)!;
+            replay.Position = replay.Length - 1;
+            Check(replay.ReadByte() == gate.Data[^1], "cache clear interrupted reader");
+            Console.WriteLine("PASS | large pre-open, cache replay, clear during playback");
+        }
     }
 }
 
@@ -232,7 +285,7 @@ sealed class GatedAudio : HttpMessageHandler
                 "/skip" => Task.Delay(Timeout.Infinite, ct),
                 "/late" => Finish.Task,
                 "/dash" when end == Data.Length - 1 => Task.CompletedTask,
-                "/sample" or "/dash" => Sample.Task,
+                "/sample" or "/long" or "/dash" => Sample.Task,
                 "/seek" when start <= (17 << 20) && end >= (17 << 20) => Task.CompletedTask,
                 _ when start == 262144 => Next.Task,
                 _ when end == Data.Length - 1 => Task.CompletedTask,

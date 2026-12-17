@@ -66,6 +66,7 @@ public static class Auth
             catch (Exception e) { Log.Warn($"쿠키 추가 실패 {c.Name}: {e.Message}"); }
         }
         Cookies = jar;
+        HomeCache.Clear();
         _ = Save();
         Changed?.Invoke();
     }
@@ -73,6 +74,7 @@ public static class Auth
     public static void Logout()
     {
         Cookies = NewJar();
+        HomeCache.Clear();
         try { File.Delete(FilePath); } catch { }
         Changed?.Invoke();
     }

@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Windowing;
+using Microsoft.UI.Windowing;
 using OneMusic.Core;
 using Windows.Graphics;
 
@@ -105,9 +105,21 @@ public sealed class MainWindow : Window
             TaskbarButtons.RemoveTray();
             TrayMenu.Close();
         };
+        var monitor = DispatcherQueue.CreateTimer();
+        monitor.Interval = TimeSpan.FromSeconds(3);
+        void UpdateRendering()
+        {
+            bool hidden = !AppWindow.IsVisible || AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+            RenderLoop.Check(hidden, IsActiveWindow);
+            if (hidden || IsActiveWindow) monitor.Stop();
+            else if (!monitor.IsRunning) monitor.Start();
+        }
+        monitor.Tick += (_, _) => UpdateRendering();
+        Closed += (_, _) => monitor.Stop();
         Activated += (_, e) =>
         {
             IsActiveWindow = e.WindowActivationState != WindowActivationState.Deactivated;
+            UpdateRendering();
             if (IsActiveWindow) return;
             Tip.Hide();
             MemoryTrim.Later(DispatcherQueue, () => !IsActiveWindow);
@@ -115,6 +127,7 @@ public sealed class MainWindow : Window
         // 최소화하면 바로 쓰지 않는 메모리를 돌려준다 (화면 품질과 무관 — 다시 열 때 필요한 만큼 돌아온다)
         AppWindow.Changed += (_, e) =>
         {
+            if (e.DidPresenterChange || e.DidSizeChange || e.DidVisibilityChange) UpdateRendering();
             if (e.DidPresenterChange || e.DidSizeChange)
                 if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) MemoryTrim.Now();
         };

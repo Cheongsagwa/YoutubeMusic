@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Markup;
 using Windows.UI.Text;
 
 namespace OneMusic.UI;
@@ -189,13 +189,34 @@ public static class Theme
     {
         var bmp = new BitmapImage { DecodePixelWidth = decodeWidth, DecodePixelType = DecodePixelType.Logical };
         var (u, fallback) = ImageUrl(url, decodeWidth);
-        if (u != null && Uri.TryCreate(u, UriKind.Absolute, out var uri)) bmp.UriSource = uri;
+        if (u != null && Uri.TryCreate(u, UriKind.Absolute, out var uri))
+        {
+            if (uri.Scheme == Uri.UriSchemeHttps) _ = LoadArt(bmp, u, fallback);
+            else bmp.UriSource = uri;
+        }
         if (fallback != null)
             bmp.ImageFailed += (_, _) =>
             {
                 if (bmp.UriSource?.AbsoluteUri != fallback) bmp.UriSource = new Uri(fallback);
             };
         return bmp;
+    }
+
+    private static async Task LoadArt(BitmapImage bmp, string url, string? fallback)
+    {
+        try
+        {
+            await RenderLoop.Visible;
+            var data = await OneMusic.Core.ImageCache.Get(url);
+            await RenderLoop.Visible;
+            using var source = new MemoryStream(data, false).AsRandomAccessStream();
+            await bmp.SetSourceAsync(source);
+        }
+        catch
+        {
+            if (Uri.TryCreate(fallback ?? url, UriKind.Absolute, out var uri))
+                bmp.UriSource = uri;
+        }
     }
 }
 

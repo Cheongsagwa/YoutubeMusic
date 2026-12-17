@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Input;
+using Microsoft.UI.Input;
 using OneMusic.Core;
 
 namespace OneMusic.UI;
@@ -260,7 +260,26 @@ public sealed class ShelvesView : ScrollPage
             List<NavButton> buttons = new();
             if (_withChips && !history)
             {
-                var home = await (initialHome ?? InnerTube.Instance.Home(_chipBrowse ?? _browseId, _chipParams));
+                var request = initialHome ?? InnerTube.Instance.Home(_chipBrowse ?? _browseId, _chipParams);
+                var key = _browseId == "FEmusic_home" && _chipBrowse == null && _chipParams == null ? HomeCache.Key() : null;
+                if (key != null && gen == 1 && !request.IsCompleted)
+                {
+                    var preview = HomeCache.Read(key);
+                    if (await Task.WhenAny(request, preview) == preview && !request.IsCompleted &&
+                        gen == _gen && key == HomeCache.Key() && await preview is { Count: > 0 } rows)
+                    {
+                        try
+                        {
+                            var elements = rows.Select(row => BuildShelf(row)).ToArray();
+                            Body.Children.Remove(skel);
+                            foreach (var element in elements) Body.Children.Add(element);
+                            Log.Info($"홈 캐시 표시 {App.Startup.ElapsedMilliseconds} ms");
+                        }
+                        catch { HomeCache.Clear(); }
+                    }
+                }
+                var home = await request;
+                if (key != null && gen == _gen && key == HomeCache.Key()) HomeCache.Save(key, home.Shelves);
                 if (gen != _gen) return;
                 shelves = home.Shelves;
                 chips = home.Chips;

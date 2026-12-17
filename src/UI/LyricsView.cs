@@ -191,9 +191,9 @@ public sealed class LyricsView : Grid
         if (want)
         {
             _last = 0;
-            CompositionTarget.Rendering += OnFrame;
+            RenderLoop.Rendering += OnFrame;
         }
-        else CompositionTarget.Rendering -= OnFrame;
+        else RenderLoop.Rendering -= OnFrame;
     }
 
     private void Wake()

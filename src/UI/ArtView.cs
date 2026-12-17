@@ -1,4 +1,4 @@
-﻿using OneMusic.Core;
+using OneMusic.Core;
 
 namespace OneMusic.UI;
 
@@ -129,7 +129,13 @@ public sealed class ArtView : Grid
     {
         // 바이트는 캐시에서 (다음 곡 아트는 미리 받아 둔다 → 곡이 바뀌면 바로)
         byte[] bytes;
-        try { bytes = await ImageCache.Get(url); }
+        try
+        {
+            await RenderLoop.Visible;
+            if (gen != _gen) return;
+            bytes = await ImageCache.Get(url);
+            await RenderLoop.Visible;
+        }
         catch (Exception e)
         {
             if (gen != _gen) return;
@@ -353,7 +359,13 @@ public sealed class AmbientGlow : Grid
     private async void Load(string url, string? fallback, int gen)
     {
         byte[] bytes;
-        try { bytes = await ImageCache.Get(url); }
+        try
+        {
+            await RenderLoop.Visible;
+            if (gen != _gen) return;
+            bytes = await ImageCache.Get(url);
+            await RenderLoop.Visible;
+        }
         catch
         {
             if (gen == _gen && fallback != null) Load(fallback, null, gen);
@@ -485,7 +497,13 @@ public sealed class ArtBackdrop : Grid
     private async void Load(string url, string? fallback, int gen)
     {
         byte[] bytes;
-        try { bytes = await ImageCache.Get(url); }
+        try
+        {
+            await RenderLoop.Visible;
+            if (gen != _gen) return;
+            bytes = await ImageCache.Get(url);
+            await RenderLoop.Visible;
+        }
         catch
         {
             if (gen == _gen && fallback != null) Load(fallback, null, gen);

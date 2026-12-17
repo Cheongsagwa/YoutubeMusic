@@ -5,6 +5,8 @@ try {
         [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'obj')) | Out-Null
         ffmpeg -nostdin -y -loglevel error -f lavfi -i 'sine=frequency=440:duration=120:sample_rate=44100' -c:a aac -b:a 128k -movflags +faststart .\obj\sample.m4a
         if ($LASTEXITCODE) { throw 'M4A 테스트 파일 생성 실패' }
+        ffmpeg -nostdin -y -loglevel error -stream_loop 8 -i .\obj\sample.m4a -c copy -movflags +faststart .\obj\long.m4a
+        if ($LASTEXITCODE) { throw 'Long sample generation failed' }
         ffmpeg -nostdin -y -loglevel error -i .\obj\sample.m4a -c copy -movflags +dash+global_sidx -frag_duration 4000000 .\obj\dash.m4a
         if ($LASTEXITCODE) { throw '분할 MP4 테스트 파일 생성 실패' }
     }

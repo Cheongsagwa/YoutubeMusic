@@ -25,7 +25,7 @@ public static class ImageCache
                 Order.AddFirst(url);
                 return t;
             }
-            var task = Http.GetByteArrayAsync(url);
+            var task = Task.Run(() => Load(url));
             Items[url] = task;
             Order.Remove(url);
             Order.AddFirst(url);
@@ -39,9 +39,53 @@ public static class ImageCache
     }
 
     /// <summary>미리 받아 두기 (실패해도 조용히)</summary>
+    internal static volatile bool Paused;
+    private static readonly SemaphoreSlim Network = new(6);
+    private static int _writes;
+    private static readonly string DirectoryPath = IOPath.Combine(Log.AppDataDir, "cache", "art");
+    private static async Task<byte[]> Load(string url)
+    {
+        var path = IOPath.Combine(DirectoryPath, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url))));
+        try
+        {
+            var file = new FileInfo(path);
+            if (file.Exists && file.Length is > 0 and <= 2097152 && file.LastWriteTimeUtc > DateTime.UtcNow.AddDays(-7))
+                return await File.ReadAllBytesAsync(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        await Network.WaitAsync();
+        byte[] data;
+        try { data = await Http.GetByteArrayAsync(url); }
+        finally { Network.Release(); }
+        if (data.Length is > 0 and <= 2097152)
+            _ = Task.Run(() => Store(path, data));
+        return data;
+    }
+
+    private static void Store(string path, byte[] data)
+    {
+        var tmp = path + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            File.WriteAllBytes(tmp, data);
+            File.Move(tmp, path, true);
+            if (Interlocked.Increment(ref _writes) % 32 != 1) return;
+            long total = 0;
+            foreach (var f in new DirectoryInfo(DirectoryPath).GetFiles().OrderByDescending(x => x.LastWriteTimeUtc))
+            {
+                if (f.Extension == ".tmp") continue;
+                if (f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-7) || (total += f.Length) > (64L << 20))
+                    f.Delete();
+            }
+        }
+        catch { try { File.Delete(tmp); } catch { } }
+    }
+
     public static void Prefetch(string? url)
     {
-        if (string.IsNullOrEmpty(url)) return;
+        if (Paused || string.IsNullOrEmpty(url)) return;
         _ = Get(url).ContinueWith(_ => { }, TaskContinuationOptions.ExecuteSynchronously);
     }
 }
