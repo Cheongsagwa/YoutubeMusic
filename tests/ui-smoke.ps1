@@ -18,7 +18,7 @@ try {
     $p = Start-Process -FilePath (Join-Path $run 'OneMusic.exe') -WorkingDirectory $run -WindowStyle Hidden -PassThru
     if (!$p.WaitForExit(30000)) { throw 'WinUI 테스트 시간 초과' }
     $report = Get-Content $result -Raw
-    if ($p.ExitCode -ne 0 -or $report -notlike 'PASS*') { throw $report }
+    if ($p.ExitCode -ne 0 -or $report -notlike 'PASS*') { throw "WinUI test exit $($p.ExitCode) — $report" }
     Write-Output $report
 }
 finally {

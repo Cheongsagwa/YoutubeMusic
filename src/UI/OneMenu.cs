@@ -16,7 +16,7 @@ public sealed class OneMenu
     private readonly Border _box;
     private bool _closing;
     private int _generation;
-    private Vector2 _anchor;
+    private Vector2 _anchor, _travel;
     private Border? _shadow;
 
     private readonly double _preferredWidth;
@@ -252,6 +252,23 @@ public sealed class OneMenu
         Reveal(new Vector2((float)w, (float)h), new Vector2((float)(anchor.X - x), (float)(anchor.Y - y)));
     }
 
+    // Align the initial circle with the click even when layout clamps the menu at a window edge.
+    private static Vector2 Travel(Vector2 bounds, Vector2 anchor)
+    {
+        var radius = new Vector2(Math.Min((float)Theme.RadiusCard, Math.Min(bounds.X, bounds.Y) / 2));
+        return Vector2.Clamp(anchor - Vector2.Clamp(anchor, radius, bounds - radius),
+            new Vector2(-48), new Vector2(48));
+    }
+
+    private void MoveMenu(Vector2 to, int duration)
+    {
+        var v = Anim.V(_box);
+        var move = v.Compositor.CreateVector3KeyFrameAnimation();
+        move.InsertKeyFrame(1, new Vector3(to, 0), Anim.PopupEase(v.Compositor));
+        move.Duration = TimeSpan.FromMilliseconds(duration);
+        v.StartAnimation("Translation", move);
+    }
+
     private async void Reveal(Vector2 bounds, Vector2 anchor)
     {
         _anchor = anchor;
@@ -266,8 +283,12 @@ public sealed class OneMenu
         v.CenterPoint = new Vector3(Vector2.Clamp(anchor, Vector2.Zero, bounds), 0);
         v.Opacity = body.Opacity = Anim.Enabled ? 0 : 1;
         _items.IsHitTestVisible = !Anim.Enabled;
+        Anim.SetTranslation(_box, Vector3.Zero);
         if (!Anim.Enabled) return;
         const int duration = 320;
+        _travel = Travel(bounds, anchor);
+        Anim.SetTranslation(_box, new Vector3(_travel, 0));
+        MoveMenu(Vector2.Zero, duration);
         Anim.RevealPill(v, bounds, anchor, 2 * (float)Theme.RadiusCard, duration);
         Anim.PopupFade(v, 1, 80);
         Anim.PopupFade(body, 1, 150, 150);
@@ -305,6 +326,7 @@ public sealed class OneMenu
             if (fullyOpen && _box.ActualWidth > 0 && _box.ActualHeight > 0)
             {
                 var bounds = new Vector2((float)_box.ActualWidth, (float)_box.ActualHeight);
+                MoveMenu(_travel, duration);
                 Anim.RevealPill(v, bounds, _anchor, 2 * (float)Theme.RadiusCard, duration, closing: true);
                 Anim.PopupFade(Anim.V(_items), 0, 80);
             }

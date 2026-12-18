@@ -35,7 +35,7 @@ public sealed class WaveSeekBar : Grid
         if (_active == active) return;
         _active = active;
         if (active && IsLoaded) { _position = -1; StartRendering(); }
-        else { StopRendering(); _idle?.Stop(); EndFade(); }
+        else { StopRendering(); RenderLoop.Unwatch(_idle); EndFade(); }
     }
 
     private void EndFade()
@@ -46,7 +46,8 @@ public sealed class WaveSeekBar : Grid
     }
     private double _phase;
     private readonly CanvasStrokeStyle _stroke = new() { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
-    private float _zoom;
+    private float _zoom, _velocity;
+    private Vector2[] _points = Array.Empty<Vector2>();
     private double _position = -1;
     public Func<double> Buffered { get; set; } = () => PlayerService.Instance.BufferedFraction;
     private float _amp, _flow;
@@ -80,7 +81,7 @@ public sealed class WaveSeekBar : Grid
         Unloaded += (_, _) =>
         {
             StopRendering();
-            _idle?.Stop();
+            RenderLoop.Unwatch(_idle);
             ResetKnob();
             _canvas.RemoveFromVisualTree();
         };
@@ -130,6 +131,22 @@ public sealed class WaveSeekBar : Grid
         {
             var next = AlbumColor.WaveAccent(value);
             if (_color == next) return;
+            if (_oldShades != null && _knob != null)
+            {
+                float t = FadeProgress();
+                if (t < 1)
+                {
+                    _color = AlbumColor.Mix(_from, _color, t);
+                    for (int i = 0; i < _shades.Length; ++i)
+                    {
+                        byte alpha = _shades[i].A;
+                        _shades[i] = AlbumColor.Mix(_oldShades[i], _shades[i], t);
+                        _shades[i].A = alpha;
+                    }
+                    _knob.Dispose();
+                    _knob = CreateKnob(_canvas);
+                }
+            }
             EndFade();
             if (_active && IsLoaded && Anim.Enabled && _knob != null)
             {
@@ -187,12 +204,12 @@ public sealed class WaveSeekBar : Grid
             };
         }
         _idleProgress = Progress();
-        _idle.Start();
+        RenderLoop.Watch(_idle);
     }
 
     private void StartRendering()
     {
-        _idle?.Stop();
+        RenderLoop.Unwatch(_idle);
         if (!_active || _rendering) return;
         _rendering = true;
         _lastTicks = 0;
@@ -217,24 +234,26 @@ public sealed class WaveSeekBar : Grid
         if (MathF.Abs(target - _amp) < 0.002f) _amp = target;
         _flow += (target - _flow) * (1 - MathF.Exp(-dt / 0.24f));
         _phase += dt * _flow;
-        _zoom += ((_dragging ? 1 : 0) - _zoom) * (1 - MathF.Exp(-dt * 15));
-        if (!_dragging && _zoom < 0.002f) _zoom = 0;
+        _zoom = Anim.Enabled ? WaveProfile.Spring(_zoom, ref _velocity, _dragging ? 1 : 0, dt) : 0;
+        if (!Anim.Enabled) _velocity = 0;
         var actual = Progress();
         if (_dragging || _position < 0 || Math.Abs(actual - _position) * Duration() > 0.45)
             _position = _dragging ? _dragFraction : actual;
         else _position += (actual - _position) * (1 - Math.Exp(-dt * 24));
         _canvas.Invalidate();
-        if (_oldShades == null && _amp == 0 && !_dragging && !playing && _zoom == 0) { _position = -1; Idle(); }
+        if (_oldShades == null && _amp == 0 && !_dragging && !playing && _zoom == 0 && _velocity == 0) { _position = -1; Idle(); }
     }
 
     private static float Smooth(float t) => t * t * (3 - 2 * t);
+
+    private float FadeProgress() => _oldShades == null ? 1 : Smooth(Math.Clamp((Anim.Now - _changedAt) / 720f, 0, 1));
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
         var width = TrackWidth;
         if (width <= 0) return;
-        float mix = _oldShades == null ? 1 : Smooth(Math.Clamp((Anim.Now - _changedAt) / 720f, 0, 1));
+        float mix = FadeProgress();
         if (mix >= 1 && _oldShades != null) EndFade();
         var baseY = (float)ActualHeight - KnobRadius - 8;
         var progress = _dragging ? _dragFraction : _position >= 0 ? _position : Progress();
@@ -247,23 +266,25 @@ public sealed class WaveSeekBar : Grid
         {
             var blend = ds.Blend;
             var fade = MathF.Min(EdgeFade, end / 2);
+            int samples = (int)MathF.Ceiling(end / 4);
+            // Batch vertices across the WinRT boundary. Pad the last block at the closing vertex.
+            int count = (samples + 32) & ~31;
+            if (_points.Length < count || _points.Length > count + 32) _points = new Vector2[count];
+            _points[0] = new Vector2(px, baseY);
+            Array.Fill(_points, _points[0], samples + 1, _points.Length - samples - 1);
+            float zoom = Math.Max(0, _zoom);
             for (int i = 0; i < 3; i++)
             {
-                using var pb = new CanvasPathBuilder(ds);
-                pb.BeginFigure(px, baseY);
-                // 각 프레임의 샘플 좌표를 고정해 손잡이 이동에 따른 미세한 떨림을 막는다.
-                int samples = (int)MathF.Ceiling(end / 4);
                 for (int k = 1; k <= samples; k++)
                 {
                     float x = Math.Min(k * 4f, end);
                     float edge = Smooth(Math.Clamp(Math.Min(x, end - x) / fade, 0, 1));
                     float distance = (end - x) / 70;
-                    float lens = 1 + 0.48f * _zoom * MathF.Exp(-distance * distance);
+                    float lens = zoom == 0 ? 1 : 1 + 0.48f * zoom * MathF.Exp(-distance * distance);
                     float y = rise * edge * WaveProfile.Height(x, _phase, i, half, WaveHeight * lens);
-                    pb.AddLine(px + x, baseY - y);
+                    _points[k] = new Vector2(px + x, baseY - y);
                 }
-                pb.EndFigure(CanvasFigureLoop.Closed);
-                using var path = CanvasGeometry.CreatePath(pb);
+                using var path = CanvasGeometry.CreatePolygon(ds, _points);
                 if (i == 1) ds.Blend = CanvasBlend.Add;
                 var shade = _shades[i];
                 if (_oldShades != null)
@@ -288,7 +309,7 @@ public sealed class WaveSeekBar : Grid
             ds.DrawLine(px + half, baseY, px + end, baseY, mix < 1 ? AlbumColor.Mix(_from, _color, mix) : _color, LineWidth, style);
 
         // ③ 손잡이 — 같은 색 빛(그림자 번짐) + 흰 테두리 + 앨범 색
-        var radius = KnobRadius + _zoom * 2;
+        var radius = KnobRadius + Math.Max(0, _zoom) * 2;
         var brush = KnobBrush(sender);
         brush.Center = new Vector2(px + end, baseY);
         float extent = radius * 1.5f;
@@ -317,10 +338,15 @@ public sealed class WaveSeekBar : Grid
         if (_knob != null && _knobDpi == sender.Dpi) return _knob;
         if (_knobDpi != sender.Dpi) ResetKnob();
         _knobDpi = sender.Dpi;
+        return _knob = CreateKnob(sender);
+    }
+
+    private CanvasRadialGradientBrush CreateKnob(CanvasControl sender)
+    {
         float aa = Math.Min(0.9f, 0.675f * 96 / _knobDpi);
         CanvasGradientStop Stop(float distance, Color color) =>
             new() { Position = distance / (KnobRadius * 1.5f), Color = color };
-        return _knob = new CanvasRadialGradientBrush(sender, new[]
+        return new CanvasRadialGradientBrush(sender, new[]
         {
             Stop(0, _color),
             Stop(KnobRadius - KnobRing - aa, _color),

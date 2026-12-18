@@ -174,6 +174,13 @@ public static class Tip
 /// </summary>
 public static class EdgeMask
 {
+    internal static byte EdgeAlpha(double remaining, double band)
+    {
+        if (band <= 0 || remaining <= 0) return 255;
+        double t = Math.Min(1, remaining / band);
+        return (byte)Math.Round(255 * (1 - t * t * (3 - 2 * t)));
+    }
+
     // 재생 패널은 중앙의 XAML을 그대로 표시하고 위아래 띠만 합성한다.
     public static Grid PanelViewport(ScrollViewer sv)
     {
@@ -192,7 +199,7 @@ public static class EdgeMask
         ElementCompositionPreview.SetElementChildVisual(overlay, edges);
 
         // 원본 스크롤 뷰는 자르지 않는다. 가운데 영역만 부모에서 클립한다.
-        Action<float, float, float, bool> Strip(bool top)
+        Action<float, float, float, byte> Strip(bool top)
         {
             var surface = c.CreateVisualSurface();
             surface.SourceVisual = source;
@@ -210,8 +217,8 @@ public static class EdgeMask
             var sprite = c.CreateSpriteVisual();
             sprite.Brush = brush;
             edges.Children.InsertAtTop(sprite);
-            bool? previous = null;
-            return (width, y, height, fade) =>
+            byte? previous = null;
+            return (width, y, height, alpha) =>
             {
                 if (height <= 0 || width <= 0)
                 {
@@ -228,21 +235,9 @@ public static class EdgeMask
                     surface.SourceOffset = offset;
                     surface.SourceSize = sprite.Size = size;
                 }
-                if (previous == fade) return;
-                var target = fade ? Color.FromArgb(0, 0, 0, 0) : Colors.Black;
-                if (previous == null || !Anim.Enabled)
-                {
-                    outer.StopAnimation("Color");
-                    outer.Color = target;
-                }
-                else
-                {
-                    var animation = c.CreateColorKeyFrameAnimation();
-                    animation.InsertKeyFrame(1, target, c.CreateLinearEasingFunction());
-                    animation.Duration = TimeSpan.FromMilliseconds(300);
-                    outer.StartAnimation("Color", animation);
-                }
-                previous = fade;
+                if (previous == alpha) return;
+                outer.Color = Color.FromArgb(alpha, 0, 0, 0);
+                previous = alpha;
             };
         }
 
@@ -254,19 +249,19 @@ public static class EdgeMask
             var w = (float)sv.ActualWidth;
             var h = (float)sv.ActualHeight;
             var scale = (float)(sv.XamlRoot?.RasterizationScale ?? 1);
-            var flags = (sv.VerticalOffset > 1 ? 1 : 0) |
-                        (sv.VerticalOffset < sv.ScrollableHeight - 1 ? 2 : 0);
-            var state = new Vector4(w, h, scale, flags);
+            var a = EdgeAlpha(sv.VerticalOffset, 44);
+            var b = EdgeAlpha(sv.ScrollableHeight - sv.VerticalOffset, 56);
+            var state = new Vector4(w, h, scale, sv.ScrollableHeight <= 0 ? -1 : a * 256 + b);
             if (state == last) return;
             last = state;
-            float Band(float dip) => flags == 0 || w <= 0 ? 0 :
+            float Band(float dip) => sv.ScrollableHeight <= 0 || w <= 0 ? 0 :
                 MathF.Floor(Math.Min(dip, h * 0.45f) * scale) / scale;
             var top = Band(44);
             var bottom = Band(56);
             clip.TopInset = top;
             clip.BottomInset = bottom;
-            upper(w, 0, top, (flags & 1) != 0);
-            lower(w, h - bottom, bottom, (flags & 2) != 0);
+            upper(w, 0, top, a);
+            lower(w, h - bottom, bottom, b);
         }
 
         sv.Loaded += (_, _) => Sync();
@@ -286,27 +281,8 @@ public static class EdgeMask
         CompositionVisualSurface? surface = null;
         CompositionLinearGradientBrush? mask = null;
         CompositionColorGradientStop? t0 = null, t1 = null, b0 = null, b1 = null;
-        var showTop = false;
-        var showBottom = true;
         var lastSize = new Vector2(-1);
-
-        bool? shownTop = null, shownBottom = null;
-
-        // 끝 색: 흐림이면 투명, 아니면 불투명. 바뀔 때 뚝 끊기지 않게 300ms 동안 서서히 (더 내릴 곳이 없어지면 흐림이 스르르 사라진다)
-        void Edge(CompositionColorGradientStop stop, bool fade, ref bool? shown)
-        {
-            if (shown == fade) return;
-            var to = fade ? Color.FromArgb(0, 0, 0, 0) : Colors.Black;
-            if (shown == null || !Anim.Enabled) stop.Color = to;
-            else
-            {
-                var a = stop.Compositor.CreateColorKeyFrameAnimation();
-                a.InsertKeyFrame(1, to, stop.Compositor.CreateLinearEasingFunction());
-                a.Duration = TimeSpan.FromMilliseconds(300);
-                stop.StartAnimation("Color", a);
-            }
-            shown = fade;
-        }
+        int lastTop = -1, lastBottom = -1;
 
         void Stops()
         {
@@ -317,8 +293,6 @@ public static class EdgeMask
             var fb = end > 0 ? (float)Math.Min(end / h, 0.45) : 0f;
             t1.Offset = Math.Max(0.0001f, ft);
             b0.Offset = Math.Min(0.9999f, 1 - fb);
-            Edge(t0, showTop && ft > 0, ref shownTop);
-            Edge(b1, showBottom && fb > 0, ref shownBottom);
         }
 
         void Sync()
@@ -327,16 +301,19 @@ public static class EdgeMask
             var size = new Vector2((float)sv.ActualWidth, (float)sv.ActualHeight);
             var off = horizontal ? sv.HorizontalOffset : sv.VerticalOffset;
             var scrollable = horizontal ? sv.ScrollableWidth : sv.ScrollableHeight;
-            if (size == lastSize && showTop == (off > 1) && showBottom == (off < scrollable - 1)) return;
             if (size != lastSize)
             {
                 sprite.Size = size;
                 surface.SourceSize = size;
                 lastSize = size;
+                Stops();
             }
-            showTop = off > 1;
-            showBottom = off < scrollable - 1;
-            Stops();
+            byte top = EdgeAlpha(off, start);
+            byte bottom = EdgeAlpha(scrollable - off, end);
+            if (lastTop != top) t0!.Color = Color.FromArgb(top, 0, 0, 0);
+            if (lastBottom != bottom) b1!.Color = Color.FromArgb(bottom, 0, 0, 0);
+            lastTop = top;
+            lastBottom = bottom;
         }
 
         void Init()
@@ -419,6 +396,7 @@ public static class ListFade
     {
         // 지난번에 흐리게 한 줄들 — 끝에서 벗어나면 다시 1 로
         var faded = new HashSet<FrameworkElement>();
+        var touched = new HashSet<FrameworkElement>();
         (double Lo, double Hi) Span(FrameworkElement item)
         {
             var r = item.TransformToVisual(sv).TransformBounds(new Rect(0, 0, item.ActualWidth, item.ActualHeight));
@@ -436,8 +414,7 @@ public static class ListFade
             if (fadeStart < 1) fadeStart = 0;
             if (fadeEnd < 1) fadeEnd = 0;
             var items = Items(content).ToList();
-            if (items.Count == 0) return;
-            var touched = new HashSet<FrameworkElement>();
+            touched.Clear();
             try
             {
                 // 줄은 위에서 아래로 놓여 있으니 화면에 걸친 첫 줄을 반으로 나눠 찾고, 화면 끝까지만 본다 (수백 줄이어도 몇십 번)
@@ -466,16 +443,14 @@ public static class ListFade
             catch { /* 아직 배치 전 */ }
             foreach (var old in faded)
                 if (!touched.Contains(old) && old.Opacity < 1) old.Opacity = 1;
-            faded.Clear();
-            faded.UnionWith(touched);
+            (faded, touched) = (touched, faded);
+            touched.Clear();
         }
         sv.ViewChanged += (_, _) => Update();
         sv.SizeChanged += (_, _) => Update();
-        sv.Loaded += (_, _) =>
-        {
-            if (sv.Content is FrameworkElement c) c.SizeChanged += (_, _) => Update();
-            Update();
-        };
+        sv.Loaded += (_, _) => Update();
+        sv.RegisterPropertyChangedCallback(horizontal ? ScrollViewer.ScrollableWidthProperty :
+            ScrollViewer.ScrollableHeightProperty, (_, _) => Update());
     }
 
     /// <summary>세로 · 가로 StackPanel 은 안으로 들어가고, 나머지는 한 덩어리 줄로 본다</summary>

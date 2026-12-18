@@ -1130,7 +1130,7 @@ public sealed class MainWindow : Window
     {
         var w = Math.Max(1, Root.ActualWidth);
         var h = Math.Max(1, Root.ActualHeight);
-        if (!animate && _washBrushes.Count > 0 && c == _washColor)
+        if (_washBrushes.Count > 0 && c == _washColor)
         {
             foreach (var (brush, fx, fy) in _washBrushes)
                 brush.Center = brush.GradientOrigin = new Point(w * fx, h * fy);

@@ -238,13 +238,13 @@ public sealed class Equalizer : StackPanel
         if (_running) return;
         _running = true;
         _last = 0;
-        _idle?.Stop();
+        RenderLoop.Unwatch(_idle);
         RenderLoop.Rendering += OnFrame;
     }
 
     public void Stop()
     {
-        _idle?.Stop();
+        RenderLoop.Unwatch(_idle);
         if (!_running) return;
         _running = false;
         RenderLoop.Rendering -= OnFrame;
@@ -270,7 +270,7 @@ public sealed class Equalizer : StackPanel
                 if (IsLoaded && Shown() && (PlayerService.Instance.IsPlaying || _amp > 0)) Start();
             };
         }
-        _idle.Start();
+        RenderLoop.Watch(_idle);
     }
 
     private bool Shown()
@@ -475,7 +475,7 @@ public static class Toast
         volume.Children.Add(_percent);
         _volumeBox = new Border
         {
-            Background = Theme.Glass(0.56, blur: 20), CornerRadius = new CornerRadius(22),
+            Background = _box.Background, CornerRadius = new CornerRadius(22),
             Padding = new Thickness(16, 10, 16, 10), MinHeight = 44, Child = volume,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Margin = _box.Margin, IsHitTestVisible = false
@@ -554,7 +554,7 @@ public static class Toast
         float w = (float)(box.DesiredSize.Width - box.Margin.Left - box.Margin.Right);
         if (h <= 0 || w <= h) return;
         var c = v.Compositor;
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
+        var ease = Anim.PopupEase(c);
         Anim.RevealPill(v, new Vector2(w, h), new Vector2(w / 2, h / 2), h, 420);
         var move = c.CreateVector3KeyFrameAnimation();
         move.Duration = TimeSpan.FromMilliseconds(420);

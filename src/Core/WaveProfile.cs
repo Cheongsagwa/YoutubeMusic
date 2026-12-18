@@ -15,4 +15,21 @@ internal static class WaveProfile
     // 나중에 덧그리는 진행선의 윗변부터 높이를 계산한다.
     internal static float Height(float x, double time, int layer, float halfStroke, float peak)
         => halfStroke + (peak * (1 - layer * 0.19f) - halfStroke) * Crest(x, time, layer);
+
+    // Exact damped oscillator step, independent of the display refresh rate.
+    internal static float Spring(float value, ref float velocity, float target, float dt)
+    {
+        float x = value - target;
+        float decay = MathF.Exp(-21 * dt);
+        var (sin, cos) = MathF.SinCos(25 * dt);
+        float b = (velocity + 21 * x) / 25;
+        float delta = decay * (x * cos + b * sin);
+        velocity = 25 * decay * (b * cos - x * sin) - 21 * delta;
+        if (MathF.Abs(delta) < 0.001f && MathF.Abs(velocity) < 0.03f)
+        {
+            velocity = 0;
+            return target;
+        }
+        return target + delta;
+    }
 }

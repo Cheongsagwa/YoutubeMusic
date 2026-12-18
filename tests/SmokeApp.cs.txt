@@ -1,3 +1,5 @@
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
 using OneMusic.Core;
 using OneMusic.UI;
 
@@ -7,6 +9,62 @@ public partial class App : Application
 {
     public static MainWindow? MainWin { get; private set; }
     internal static readonly System.Diagnostics.Stopwatch Startup = new();
+
+    private static string CheckRendering(CanvasDevice device)
+    {
+        foreach (int hz in new[] { 60, 120, 144, 240 })
+        {
+            float zoom = 0, speed = 0, peak = 0;
+            for (int i = 0; i < hz; ++i)
+            {
+                zoom = WaveProfile.Spring(zoom, ref speed, 1, 1f / hz);
+                peak = Math.Max(peak, zoom);
+            }
+            if (zoom != 1 || peak is < 1.06f or > 1.08f) throw new Exception("drag overshoot");
+            for (int i = 0; i < hz; ++i) zoom = WaveProfile.Spring(zoom, ref speed, 0, 1f / hz);
+            if (zoom != 0 || speed != 0) throw new Exception("drag settling");
+        }
+        for (int i = 1; i <= 56; i++)
+            if (EdgeMask.EdgeAlpha(i,56) > EdgeMask.EdgeAlpha(i-1,56)) throw new Exception("edge direction");
+        if (EdgeMask.EdgeAlpha(0,44)!=255 || EdgeMask.EdgeAlpha(44,44)!=0 ||
+            EdgeMask.EdgeAlpha(22,44)!=128) throw new Exception("edge range");
+
+        using var rt = new CanvasRenderTarget(device, 1200, 44, 96);
+        var points = new Vector2[320];
+        points[0] = new Vector2(0,30);
+        for (int i=1; i<=300; i++)
+            points[i] = new Vector2(i*4,30-WaveProfile.Height(i*4,1,0,2,13));
+        points[300].Y = 30;
+        Array.Fill(points,points[0],301,19);
+        CanvasGeometry Build(bool batch)
+        {
+            if (batch) return CanvasGeometry.CreatePolygon(device,points);
+            using var path = new CanvasPathBuilder(device);
+            path.BeginFigure(points[0]);
+            for(int i=1;i<=300;i++) path.AddLine(points[i]);
+            path.EndFigure(CanvasFigureLoop.Closed);
+            return CanvasGeometry.CreatePath(path);
+        }
+        byte[] Draw(bool batch)
+        {
+            using(var ds=rt.CreateDrawingSession())
+            using(var g=Build(batch)) { ds.Clear(Colors.Transparent); ds.FillGeometry(g,Colors.White); }
+            return rt.GetPixelBytes();
+        }
+        if (!Draw(false).SequenceEqual(Draw(true))) throw new Exception("wave pixel mismatch");
+        double Time(bool batch)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for(int i=0;i<300;i++) { using var g = Build(batch); }
+            return sw.Elapsed.TotalMicroseconds / 100;
+        }
+        Time(false); Time(true);
+        var old = new double[5];
+        var next = new double[5];
+        for(int i=0;i<5;i++) { old[i]=Time(false); next[i]=Time(true); }
+        Array.Sort(old); Array.Sort(next);
+        return $"wave geometry 3x300 median {old[2]:F1} -> {next[2]:F1} us, pixel match";
+    }
 
     public App()
     {
@@ -93,7 +151,17 @@ public partial class App : Application
             if(!((Border)Read("_box")).IsHitTestVisible || (long)Read("_volumeUntil")!=0) throw new Exception("stale volume timer");
             var shape=typeof(SmoothShape).GetMethod("Bitmap",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
             shape.Invoke(null,new object[]{84,34,Colors.White,0d});
-            File.WriteAllText(file,"PASS seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
+            var idle = root.DispatcherQueue.CreateTimer();
+            RenderLoop.Watch(idle);
+            if (!idle.IsRunning) throw new Exception("timer did not start");
+            RenderLoop.Check(true, false);
+            if (idle.IsRunning) throw new Exception("hidden timer");
+            RenderLoop.Check(false, true);
+            if (!idle.IsRunning) throw new Exception("timer did not resume");
+            RenderLoop.Unwatch(idle);
+            if (idle.IsRunning) throw new Exception("timer leak");
+            var perf = CheckRendering(rt.Device);
+            File.WriteAllText(file,"PASS "+perf+", seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
             Environment.Exit(0);
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
     }

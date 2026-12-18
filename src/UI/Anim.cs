@@ -29,7 +29,7 @@ public static class Anim
         pill.Size = bounds;
         var size = c.CreateVector2KeyFrameAnimation();
         var offset = c.CreateVector2KeyFrameAnimation();
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
+        var ease = PopupEase(c);
         void Frame(float t, Vector2 extent, Vector2 origin)
         {
             if (closing) t = 1 - t;
@@ -100,7 +100,9 @@ public static class Anim
     public static long Now => Clock.ElapsedMilliseconds;
     public static int D(int ms) => Enabled ? ms : 1;
 
-    private static CompositionEasingFunction? _smooth, _linear;
+    private static CompositionEasingFunction? _smooth, _linear, _popup;
+    internal static CompositionEasingFunction PopupEase(Compositor c) =>
+        _popup ??= c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
     public static CompositionEasingFunction Smooth(Compositor c) =>
         _smooth ??= c.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
     private static CompositionEasingFunction Linear(Compositor c) => _linear ??= c.CreateLinearEasingFunction();
