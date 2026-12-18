@@ -40,7 +40,7 @@ public sealed class MainWindow : Window
     private bool _navGlassOn;
     private IconButton _account = null!;
     /// <summary>뒤로 간 상세 화면들 (앞으로 가기용)</summary>
-    private readonly List<(string Id, string? Params)> _forward = new();
+    private readonly List<(string Id, string? Params, double Offset)> _forward = new();
     private readonly Grid _content = new();
     private Grid _nav = null!;
     private NavRail _rail = null!;
@@ -77,6 +77,7 @@ public sealed class MainWindow : Window
     {
         Title = AppIdentity.Name;
         Player = new PlayerService(DispatcherQueue.GetForCurrentThread());
+        Player.QueueUndoAvailable += restore => Toast.Show("대기열에서 삭제됨", restore);
         ExtendsContentIntoTitleBar = true;
         PlaceWindow();
         // 작업 표시줄 · Alt+Tab 아이콘 (앱아이콘.svg → Assets/app.ico)
@@ -88,6 +89,7 @@ public sealed class MainWindow : Window
         AppWindow.TitleBar.ButtonHoverBackgroundColor = Color.FromArgb(30, 255, 255, 255);
         AppWindow.Closing += (_, _) =>
         {
+            Tween.Stop(_resizeKey);
             var size = IsMini ? _normalSize : AppWindow.Size;
             // 최소화한 채로 닫으면 창 크기가 손톱만 하게 저장돼서 다음에 그렇게 열렸다 → 그럴 땐 저장하지 않는다
             var minimized = AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
@@ -691,12 +693,13 @@ public sealed class MainWindow : Window
     /// <summary>앨범 · 플레이리스트 · 아티스트 상세 화면을 지금 화면 위에 연다 (뒤로 가면 원래 화면 · 스크롤 위치 그대로)</summary>
     public void OpenBrowse(string browseId, string? @params = null) => OpenBrowse(browseId, @params, fromForward: false);
 
-    private void OpenBrowse(string browseId, string? @params, bool fromForward)
+    private void OpenBrowse(string browseId, string? @params, bool fromForward, double offset = 0)
     {
         ClosePlayer();
         if (!fromForward) _forward.Clear();
         var current = _content.Children.OfType<FrameworkElement>().LastOrDefault(v => v.Visibility == Visibility.Visible);
         if (_details.Count == 0) _underDetails = current;
+        if (current is DetailView leaving) leaving.RestoreOffset = leaving.SavedOffset;
         if (current != null) current.Visibility = Visibility.Collapsed;
         // 너무 깊어지면 가장 오래된 상세 화면부터 버린다 (메모리)
         if (_details.Count >= 8)
@@ -710,8 +713,10 @@ public sealed class MainWindow : Window
             var old = _details[^2];
             _content.Children.Remove(old);
             _details[^2] = NewDetail(old.BrowseId, old.Params);
+            _details[^2].RestoreOffset = old.SavedOffset;
         }
         var d = NewDetail(browseId, @params);
+        d.RestoreOffset = offset;
         _details.Add(d);
         _content.Children.Add(d);
         Anim.Appear(d, 0, 12);
@@ -749,9 +754,9 @@ public sealed class MainWindow : Window
     public void Forward()
     {
         if (_forward.Count == 0) return;
-        var (id, p) = _forward[^1];
+        var (id, p, y) = _forward[^1];
         _forward.RemoveAt(_forward.Count - 1);
-        OpenBrowse(id, p, fromForward: true);
+        OpenBrowse(id, p, fromForward: true, offset: y);
     }
 
     /// <summary>계정 버튼을 프로필 사진으로 (로그인했을 때)</summary>
@@ -770,18 +775,24 @@ public sealed class MainWindow : Window
     public void Back()
     {
         if (_details.Count == 0) return;
-        _forward.Add((_details[^1].BrowseId, _details[^1].Params));
+        _forward.Add((_details[^1].BrowseId, _details[^1].Params, _details[^1].SavedOffset));
         _content.Children.Remove(_details[^1]);
         _details.RemoveAt(_details.Count - 1);
         FrameworkElement? prev = _details.Count > 0 ? _details[^1] : _underDetails;
         if (prev == null) return;
         // 메모리 때문에 비워 둔 화면이면 지금 다시 불러온다
-        if (prev is DetailView pd && !_content.Children.Contains(pd))
+        bool reload = !_content.Children.Contains(prev);
+        if (prev is DetailView pd && reload)
         {
             _content.Children.Add(pd);
             pd.Load();
         }
         prev.Visibility = Visibility.Visible;
+        if (!reload && prev is DetailView kept && kept.RestoreOffset > 0 && kept.IsLoaded)
+        {
+            kept.ScrollTo(kept.RestoreOffset);
+            kept.RestoreOffset = 0;
+        }
         Anim.Appear(prev, 0, 12);
         SyncNavGlass();
         SyncPageBg();
@@ -975,6 +986,18 @@ public sealed class MainWindow : Window
             // 글자를 칠 때 포커스는 검색창 '안의 입력칸'에 있어서 검색창 자신은 Unfocused 로 보인다 → 안쪽까지 확인
             if (!SearchHasFocus() && !_drop.PointerInside) return;
             _drop.Show(_searchPill, words, items);
+            var hadDropdown = _drop.IsOpen;
+            // 추천에 곡이 없을 때만 입력이 멈춘 뒤 실제 검색 결과를 보충한다.
+            if (q.Length < 2 || !Auth.IsLoggedIn || items.Any(x => x.Track != null)) return;
+            await Task.Delay(300, cts.Token);
+            if ((hadDropdown && !_drop.IsOpen) || _drop.PointerInside || _drop.Selected != null) return;
+            var results = await InnerTube.Instance.Search(q, ct: cts.Token);
+            if ((hadDropdown && !_drop.IsOpen) || cts.IsCancellationRequested || sender.Text.Trim() != q || !SearchHasFocus() ||
+                _drop.PointerInside || _drop.Selected != null || _submitted == q) return;
+            var tracks = results.TopMore.Concat(results.Sections.SelectMany(x => x.Items));
+            if (results.Top is { } top) tracks = tracks.Prepend(top);
+            var preview = tracks.Where(x => x.Track != null).DistinctBy(x => x.Track!.VideoId).Take(3).ToList();
+            if (preview.Count > 0) _drop.Show(_searchPill, words.Take(4).ToList(), preview.Concat(items).Take(5).ToList());
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Log.Warn($"추천 검색어 실패: {ex.Message}"); }
@@ -998,6 +1021,7 @@ public sealed class MainWindow : Window
             Root.Children.Add(_mini);
         }
         IsMini = !IsMini;
+        Bar.HideVolume();
         var scale = Root.XamlRoot?.RasterizationScale ?? 1;
         if (IsMini)
         {
@@ -1012,7 +1036,8 @@ public sealed class MainWindow : Window
             _mini.Start();
             SetTitleBar(_mini.DragArea);
             AppWindow.SetPresenter(AppWindowPresenterKind.CompactOverlay);
-            AppWindow.Resize(new SizeInt32((int)(340 * scale), (int)(340 * scale)));
+            ResizeMini(new SizeInt32((int)(340 * scale), (int)(340 * scale)));
+            Anim.Appear(_mini, 0, 8);
         }
         else
         {
@@ -1022,10 +1047,26 @@ public sealed class MainWindow : Window
             Bar.Visibility = Visibility.Visible;
             SetTitleBar(_drag);
             AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
-            AppWindow.Resize(_normalSize);
             AppWindow.Move(_normalPos);
+            ResizeMini(_normalSize);
             Anim.Appear(_layoutGrid, 0, 0);
         }
+    }
+
+    private readonly object _resizeKey = new();
+    private void ResizeMini(SizeInt32 target)
+    {
+        Tween.Stop(_resizeKey);
+        var from = AppWindow.Size;
+        if (!Anim.Enabled) { AppWindow.Resize(target); return; }
+        long last = 0;
+        Tween.Run(_resizeKey, 260, Tween.Out, t =>
+        {
+            if (t < 1 && Anim.Now - last < 16) return;
+            last = Anim.Now;
+            AppWindow.Resize(new SizeInt32((int)Math.Round(from.Width + (target.Width - from.Width) * t),
+                (int)Math.Round(from.Height + (target.Height - from.Height) * t)));
+        });
     }
 
     private bool _barShown = true;
@@ -1102,8 +1143,21 @@ public sealed class MainWindow : Window
         layer.Children.Add(new XRect { Fill = Wash(c.WithAlpha(0.28), 0.88, -0.12, 1100, 720) });
         layer.Children.Add(new XRect { Fill = Wash(c.WithAlpha(0.18), -0.08, 1.08, 900, 640) });
         // 재생 화면 진한 앨범 색
-        _playerWash.Children.Clear();
-        _playerWash.Children.Add(new XRect { Fill = Wash(c.WithAlpha(0.5), 0.3, 0.45, 900, 700) });
+        var tint = new XRect { Fill = Wash(c.WithAlpha(0.5), 0.3, 0.45, 900, 700) };
+        var previous = _playerWash.Children.ToArray();
+        _playerWash.Children.Add(tint);
+        if (animate && Anim.Enabled)
+        {
+            Anim.V(tint).Opacity = 0;
+            Anim.Opacity(tint, 1, 720);
+            foreach (var o in previous) Anim.Opacity(o, 0, 720);
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                await Task.Delay(750);
+                foreach (var o in previous) _playerWash.Children.Remove(o);
+            });
+        }
+        else foreach (var o in previous) _playerWash.Children.Remove(o);
         var old = _wash.Children.Where(x => x != _backdrop && x != _backdropShade).ToList();
         _wash.Children.Add(layer);
         if (!animate)

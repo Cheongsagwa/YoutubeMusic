@@ -114,8 +114,10 @@ public sealed class ArtView : Grid
     }
 
     /// <summary>새 아트로 바꾼다 (주소가 같으면 그대로)</summary>
-    public void Show(string? url)
+    private int _direction;
+    public void Show(string? url, int direction = 0)
     {
+        _direction = url != _pendingUrl ? direction : 0;
         _pendingUrl = url;
         if (_root == null) return;
         var gen = ++_gen;
@@ -228,6 +230,8 @@ public sealed class ArtView : Grid
         var oldUnderSurface = _underSurface;
         if (_shown != null)
         {
+            _shown.StopAnimation("Offset");
+            _shown.Offset = Vector2.Zero;
             _under.Brush = Round(_shown);
             _underSurface = _shownSurface;
             oldUnder?.Dispose();
@@ -250,6 +254,14 @@ public sealed class ArtView : Grid
             return;
         }
         var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.33f, 0), new Vector2(0.2f, 1));
+        if (Anim.Enabled && _direction != 0 && _underSurface != null)
+        {
+            var shift = c.CreateVector2KeyFrameAnimation();
+            shift.InsertKeyFrame(0, new Vector2(Math.Min(72, top.Size.X * 0.18f) * _direction, 0));
+            shift.InsertKeyFrame(1, Vector2.Zero, ease);
+            shift.Duration = TimeSpan.FromMilliseconds(460);
+            brush.StartAnimation("Offset", shift);
+        }
         top.Opacity = 0f;
         top.Scale = new Vector3(1.04f, 1.04f, 1);
         var fade = c.CreateScalarKeyFrameAnimation();
@@ -279,6 +291,8 @@ public sealed class ArtView : Grid
         if (_top == null || _top.Brush == null) return;
         _top.StopAnimation("Opacity");
         _top.StopAnimation("Scale");
+        _shown?.StopAnimation("Offset");
+        if (_shown != null) _shown.Offset = Vector2.Zero;
         _top.Opacity = 1;
         _top.Scale = Vector3.One;
         DropUnder();

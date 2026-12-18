@@ -366,9 +366,35 @@ public sealed class LyricsService
                 times.Add(int.Parse(m.Groups[1].Value) * 60000 + (int)(double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) * 1000));
                 line = line[m.Length..];
             }
-            // 단어별 시간 <mm:ss.xx> 는 뺀다
-            var text = Regex.Replace(line, @"<\d+:\d+\.\d+>\s*", "").Trim();
-            foreach (var ms in times) lines.Add(new LyricLine(ms + offset, text));
+            // Enhanced LRC. 타임코드가 없으면 줄 단위 동기화를 그대로 사용한다.
+            if (times.Count == 0) continue;
+            var rawText = line.Trim();
+            var marks = Regex.Matches(rawText, @"<(\d{1,4}):(\d{1,2}(?:\.\d+)?)>");
+            var words = new List<LyricWord>();
+            var plain = new System.Text.StringBuilder();
+            int cursor = 0;
+            int stamp = times[0];
+            void Segment(int end)
+            {
+                var part = rawText[cursor..end];
+                if (marks.Count > 0 && !string.IsNullOrWhiteSpace(part))
+                    words.Add(new LyricWord(stamp, plain.Length, part.Length));
+                plain.Append(part);
+            }
+            foreach (Match mark in marks)
+            {
+                Segment(mark.Index);
+                cursor = mark.Index + mark.Length;
+                stamp = int.Parse(mark.Groups[1].Value) * 60000 +
+                    (int)Math.Round(double.Parse(mark.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) * 1000);
+            }
+            Segment(rawText.Length);
+            var text = plain.ToString();
+            foreach (var ms in times)
+                lines.Add(new LyricLine(ms + offset, text)
+                {
+                    Words = words.Select(w => w with { TimeMs = w.TimeMs + offset + ms - times[0] }).ToArray()
+                });
         }
         return lines.Count > 0 ? lines.OrderBy(l => l.TimeMs).ToList() : null;
     }

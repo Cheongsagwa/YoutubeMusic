@@ -1,4 +1,4 @@
-﻿using OneMusic.Core;
+using OneMusic.Core;
 
 namespace OneMusic.UI;
 
@@ -504,6 +504,9 @@ public static class TrackMenu
     }
 
     /// <summary>재생목록에 저장 — 같은 메뉴 모양으로 내 재생목록을 보여 주고 고르면 넣는다 (곡 또는 재생목록 통째로)</summary>
+    internal static void SaveFromDrop(FrameworkElement at, Track track) =>
+        SaveToPlaylist(new Ctx(at, null, track, null, null), track.VideoId, null);
+
     private static async void SaveToPlaylist(Ctx ctx, string? videoId, string? sourcePlaylistId)
     {
         try

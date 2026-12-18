@@ -1,5 +1,10 @@
 namespace OneMusic.Core;
 
+internal interface IBufferedAudio
+{
+    double BufferedFraction { get; }
+}
+
 // 검증한 조각만 공개한다. 각 재생기의 읽기 위치는 별도로 관리한다.
 internal sealed class ProgressiveBuffer(AudioFile bytes, int[] offsets)
 {
@@ -25,7 +30,18 @@ internal sealed class ProgressiveBuffer(AudioFile bytes, int[] offsets)
         }
     }
 
-    public void Publish(int index) => _ready[index].TrySetResult(true);
+    private int _contiguous;
+    public void Publish(int index)
+    {
+        _ready[index].TrySetResult(true);
+        lock (_started)
+        {
+            int n = _contiguous;
+            while (n < _ready.Length && _ready[n].Task.IsCompletedSuccessfully && _ready[n].Task.Result) n++;
+            Volatile.Write(ref _contiguous, n);
+        }
+    }
+    private double Buffered => offsets[Volatile.Read(ref _contiguous)] / (double)Length;
     public void Fail()
     {
         foreach (var part in _ready) part.TrySetResult(false);
@@ -54,8 +70,9 @@ internal sealed class ProgressiveBuffer(AudioFile bytes, int[] offsets)
         return size;
     }
 
-    private sealed class Reader(ProgressiveBuffer owner) : Stream
+    private sealed class Reader(ProgressiveBuffer owner) : Stream, IBufferedAudio
     {
+        public double BufferedFraction => owner.Buffered;
         private readonly SemaphoreSlim _reads = new(1, 1);
         private long _position;
         public override bool CanRead => true;

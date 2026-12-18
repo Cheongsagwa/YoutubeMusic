@@ -800,7 +800,9 @@ public sealed class ShelvesView : ScrollPage
         StreamResolver.HoverPrefetch(g, () => t.VideoId);
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var art = new Cover(t.Thumb, 48, 48, 86, Theme.RadiusThumb) { HorizontalAlignment = HorizontalAlignment.Left };
+        var art = new Cover(t.Thumb, 48, 48, 86, Theme.RadiusThumb)
+            { HorizontalAlignment = HorizontalAlignment.Left, CanDrag = true, Background = Theme.B(Colors.Transparent) };
+        ArtDrop.Attach(art, () => t);
         g.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2, Margin = new Thickness(8, 0, 0, 0) };
         if (t.Rank != null)

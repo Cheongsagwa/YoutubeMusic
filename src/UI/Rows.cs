@@ -51,6 +51,8 @@ public sealed class TrackRow : Grid
         {
             _cover = new Cover(t.Thumb, 44, 44, 78, Theme.RadiusThumb, Color.FromArgb(20, 255, 255, 255));
             _artBox.Children.Add(_cover);
+            Loaded += (_, _) => _artBox.CanDrag = QueueIndex == null;
+            ArtDrop.Attach(_artBox, () => QueueIndex == null ? Track : null);
             // 마우스를 올리면 아트를 어둡게(pear 80: 검은 38% 덮개 느낌) + 재생 아이콘.
             // 둥근 검은 덮개를 따로 얹으면 아트와 덮개 가장자리가 겹쳐 모서리가 깨져 보여서, 아트 자체를 어둡게 한다 (Cover.Dim)
             _playOverlay = Theme.Icon(Icons.Play, 20, Colors.White);
@@ -335,6 +337,11 @@ public sealed class CardView : StackPanel
         var cropWide = c.Wide && square;
         var img = new Cover(c.Thumb, w, size, (int)(cropWide ? size * 16 / 9 : w), radius, Color.FromArgb(20, 255, 255, 255));
         // 마우스를 올리면: 위쪽만 어둡게(0.55 → 0, 45%) + 오른쪽 위 ⋮ + 오른쪽 아래 재생 (YT Music 카드 · pear 57)
+        if (c.VideoId is { } videoId && c.PlaylistId == null && !DetailView.Opens(c))
+        {
+            art.CanDrag = true;
+            ArtDrop.Attach(art, () => new Track(videoId, c.Title, InnerTube.StripType(c.Subtitle).Split(" • ")[0], null, c.Thumb, 0));
+        }
         var artGrid = art;
         artGrid.Children.Add(img);
         var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
@@ -404,17 +411,32 @@ public static class Toast
 {
     private static Border? _box;
     private static TextBlock? _text;
+    private static Button? _undo;
+    private static Action? _restore;
     private static int _gen;
 
     public static void Attach(Grid root)
     {
         _text = Theme.Text("", 14, FontWeights.SemiBold, Colors.White);
+        _text.VerticalAlignment = VerticalAlignment.Center;
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        _undo = new Button { Content = "실행 취소", Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(14) };
+        _undo.Click += (_, _) =>
+        {
+            var restore = _restore;
+            _restore = null;
+            _box!.IsHitTestVisible = false;
+            Anim.Opacity(_box, 0, Anim.Fast);
+            restore?.Invoke();
+        };
+        content.Children.Add(_text);
+        content.Children.Add(_undo);
         _box = new Border
         {
             CornerRadius = new CornerRadius(20),
             Background = Theme.Glass(0.75),
             Padding = new Thickness(20, 10, 20, 10),
-            Child = _text,
+            Child = content,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 0, Theme.BarHeight + Theme.FloatGap * 2 + 12),
@@ -424,14 +446,21 @@ public static class Toast
         root.Children.Add(_box);
     }
 
-    public static async void Show(string message)
+    public static void Show(string message) => Show(message, null);
+    public static async void Show(string message, Action? restore)
     {
         if (_box == null || _text == null) return;
         var g = ++_gen;
+        _restore = restore;
+        _undo!.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
+        _box.IsHitTestVisible = restore != null;
         _text.Text = message;
         Anim.RiseSpring(_box);
-        await Task.Delay(2600);
-        if (g == _gen) Anim.Opacity(_box, 0, Anim.Fast);
+        await Task.Delay(restore == null ? 2600 : 5000);
+        if (g != _gen) return;
+        _box.IsHitTestVisible = false;
+        _restore = null;
+        Anim.Opacity(_box, 0, Anim.Fast);
     }
 }
 

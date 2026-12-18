@@ -17,8 +17,10 @@ public sealed class OneMenu
     private bool _closing;
     private Border? _shadow;
 
+    private readonly double _preferredWidth;
     public OneMenu(double width = 264)
     {
+        _preferredWidth = width;
         _box = new Border
         {
             Width = width,
@@ -155,7 +157,21 @@ public sealed class OneMenu
         g.Tapped += (_, e) =>
         {
             e.Handled = true;
-            if (!keepOpen) Close();
+            if (center && !filled && Anim.Enabled)
+            {
+                if (g.Tag != null) return;
+                g.Tag = true;
+                var solid = Theme.IconFilledStroke(icon, 20, Colors.White);
+                solid.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.RemoveAt(0);
+                row.Children.Insert(0, solid);
+                solid.UpdateLayout();
+                Anim.V(solid).Scale = new Vector3(0.65f,0.65f,1);
+                Anim.ScaleTo(solid, 1, 360, Anim.Spring);
+                if (!keepOpen) DispatcherQueue.GetForCurrentThread().TryEnqueue(async () =>
+                { await Task.Delay(280); if (g.IsLoaded) Close(); });
+            }
+            else if (!keepOpen) Close();
             try { click(); }
             catch (Exception ex) { Core.Log.Error("메뉴 동작 실패", ex); }
         };
@@ -186,16 +202,19 @@ public sealed class OneMenu
         // (예전엔 이 0 때문에 모든 메뉴가 왼쪽 위 구석 — 창 제목 줄 밑 — 으로 밀려 안 보였다)
         var win = at.XamlRoot?.Size ?? new Size(layer.ActualWidth, layer.ActualHeight);
         layer.Visibility = Visibility.Visible;
+        _box.Width = Math.Min(_preferredWidth, Math.Max(1, win.Width - 16));
+        _box.Margin = new Thickness(0);
         _box.Measure(new Size(_box.Width, double.PositiveInfinity));
         var w = _box.Width;
-        var h = Math.Min(_box.DesiredSize.Height, win.Height - 160);
+        var h = Math.Min(_box.DesiredSize.Height, Math.Max(1, win.Height - 54));
         if (_box.DesiredSize.Height > h) WrapScroll(h);
         double x, y;
         if (pos is { } p)
         {
             x = p.X;
             y = p.Y;
-            if (y + h > win.Height - 8) y = p.Y - h;
+            if (x + w > win.Width - 8 && p.X >= w + 8) x = p.X - w;
+            if (y + h > win.Height - 8 && p.Y > win.Height / 2) y = p.Y - h;
         }
         else
         {
@@ -223,15 +242,16 @@ public sealed class OneMenu
         layer.Children.Add(_box);
         Open.Add(this);
         // pear: 메뉴는 오른쪽 위를 기준으로 튀어나온다 (위로 열리면 오른쪽 아래)
-        var openedUp = pos == null && y + h < (at.TransformToVisual(null).TransformPoint(new Point(0, 0)).Y);
+        var anchor = pos ?? at.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        var openedUp = y + h <= anchor.Y + 1;
         _box.Measure(new Size(w, double.PositiveInfinity));
-        Anim.Pop(_box, 0, new Vector2(1, openedUp ? 1 : 0));
+        Anim.Pop(_box, 0, new Vector2((float)Math.Clamp((anchor.X - x) / w, 0, 1), openedUp ? 1 : 0));
     }
 
     /// <summary>메뉴가 창보다 길면 안쪽을 스크롤 (pear: max-height calc(100vh - 160px))</summary>
     private void WrapScroll(double h)
     {
-        if (_box.Child is ScrollViewer) return;
+        if (_box.Child is ScrollViewer existing) { existing.MaxHeight = h; return; }
         _box.Child = null;
         _box.Child = new ScrollViewer { Content = _items, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, MaxHeight = h };
     }

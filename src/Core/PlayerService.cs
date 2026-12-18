@@ -311,6 +311,7 @@ public sealed class PlayerService
     public event Action? TrackChanged;
     public event Action? StateChanged;
     public event Action? QueueChanged;
+    public event Action<Action>? QueueUndoAvailable;
     public event Action? VolumeChanged;
     public event Action? RepeatChanged;
 
@@ -391,6 +392,8 @@ public sealed class PlayerService
     public bool IsPlaying => _mp.PlaybackSession.PlaybackState is MediaPlaybackState.Playing;
     public bool IsBuffering => Loading || _mp.PlaybackSession.PlaybackState is MediaPlaybackState.Opening or MediaPlaybackState.Buffering;
 
+    private IBufferedAudio? _buffer;
+    public double BufferedFraction => PlayingVideo || Loading || Current == null ? 0 : _buffer?.BufferedFraction ?? 1;
     public double Position => _mp.PlaybackSession.Position.TotalSeconds;
 
     public double Duration
@@ -712,6 +715,7 @@ public sealed class PlayerService
         _mp.Pause();
         ResetNext();
         _mp.Source = null;
+        _buffer = null;
         _gainFor = _reportPending = null;
         _pendingStart = 0;
         Queue = new();
@@ -749,10 +753,35 @@ public sealed class PlayerService
     public void RemoveFromQueue(int index)
     {
         if (index < 0 || index >= Queue.Count || index == Index) return;
-        Queue.RemoveAt(index);
+        var queue = Queue;
+        var removed = queue[index];
+        bool auto = index >= AutoStart;
+        queue.RemoveAt(index);
         if (index < Index) Index--;
         if (index < AutoStart) AutoStart--;
+        var duplicates = queue.Count(t => ReferenceEquals(t, removed));
+        var next = queue.ElementAtOrDefault(index);
+        var previous = queue.ElementAtOrDefault(index - 1);
         QueueChanged?.Invoke();
+        bool used = false;
+        QueueUndoAvailable?.Invoke(() =>
+        {
+            if (used || !ReferenceEquals(queue, Queue) || queue.Count(t => ReferenceEquals(t, removed)) > duplicates) return;
+            used = true;
+            var at = next == null ? -1 : queue.FindIndex(t => ReferenceEquals(t, next));
+            if (at < 0 && previous != null)
+            {
+                var before = queue.FindLastIndex(t => ReferenceEquals(t, previous));
+                if (before >= 0) at = before + 1;
+            }
+            if (at < 0) at = Math.Min(index, queue.Count);
+            at = auto ? Math.Max(AutoStart, at) : Math.Min(AutoStart, at);
+            queue.Insert(at, removed);
+            if (at <= Index) Index++;
+            if (!auto) AutoStart++;
+            QueueChanged?.Invoke();
+            if (at == Index + 1) PrepareNext(removed.VideoId);
+        });
     }
 
     private void Remove(string videoId, bool keepCurrent)
@@ -903,6 +932,7 @@ public sealed class PlayerService
         var gain = Settings.Current.Normalize ? StreamResolver.Instance.Loudness(gainId) : null;
         try
         {
+            IBufferedAudio? buffer = null;
             MediaPlaybackItem item;
             if (vid != null)
             {
@@ -925,6 +955,7 @@ public sealed class PlayerService
             {
                 var input = await (audio ?? StreamResolver.Instance.OpenAudio(t.VideoId, fallback, ct));
                 if (ct.IsCancellationRequested) { input.Dispose(); return; }
+                buffer = input as IBufferedAudio;
                 var ras = input.AsRandomAccessStream();
                 item = new MediaPlaybackItem(MediaSource.CreateFromStream(ras, "audio/mp4"));
             }
@@ -939,6 +970,7 @@ public sealed class PlayerService
             ShowAs(t.VideoId, vid);
             if (ct.IsCancellationRequested) return;
             _sourceLoad = _loadCts;
+            _buffer = buffer;
             _mp.Source = item;
             _pendingStart = play ? _playRequest : 0;
             _reportPending = _playedId = vid ?? t.VideoId;

@@ -21,6 +21,26 @@ static void Check(bool ok, string message)
     if (!ok) throw new Exception(message);
 }
 Check((string)Core("Log").GetProperty("AppDataDir")!.GetValue(null)! == data, "isolated Debug build required");
+if (variant == "after")
+{
+    var parseLyrics = Core("LyricsService").GetMethod("Parse")!;
+    var sampleLines = (IList)parseLyrics.Invoke(null, ["[offset:100]\n[00:01.00][00:03.00]<00:01.00>안녕 <00:01.50>world<00:02.00>\n[00:06.00]other"])!;
+    var lineType = Core("LyricLine");
+    Check(sampleLines.Count == 3 && (string)lineType.GetProperty("Text")!.GetValue(sampleLines[0])! == "안녕 world", "enhanced LRC spaces");
+    var timedWords = (Array)lineType.GetProperty("Words")!.GetValue(sampleLines[1])!;
+    Check(timedWords.Length == 2 && (int)Core("LyricWord").GetProperty("TimeMs")!.GetValue(timedWords.GetValue(1))! == 3600 &&
+        (int)Core("LyricWord").GetProperty("Start")!.GetValue(timedWords.GetValue(1))! == 3, "repeat and offset");
+    Check(((Array)lineType.GetProperty("Words")!.GetValue(sampleLines[2])!).Length == 0, "ordinary LRC");
+    var crest = Core("WaveProfile").GetMethod("Crest", BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<Func<float,double,int,float>>();
+    foreach (int hz in new[] {60,120,144})
+        for (int layer = 0; layer < 3; layer++)
+            for (int i=0; i<hz*20; i++)
+            {
+                float v = crest(83, i/(double)hz, layer);
+                Check(v is >= 0 and <= 1 && Math.Abs(crest(83,(i+1)/(double)hz,layer)-v)<0.06, "wave continuity");
+            }
+    Console.WriteLine("PASS | enhanced LRC timing, repeat, fallback and waveform at 60/120/144 Hz");
+}
 var settings = Core("Settings").GetProperty("Current")!.GetValue(null);
 Core("Settings").GetProperty("CacheLimitMB")!.SetValue(settings, 0);
 var type = Core("StreamResolver");
@@ -145,6 +165,16 @@ if (variant == "after")
     var backing = Activator.CreateInstance(Core("AudioFile"), [known])!;
     var bufferType = Core("ProgressiveBuffer");
     var buffer = Activator.CreateInstance(bufferType, [backing, new int[] { 0,16,64 }])!;
+    var ranges = Activator.CreateInstance(bufferType, [backing, new int[]{0,16,32,64}])!;
+    using (var rangeReader = (Stream)bufferType.GetMethod("Open")!.Invoke(ranges, null)!)
+    {
+        double Loaded() => (double)rangeReader.GetType().GetProperty("BufferedFraction")!.GetValue(rangeReader)!;
+        void Ready(int i) => bufferType.GetMethod("Publish")!.Invoke(ranges, [i]);
+        Ready(2); Check(Loaded()==0, "tail is not continuous");
+        Ready(0); Check(Loaded()==0.25, "buffer gap");
+        Ready(1); Check(Loaded()==1, "buffer complete");
+        Console.WriteLine("PASS | out-of-order buffer display");
+    }
     using (var reader = (Stream)bufferType.GetMethod("Open")!.Invoke(buffer, null)!)
     {
         reader.Position = 16;

@@ -1,4 +1,4 @@
-﻿using OneMusic.Core;
+using OneMusic.Core;
 
 namespace OneMusic.UI;
 
@@ -27,7 +27,7 @@ public sealed class SearchDropdown
             Width = 480,
             CornerRadius = new CornerRadius(24),
             Background = Theme.BarGlass(),
-            Child = _list,
+            Child = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
         };
@@ -50,12 +50,18 @@ public sealed class SearchDropdown
         _sel = -1;
         if (words.Count == 0 && items.Count == 0) { Hide(); return; }
         var delay = 0;
+        foreach (var it in items.Where(x => x.Track != null).Take(3)) AddRow(Row(it.Title, it), it, ref delay);
         foreach (var w in words) AddRow(WordRow(w), w.Text, ref delay);
-        if (words.Count > 0 && items.Count > 0)
+        if (words.Count > 0 && (items.Any(x => x.Track == null) || items.Count > 3))
             _list.Children.Add(new XRect { Height = 1, Fill = Theme.B(Theme.Divider), Margin = new Thickness(12, 6, 12, 6) });
-        foreach (var it in items) AddRow(Row(it.Title, it), it, ref delay);
+        foreach (var it in items.Except(items.Where(x => x.Track != null).Take(3))) AddRow(Row(it.Title, it), it, ref delay);
         var p = anchor.TransformToVisual(null).TransformPoint(new Point(0, 0));
-        _card.Margin = new Thickness(p.X, p.Y + anchor.ActualHeight + 8, 0, 0);
+        var bounds = anchor.XamlRoot.Size;
+        _card.Width = Math.Min(480, Math.Max(1,bounds.Width - 16));
+        var y = p.Y + anchor.ActualHeight + 8;
+        _card.MaxHeight = Math.Max(1, bounds.Height - y - 12);
+        _card.Margin = new Thickness(Math.Clamp(p.X, 8, Math.Max(8,bounds.Width - _card.Width - 8)), y, 0, 0);
+        if (_card.Child is ScrollViewer scroller) scroller.ChangeView(null,0,null,true);
         if (!IsOpen)
         {
             _layer.Visibility = Visibility.Visible;

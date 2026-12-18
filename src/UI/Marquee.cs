@@ -14,7 +14,7 @@ public sealed class Marquee : Grid
     private SpriteVisual? _strip;
     private CompositionVisualSurface? _surface;
     private CompositionColorGradientStop _left = null!, _leftSolid = null!, _rightSolid = null!, _right = null!;
-    private double _lastX = -1;
+    private double _lastX = -1, _lastAlpha = -1;
     private long _start, _lastFrame;
     private bool _running;
 
@@ -84,9 +84,10 @@ public sealed class Marquee : Grid
     private void Restart()
     {
         Stop();
+        ToolTipService.SetToolTip(this, Over > 0 ? Text : null);
         _clip.Rect = new Rect(0, 0, _viewport.ActualWidth, _viewport.ActualHeight);
         _move.X = 0;
-        _lastX = -1;
+        _lastX = _lastAlpha = -1;
         if (!IsLoaded || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0 || Over <= 0 || Text.Length == 0)
         {
             if (_strip != null)
@@ -97,10 +98,10 @@ public sealed class Marquee : Grid
             return;
         }
         PrepareStrip();
-        _start = Environment.TickCount64;
+        _start = Anim.Now;
         _running = true;
         Draw(0, 1);
-        RenderLoop.Rendering += OnFrame;
+        if (Anim.Enabled) RenderLoop.Rendering += OnFrame;
     }
 
     private void Stop()
@@ -116,7 +117,11 @@ public sealed class Marquee : Grid
         if (width <= 0 || _strip == null) return;
         var dpi = XamlRoot?.RasterizationScale ?? 1;
         x = x >= Over ? Over : Math.Clamp(Math.Round(x * dpi) / dpi, 0, Math.Max(0, Over));
-        _strip.Opacity = (float)Math.Clamp(alpha, 0, 1);
+        if (_lastAlpha != alpha)
+        {
+            _strip.Opacity = (float)Math.Clamp(alpha, 0, 1);
+            _lastAlpha = alpha;
+        }
         if (_lastX == x) return;
         _lastX = x;
         _move.X = -x;
@@ -129,8 +134,8 @@ public sealed class Marquee : Grid
 
     private void OnFrame(object? sender, object args)
     {
-        var now = Environment.TickCount64;
-        if (!_running || now - _lastFrame < 15) return;
+        var now = Anim.Now;
+        if (!_running || now == _lastFrame) return;
         _lastFrame = now;
         double over = Over;
         if (over <= 0 || _viewport.ActualWidth <= 0) { Restart(); return; }

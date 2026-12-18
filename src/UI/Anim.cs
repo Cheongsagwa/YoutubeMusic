@@ -53,6 +53,8 @@ public static class Anim
     }
 
     /// <summary>애니메이션 길이 (움직임 줄이기면 1ms)</summary>
+    private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+    public static long Now => Clock.ElapsedMilliseconds;
     public static int D(int ms) => Enabled ? ms : 1;
 
     private static CompositionEasingFunction? _smooth, _linear;

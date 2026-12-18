@@ -1,4 +1,4 @@
-﻿using OneMusic.Core;
+using OneMusic.Core;
 
 namespace OneMusic.UI;
 
@@ -46,6 +46,7 @@ public sealed class DetailView : ScrollPage
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(Left - 12, 8, 0, 0),
         };
+        Scroller.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, _) => RestoreOffset = 0), true);
         Tip.Set(back, "뒤로");
         back.Click += () => BackRequested?.Invoke();
         Body.Children.Add(back);
@@ -77,6 +78,29 @@ public sealed class DetailView : ScrollPage
         if (_skel != null) Body.Children.Remove(_skel);
         _skel = null;
         _status.Visibility = Visibility.Visible;
+    }
+
+    internal double RestoreOffset;
+    internal double SavedOffset => RestoreOffset > 0 ? RestoreOffset : Scroller.VerticalOffset;
+    private void RestoreScroll()
+    {
+        if (RestoreOffset <= 0) return;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, async () =>
+        {
+            if (RestoreOffset <= 0 || !IsLoaded) return;
+            UpdateLayout();
+            var target = RestoreOffset;
+            while (Scroller.ScrollableHeight + 1 < target && _pager is { HasMore: true } pager)
+            {
+                var before = Scroller.ScrollableHeight;
+                await pager.Next();
+                if (!IsLoaded || Visibility != Visibility.Visible || RestoreOffset != target) return;
+                UpdateLayout();
+                if (Scroller.ScrollableHeight <= before) break;
+            }
+            if (RestoreOffset > 0) Scroller.ChangeView(null, Math.Min(target, Scroller.ScrollableHeight), null, true);
+            RestoreOffset = 0;
+        });
     }
 
     public async void Load()
@@ -143,6 +167,7 @@ public sealed class DetailView : ScrollPage
                 delay = Math.Min(delay + 60, 400);
             }
             Body.Children.Add(BottomSpace());
+            RestoreScroll();
             MarkCurrent();
         }
         catch (Exception e)
@@ -187,6 +212,7 @@ public sealed class DetailView : ScrollPage
                 Body.Children.Add(_status);
             }
             Body.Children.Add(BottomSpace());
+            RestoreScroll();
         }
         catch (Exception e)
         {

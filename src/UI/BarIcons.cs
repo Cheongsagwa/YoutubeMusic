@@ -44,12 +44,12 @@ internal static class Tween
         Stop(key);
         ms = Anim.D(ms);
         if (!Anim.Enabled) delayMs = 0;
-        var start = Environment.TickCount64 + delayMs;
+        var start = Anim.Now + delayMs;
         EventHandler<object>? h = null;
         h = (_, _) =>
         {
-            var t = Math.Clamp((Environment.TickCount64 - start) / (double)ms, 0, 1);
-            if (Environment.TickCount64 < start) t = 0;
+            var t = Math.Clamp((Anim.Now - start) / (double)ms, 0, 1);
+            if (Anim.Now < start) t = 0;
             frame(ease(t));
             if (t >= 1) Stop(key);
         };

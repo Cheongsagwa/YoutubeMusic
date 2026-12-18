@@ -159,7 +159,11 @@ public sealed record Suggestion(string Text, string? RemoveToken = null)
 /// <summary>검색 결과 — 맨 위 결과 카드 + 갈래별 목록 + 필터 칩 (노래 · 동영상 · 아티스트 …) + 고친 검색어</summary>
 public sealed record SearchData(SearchItem? Top, List<SearchItem> TopMore, List<SearchSection> Sections, List<Chip> Chips, string? Corrected);
 
-public sealed record LyricLine(int TimeMs, string Text);
+public sealed record LyricWord(int TimeMs, int Start, int Length);
+public sealed record LyricLine(int TimeMs, string Text)
+{
+    public LyricWord[] Words { get; init; } = [];
+}
 
 /// <summary>가사 출처 — pear synced-lyrics 플러그인처럼 고를 수 있다 (기본 LRCLib, 없으면 YT Music)</summary>
 public enum LyricsSource { LRCLib, YTMusic, Musixmatch, Genius }

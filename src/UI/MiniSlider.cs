@@ -20,6 +20,7 @@ public sealed class MiniSlider : Grid
         SizeChanged += (_, _) => Layout();
         PointerPressed += (_, e) => { _drag = true; CapturePointer(e.Pointer); Set(e.GetCurrentPoint(this).Position.X); };
         PointerMoved += (_, e) => { if (_drag) Set(e.GetCurrentPoint(this).Position.X); };
+        PointerCaptureLost += (_, _) => _drag = false;
         PointerReleased += (_, e) => { _drag = false; ReleasePointerCapture(e.Pointer); };
         Tapped += (_, e) => e.Handled = true;
         PointerWheelChanged += (_, e) =>

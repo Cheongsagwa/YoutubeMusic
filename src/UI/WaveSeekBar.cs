@@ -1,8 +1,6 @@
 using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.UI.Xaml;
-using Microsoft.Graphics.Canvas.Brushes;
 using System.Numerics;
 using OneMusic.Core;
 
@@ -10,7 +8,7 @@ namespace OneMusic.UI;
 
 /// <summary>
 /// 삼성 뮤직 같은 파도 재생 바 (pear-desktop 테마 wave.ts 를 옮긴 것).
-/// 직선은 그대로, 재생한 구간 위로 뾰족한 /\ 언덕들이 저마다 다른 색 · 진하기 · 속도로 흘러간다.
+/// 재생한 구간에 서로 다른 파장의 물결 세 겹을 그린다.
 /// 멈추면 파도가 그 자리에서 굳은 채 부드럽게 가라앉는다. 누르거나 끌어서 위치를 옮길 수 있다.
 /// </summary>
 public sealed class WaveSeekBar : Grid
@@ -22,24 +20,12 @@ public sealed class WaveSeekBar : Grid
     private const float EdgeFade = 40;
     private const float Rise = 0.45f, Fall = 1.1f;
 
-    private sealed record Layer(bool Grey, float A0, float A1, int Count, float S0, float S1, float W0, float W1, float P0, float P1);
-
-    private static readonly Layer[] Layers =
-    [
-        new(true, 0.80f, 0.95f, 7, 45, 85, 40, 80, 0.55f, 1.0f),
-        new(false, 0.85f, 1.00f, 8, 55, 105, 30, 65, 0.45f, 0.95f),
-        new(false, 0.90f, 1.00f, 8, 65, 125, 22, 48, 0.30f, 0.70f),
-    ];
-
-    private sealed class Bump
-    {
-        public float X, Speed, Width, Peak, Wobble, Phase, Alpha;
-        public int Shade;
-    }
-
     private readonly CanvasControl _canvas = new();
-    private readonly List<Bump>[] _bumps = Layers.Select(_ => new List<Bump>()).ToArray();
-    private readonly Random _rand = new();
+    private double _phase;
+    private readonly CanvasStrokeStyle _stroke = new() { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
+    private float _zoom;
+    private double _position = -1;
+    public Func<double> Buffered { get; set; } = () => PlayerService.Instance.BufferedFraction;
     private float _amp, _flow;
     private long _lastTicks;
     private bool _rendering;
@@ -99,6 +85,8 @@ public sealed class WaveSeekBar : Grid
         PointerReleased += (_, e) =>
         {
             if (!_dragging) return;
+            _dragFraction = Fraction(e.GetCurrentPoint(this).Position.X);
+            _position = _dragFraction;
             _dragging = false;
             ReleasePointerCapture(e.Pointer);
             Seek?.Invoke(_dragFraction);
@@ -160,7 +148,7 @@ public sealed class WaveSeekBar : Grid
             _idle.Interval = TimeSpan.FromMilliseconds(250);
             _idle.Tick += (_, _) =>
             {
-                if (IsPlaying() || _dragging) { StartRendering(); return; }
+                if ((IsPlaying() && Anim.Enabled) || _dragging) { StartRendering(); return; }
                 var p = Progress();
                 if (Math.Abs(p - _idleProgress) < 1e-6) return;
                 _idleProgress = p;
@@ -187,67 +175,25 @@ public sealed class WaveSeekBar : Grid
         RenderLoop.Rendering -= OnFrame;
     }
 
-    private long _lastDraw;
-
     private void OnFrame(object? sender, object e)
     {
-        var now = Environment.TickCount64;
-        // 60fps 로 제한 (고주사율 화면에서도)
-        if (now - _lastDraw < 15) return;
-        var dt = _lastTicks == 0 ? 0.016f : Math.Min((now - _lastTicks) / 1000f, 0.1f);
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var dt = _lastTicks == 0 ? 1f / 60 : Math.Min((float)System.Diagnostics.Stopwatch.GetElapsedTime(_lastTicks, now).TotalSeconds, 0.05f);
         _lastTicks = now;
-        _lastDraw = now;
-
-        var playing = IsPlaying();
+        bool playing = IsPlaying() && Anim.Enabled;
         var target = playing ? 1f : 0f;
-        _amp += (target - _amp) * (1 - MathF.Exp(-dt / ((playing ? Rise : Fall) / 3)));
+        _amp += (target - _amp) * (1 - MathF.Exp(-3 * dt / (playing ? Rise : Fall)));
         if (MathF.Abs(target - _amp) < 0.002f) _amp = target;
-        _flow += (target - _flow) * (1 - MathF.Exp(-dt / 0.18f));
-
-        if (_amp > 0) Advance(dt * _flow, TrackWidth);
+        _flow += (target - _flow) * (1 - MathF.Exp(-dt / 0.24f));
+        _phase += dt * _flow;
+        _zoom += ((_dragging ? 1 : 0) - _zoom) * (1 - MathF.Exp(-dt * 15));
+        if (!_dragging && _zoom < 0.002f) _zoom = 0;
+        var actual = Progress();
+        if (_dragging || _position < 0 || Math.Abs(actual - _position) * Duration() > 0.45)
+            _position = _dragging ? _dragFraction : actual;
+        else _position += (actual - _position) * (1 - Math.Exp(-dt * 24));
         _canvas.Invalidate();
-        // 멈춰서 완전히 가라앉았으면 쉰다 (위치는 느린 타이머로)
-        if (_amp == 0 && !_dragging && !playing) Idle();
-    }
-
-    private float R(float a, float b) => a + (float)_rand.NextDouble() * (b - a);
-
-    /// <summary>줄 전체에 고르게 깐다 — 재생한 길이에 맞춰 깔면 곡 앞부분에서 한데 뭉쳐 한 덩어리로 지나가고 그 뒤는 일자가 된다</summary>
-    private Bump Spawn(Layer l, float x)
-    {
-        var w = R(l.W0, l.W1);
-        return new Bump
-        {
-            X = x,
-            Speed = R(l.S0, l.S1),
-            Width = w,
-            Peak = R(l.P0, l.P1),
-            Wobble = R(1.4f, 3.6f),
-            Phase = R(0, MathF.PI * 2),
-            Alpha = R(l.A0, l.A1),
-            Shade = _rand.Next(_shades.Length),
-        };
-    }
-
-    private void Advance(float dt, float length)
-    {
-        if (length <= 0) return;
-        for (var i = 0; i < Layers.Length; i++)
-        {
-            var l = Layers[i];
-            var list = _bumps[i];
-            var want = Math.Max(2, (int)MathF.Round(l.Count * length / 420f));
-            while (list.Count < want) list.Add(Spawn(l, (list.Count + R(0, 1)) / want * length));
-            if (list.Count > want + 2) list.RemoveRange(want, list.Count - want);
-            for (var j = 0; j < list.Count; j++)
-            {
-                var b = list[j];
-                b.X += b.Speed * dt;
-                b.Phase += b.Wobble * dt;
-                // 끝을 지나면 처음으로 — 사이 간격은 그대로 유지된다
-                if (b.X - b.Width > length) b.X -= length + b.Width * 2;
-            }
-        }
+        if (_amp == 0 && !_dragging && !playing && _zoom == 0) { _position = -1; Idle(); }
     }
 
     private static float Smooth(float t) => t * t * (3 - 2 * t);
@@ -258,66 +204,50 @@ public sealed class WaveSeekBar : Grid
         var width = TrackWidth;
         if (width <= 0) return;
         var baseY = (float)ActualHeight - KnobRadius - 8;
-        var progress = _dragging ? _dragFraction : Progress();
+        var progress = _dragging ? _dragFraction : _position >= 0 ? _position : Progress();
         var end = (float)(Math.Clamp(progress, 0, 1) * width);
         var rise = Smooth(_amp);
         var px = PadX;
 
-        // ① 재생한 구간 위로 솟는 언덕들 — 하나씩 따로, 색 · 진하기도 제각각
-        if (rise > 0 && end > 6)
+        if (rise > 0 && end > 4)
         {
             var fade = MathF.Min(EdgeFade, end / 2);
-            // 위로 갈수록 흰빛 (세로 그러데이션 — 색마다 한 번만 만든다)
-            var brushes = _shades.Select(c => new CanvasLinearGradientBrush(ds, AlbumColor.Mix(c, Colors.White, 0.3), AlbumColor.Mix(c, _color, 0.5)) // 줄 쪽은 줄 색에 가깝게 쨍하게
+            for (int i = 0; i < 3; i++)
             {
-                StartPoint = new Vector2(0, baseY - WaveHeight),
-                EndPoint = new Vector2(0, baseY),
-            }).ToArray();
-            for (var i = 0; i < Layers.Length; i++)
-            {
-                foreach (var b in _bumps[i])
+                using var pb = new CanvasPathBuilder(ds);
+                pb.BeginFigure(px, baseY);
+                // 각 프레임의 샘플 좌표를 고정해 손잡이 이동에 따른 미세한 떨림을 막는다.
+                int samples = (int)MathF.Ceiling(end / 4);
+                for (int k = 1; k <= samples; k++)
                 {
-                    var from = MathF.Max(0, b.X - b.Width);
-                    var to = MathF.Min(end, b.X + b.Width);
-                    if (to <= from) continue;
-                    var breathe = 0.7f + 0.3f * (0.5f + 0.5f * MathF.Sin(b.Phase));
-                    var brush = brushes[Layers[i].Grey ? _shades.Length - 1 : b.Shade];
-                    using var pb = new CanvasPathBuilder(ds);
-                    pb.BeginFigure(px + from, baseY);
-                    for (var x = from; x <= to + 0.01f; x += 2)
-                    {
-                        var d = MathF.Abs(x - b.X) / b.Width;
-                        var shape = 1 - Smooth(MathF.Min(1, d));
-                        var edge = Smooth(MathF.Min(1, MathF.Min(x / fade, (end - x) / fade)));
-                        pb.AddLine(px + x, baseY - WaveHeight * rise * edge * b.Peak * breathe * shape);
-                    }
-                    pb.AddLine(px + to, baseY);
-                    pb.EndFigure(CanvasFigureLoop.Closed);
-                    using var geo = CanvasGeometry.CreatePath(pb);
-                    brush.Opacity = b.Alpha;
-                    ds.FillGeometry(geo, brush);
+                    float x = Math.Min(k * 4f, end);
+                    float edge = Smooth(Math.Clamp(Math.Min(x, end - x) / fade, 0, 1));
+                    float distance = (end - x) / 70;
+                    float lens = 1 + 0.48f * _zoom * MathF.Exp(-distance * distance);
+                    float y = WaveHeight * rise * edge * lens * (1 - i * 0.19f) * WaveProfile.Crest(x, _phase, i);
+                    pb.AddLine(px + x, baseY - y);
                 }
+                pb.EndFigure(CanvasFigureLoop.Closed);
+                using var path = CanvasGeometry.CreatePath(pb);
+                ds.FillGeometry(path, _shades[i == 0 ? 3 : i - 1].WithAlpha(0.52 + i * 0.18));
             }
-            foreach (var br in brushes) br.Dispose();
         }
 
         // ② 직선 — 재생한 쪽은 앨범 색, 남은 쪽은 흐린 흰색
-        var style = new CanvasStrokeStyle { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
+        var style = _stroke;
         var half = LineWidth / 2;
         if (end < width - half)
             ds.DrawLine(px + MathF.Max(end, half), baseY, px + width - half, baseY, Colors.White.WithAlpha(0.22), LineWidth, style);
+        var loaded = (float)Math.Clamp(Buffered(), 0, 1) * width;
+        if (loaded > end + half)
+            ds.DrawLine(px + end, baseY, px + loaded - half, baseY, Colors.White.WithAlpha(0.20), LineWidth, style);
         if (end > half)
             ds.DrawLine(px + half, baseY, px + end, baseY, _color, LineWidth, style);
 
         // ③ 손잡이 — 같은 색 빛(그림자 번짐) + 흰 테두리 + 앨범 색
-        using (var cl = new CanvasCommandList(ds))
-        {
-            using (var cds = cl.CreateDrawingSession())
-                cds.FillCircle(px + end, baseY, KnobRadius, Colors.White);
-            var glow = new ShadowEffect { Source = cl, BlurAmount = 5, ShadowColor = _color };
-            ds.DrawImage(glow);
-        }
-        ds.FillCircle(px + end, baseY, KnobRadius, Colors.White);
-        ds.FillCircle(px + end, baseY, KnobRadius - KnobRing, _color);
+        var radius = KnobRadius + _zoom * 2;
+        ds.FillCircle(px + end, baseY, radius + 5, _color.WithAlpha(0.14 + _zoom * 0.1));
+        ds.FillCircle(px + end, baseY, radius, Colors.White);
+        ds.FillCircle(px + end, baseY, radius - KnobRing, _color);
     }
 }

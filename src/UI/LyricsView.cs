@@ -84,9 +84,14 @@ public sealed class LyricsState
         var lines = Lines;
         if (lines == null || !Synced) return -1;
         var ms = seconds * 1000;
-        for (var i = lines.Count - 1; i >= 0; i--)
-            if (lines[i].TimeMs <= ms) return i;
-        return -1;
+        int lo = 0, hi = lines.Count;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (lines[mid].TimeMs <= ms) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo - 1;
     }
 }
 
@@ -115,7 +120,27 @@ public sealed class LyricsView : Grid
     private float _lineScroll, _tweenFrom, _tweenTo, _wheel;
     private long _tweenAt;
     private float _userOffset; // 휠로 직접 굴린 양 (몇 초 뒤 제자리로)
-    private long _lastWheel;
+    private bool _manual;
+    private readonly Button _resume = new()
+    {
+        Content = "현재 가사로", CornerRadius = new CornerRadius(18), Visibility = Visibility.Collapsed,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+        Margin = new Thickness(0,0,0,12), Background = Theme.Glass(0.8)
+    };
+    private int _wordLine = -1, _wordIndex = -1;
+    private Rect[] _wordBounds = [];
+    private void Follow()
+    {
+        if (_manual)
+        {
+            _lineScroll = _tweenFrom = _tweenTo = _scroll;
+            _wheel = 0;
+        }
+        _manual = false;
+        _userOffset = 0;
+        _resume.Visibility = Visibility.Collapsed;
+        Wake();
+    }
     private readonly List<(float Top, float Height)> _layout = new();
     /// <summary>줄마다 글자 배치를 한 번만 만들어 둔다 (지금 줄 굵게 · 나머지) — 매 프레임 새로 만들지 않게</summary>
     private readonly List<(CanvasTextLayout On, CanvasTextLayout? Off)> _text = new();
@@ -142,6 +167,8 @@ public sealed class LyricsView : Grid
         _empty.HorizontalAlignment = HorizontalAlignment.Center;
         _empty.VerticalAlignment = VerticalAlignment.Center;
         Children.Add(_empty);
+        Children.Add(_resume);
+        _resume.Click += (_, _) => Follow();
         LyricsState.Instance.Changed += OnLyricsChanged;
         PlayerService.Instance.StateChanged += Wake;
         _canvas.CreateResources += (_, _) => ClearText();
@@ -159,7 +186,12 @@ public sealed class LyricsView : Grid
         PointerWheelChanged += (_, e) =>
         {
             _userOffset -= e.GetCurrentPoint(this).Properties.MouseWheelDelta * 0.6f;
-            _lastWheel = Environment.TickCount64;
+            if (LyricsState.Instance.Synced && !_manual)
+            {
+                _manual = true;
+                _resume.Visibility = Visibility.Visible;
+                Anim.Appear(_resume, 0, 6);
+            }
             e.Handled = true;
             Wake();
         };
@@ -210,6 +242,8 @@ public sealed class LyricsView : Grid
             off?.Dispose();
         }
         _text.Clear();
+        _wordLine = _wordIndex = -1;
+        _wordBounds = [];
         _glowBmp?.Dispose();
         _glowBmp = null;
         _glowFor = null;
@@ -221,7 +255,7 @@ public sealed class LyricsView : Grid
         var s = LyricsState.Instance;
         _empty.Text = s.Loading ? "가사를 불러오는 중…" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못함") : "";
         _layoutLines = null;
-        _userOffset = 0;
+        Follow();
         _current = -1;
         _wheel = 0;
         if (!s.Synced) _scroll = _lineScroll = _tweenFrom = _tweenTo = -8;
@@ -269,14 +303,16 @@ public sealed class LyricsView : Grid
             SyncLoop();
             return;
         }
-        var now = Environment.TickCount64;
+        var now = Anim.Now;
         // 화면 주사율 그대로 돈다 — 15ms 로 거르면 60Hz 에서 프레임이 들쭉날쭉 빠졌다
         if (now == _last) return;
         var dt = _last == 0 ? 0.016f : Math.Min((now - _last) / 1000f, 0.1f);
         _last = now;
         var synced = LyricsState.Instance.Synced;
         // 시간 없는 가사는 휠로 굴린 자리에 그대로 둔다
-        if (synced && now - _lastWheel > 3500) _userOffset += (0 - _userOffset) * (1 - MathF.Exp(-dt / 0.25f));
+        if (_manual && _layout.Count > 0)
+            _userOffset = Math.Clamp(_userOffset, -_lineScroll - 8,
+                Math.Max(-8, _layout[^1].Top + _layout[^1].Height - (float)ActualHeight + 72) - _lineScroll);
         if (!synced) _userOffset = Math.Clamp(_userOffset, 0, Math.Max(0, (_layout.Count > 0 ? _layout[^1].Top + _layout[^1].Height : 0) - (float)ActualHeight + 80));
         var p = PlayerService.Instance;
         var idx = LyricsState.Instance.IndexAt(p.Position + 0.15);
@@ -290,10 +326,14 @@ public sealed class LyricsView : Grid
         else _scrollTarget = synced ? -(float)ActualHeight / 2 + 40 : -8;
         // 줄 넘김은 정해진 시간(ScrollMs) 동안 ease-in-out 으로 딱 끝난다.
         // 예전 지수 감쇠(τ 0.14)는 꼬리가 길어서, 스크롤이 끝난 듯한 뒤에도 나머지 줄이 0.5초쯤 서브픽셀로 기어가며 떨려 보였다
+        if (_manual)
+        {
+            _tweenFrom = _tweenTo = _scrollTarget = _lineScroll;
+        }
         var delta = _scrollTarget - _tweenTo;
         if (MathF.Abs(delta) >= 2) { _tweenFrom = _lineScroll; _tweenTo = _scrollTarget; _tweenAt = now; }
         else if (delta != 0) { _tweenFrom += delta; _tweenTo += delta; } // 창 크기 바뀜 등 작은 변화는 그대로 따라감
-        var tt = Math.Clamp((now - _tweenAt) / ScrollMs, 0, 1);
+        var tt = !Anim.Enabled || _manual ? 1 : Math.Clamp((now - _tweenAt) / ScrollMs, 0, 1);
         var ease = tt < 0.5f ? 4 * tt * tt * tt : 1 - MathF.Pow(-2 * tt + 2, 3) / 2;
         _lineScroll = _tweenFrom + (_tweenTo - _tweenFrom) * ease;
         // 휠은 따로 부드럽게
@@ -301,7 +341,7 @@ public sealed class LyricsView : Grid
         if (MathF.Abs(_userOffset - _wheel) < 0.1f) _wheel = _userOffset;
         _scroll = _lineScroll + _wheel;
         // 줄 상태 전환 440ms (ease) ≈ 시간 상수 0.11초
-        var settled = tt >= 1 && _wheel == _userOffset && (!synced || MathF.Abs(_userOffset) < 0.3f);
+        var settled = tt >= 1 && _wheel == _userOffset && (_manual || !synced || MathF.Abs(_userOffset) < 0.3f);
         for (var i = 0; i < _layout.Count && i < _glow.Length; i++)
         {
             var want = i == idx || !synced ? 1f : 0f;
@@ -317,13 +357,23 @@ public sealed class LyricsView : Grid
         }
     }
 
+    private float RowY(float top, int index)
+    {
+        float y = top - _scroll;
+        if (_manual || !Anim.Enabled || _current < 0) return y;
+        var delta = _tweenTo - _tweenFrom;
+        if (Math.Abs(delta) > 180) return y;
+        float t = Math.Clamp((_last - _tweenAt) / ScrollMs, 0, 1);
+        return y + Math.Clamp(delta * 0.07f, -5, 5) * Math.Clamp(index - _current, -2, 2) * MathF.Sin(t * MathF.PI);
+    }
+
     private int LineAt(float y)
     {
-        y += _scroll;
         for (var i = 0; i < _layout.Count; i++)
         {
             var (top, lh) = _layout[i];
-            if (y >= top - LineGap / 2 && y <= top + lh + LineGap / 2) return i;
+            var actual = RowY(top, i);
+            if (y >= actual - LineGap / 2 && y <= actual + lh + LineGap / 2) return i;
         }
         return -1;
     }
@@ -339,18 +389,19 @@ public sealed class LyricsView : Grid
         var ds = args.DrawingSession;
         float pixels = sender.Dpi / 96f;
         var synced = LyricsState.Instance.Synced;
-        var now = Environment.TickCount64;
+        var now = Anim.Now;
         for (var i = 0; i < _layout.Count; i++)
         {
             var (top, lh) = _layout[i];
-            var y = top - _scroll;
-            if (y + lh < -24 || y > h + 24) continue;
+            var y = RowY(top, i);
+            if (y > h + 24) break;
+            if (y + lh < -24) continue;
             // 위 · 아래 끝에서는 흐려진다
             // 줄 전체가 칸 안에 들어와야 진해진다 — 위는 줄 윗변, 아래는 줄 아랫변 기준 (아래 끝에서 글자가 반쯤 잘려 보이던 것)
             var edge = Math.Clamp(Math.Min((y + 8) / FadeTop, (h - (y + lh) - 4) / FadeBottom), 0, 1);
             edge = edge * edge * (3 - 2 * edge);
             if (edge <= 0.01f) continue;
-            var g = _glow[i];
+            var g = i < _glow.Length ? _glow[i] : (i == _current || !synced ? 1f : 0f);
             var text = string.IsNullOrEmpty(lines[i].Text) ? "♪" : lines[i].Text;
             var isCurrent = synced && i == _current;
 
@@ -358,7 +409,8 @@ public sealed class LyricsView : Grid
             if (i == _hover && synced)
                 ds.FillRoundedRectangle(4, y - 8, (float)ActualWidth - 16, lh + 16, 16, 16, Color.FromArgb((byte)(15 * edge), 255, 255, 255));
 
-            var alpha = (0.3f + 0.7f * g) * edge;
+            var dim = synced && !_manual ? Math.Clamp(0.55f - Math.Abs(i - _current) * 0.07f, 0.26f, 0.48f) : 0.58f;
+            var alpha = (dim + (1 - dim) * g) * edge;
             var glowAmt = 0f;
             if (isCurrent)
             {
@@ -383,7 +435,25 @@ public sealed class LyricsView : Grid
                 var bmp = GlowBitmap(sender, tl);
                 ds.DrawImage(bmp, x - GlowPad, y - GlowPad, bmp.Bounds, glowAmt * edge);
             }
-            ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
+            var words = lines[i].Words;
+            if (isCurrent && words.Length > 0)
+            {
+                double ms = PlayerService.Instance.Position * 1000;
+                int active = words.Length - 1;
+                while (active >= 0 && words[active].TimeMs > ms) active--;
+                if (_wordLine != i || _wordIndex != active)
+                {
+                    _wordLine = i;
+                    _wordIndex = active;
+                    _wordBounds = active < 0 ? [] : tl.GetCharacterRegions(words[active].Start, words[active].Length)
+                        .Select(r => r.LayoutBounds).ToArray();
+                }
+                ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha * 0.55));
+                foreach (var bounds in _wordBounds)
+                    using (ds.CreateLayer(1f, new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height)))
+                        ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
+            }
+            else ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
         }
     }
 
@@ -420,7 +490,7 @@ public sealed class LyricsView : Grid
         var i = LineAt((float)e.GetPosition(this).Y);
         if (i < 0) return;
         PlayerService.Instance.Seek(lines[i].TimeMs / 1000.0 + 0.01);
-        _userOffset = 0;
+        Follow();
     }
 }
 

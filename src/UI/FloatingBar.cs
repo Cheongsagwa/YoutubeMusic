@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Animation;
 using OneMusic.Core;
 
 namespace OneMusic.UI;
@@ -34,7 +34,11 @@ public sealed class FloatingBar : Grid
     private readonly IconButton _volume = new(36), _repeat = new(36), _shuffle = new(36);
     private readonly Grid _volumeIcon = new();
     private readonly Grid _repeatIcon = new();
-    private readonly MiniSlider _volSlider = new() { Width = 0, Opacity = 0 };
+    private readonly MiniSlider _volSlider = new() { Width = 112 };
+    private readonly Border _volumeFlyout = new() { CornerRadius = new CornerRadius(20), Padding = new Thickness(12,6,12,6),
+        Background = Theme.Glass(0.87), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+        Visibility = Visibility.Collapsed };
+    private int _previousIndex = -1;
     private bool _lyricOpen;
     private StackPanel _info = null!;
     private ColumnDefinition _midCol = null!;
@@ -128,6 +132,8 @@ public sealed class FloatingBar : Grid
         // ── 가운데 ──
         var mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Anim.Pressable(_art);
+        _art.CanDrag = true;
+        ArtDrop.Attach(_art, () => _p.Current);
         var info = _info = new StackPanel { Width = 240, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         info.Children.Add(_title);
         info.Children.Add(_artist);
@@ -212,7 +218,12 @@ public sealed class FloatingBar : Grid
         // 셔플 · 반복처럼 쓰지 않을 때는 회색(흰색 55%) — 미니 플레이어를 켜면 이 바는 숨는다
         Anim.V((UIElement)pip.Content).Opacity = 0.55f;
         pip.Click += () => App.MainWin?.ToggleMini();
-        right.Children.Add(_volSlider);
+        _volumeFlyout.Child = _volSlider;
+        _volumeFlyout.PointerEntered += (_, _) => SetVolumeOpen(true);
+        _volumeFlyout.PointerExited += (_, _) => SetVolumeOpen(false);
+        _volSlider.PointerCaptureLost += (_, _) => { if (!_volHover) SetVolumeOpen(false); };
+        SizeChanged += (_, _) => HideVolume();
+        Unloaded += (_, _) => HideVolume();
         right.Children.Add(_volume);
         right.Children.Add(_repeat);
         right.Children.Add(_shuffle);
@@ -258,18 +269,31 @@ public sealed class FloatingBar : Grid
     private void OnTrack()
     {
         var t = _p.Current;
-        if (_title.Text != (t?.Title ?? "재생 중인 곡 없음"))
+        int dir = _previousIndex < 0 || _p.Index >= _previousIndex ? 1 : -1;
+        _previousIndex = _p.Index;
+        void Change(Marquee line, string text, double size, Windows.UI.Text.FontWeight weight, Color color)
         {
-            // pear 40: 곡명 · 가수는 바뀔 때 440ms 로 페이드인
-            Anim.V(_title).Opacity = 0;
-            Anim.V(_artist).Opacity = 0;
-            Anim.Opacity(_title, 1, Anim.Medium);
-            Anim.Opacity(_artist, 1, Anim.Medium, 40);
+            if (line.Text == text) return;
+            if (line.IsLoaded && line.ActualWidth > 0 && Anim.Enabled)
+            {
+                var old = Theme.Text(line.Text, size, weight, color);
+                old.IsHitTestVisible = false;
+                var pos = line.TransformToVisual(this).TransformPoint(new Point());
+                old.Margin = new Thickness(pos.X, pos.Y, 0, 0);
+                old.HorizontalAlignment = HorizontalAlignment.Left;
+                old.VerticalAlignment = VerticalAlignment.Top;
+                old.Width = line.ActualWidth;
+                Children.Add(old);
+                Anim.Slide(old, new Vector3(0, -dir * 8, 0), 175);
+                Anim.Opacity(old, 0, 150);
+                DispatcherQueue.TryEnqueue(async () => { await Task.Delay(190); Children.Remove(old); });
+                Anim.Appear(line, 0, dir * 9);
+            }
+            line.Text = text;
         }
-        _title.Text = t?.Title ?? "재생 중인 곡 없음";
-        _artist.Text = t?.Artist ?? "";
-        // 이전 아트를 받침에 깔아 두고, 새 아트를 다 불러오면 가운데부터 번지듯 드러낸다 (ArtView)
-        _art.Show(t?.Thumb);
+        Change(_title, t?.Title ?? "재생 중인 곡 없음", 18, FontWeights.Bold, Theme.OnSurface);
+        Change(_artist, t?.Artist ?? "", 15, FontWeights.Normal, Theme.Secondary);
+        _art.Show(t?.Thumb, dir);
         _shownLine = null;
     }
 
@@ -301,6 +325,13 @@ public sealed class FloatingBar : Grid
         _lastRepeat = mode;
     }
 
+    internal void HideVolume()
+    {
+        _volHover = false;
+        _volCloseTimer?.Stop();
+        _volumeFlyout.Visibility = Visibility.Collapsed;
+    }
+
     private void SetVolumeOpen(bool open)
     {
         _volHover = open;
@@ -309,11 +340,16 @@ public sealed class FloatingBar : Grid
             _volCloseTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             _volCloseTimer.Interval = TimeSpan.FromMilliseconds(260);
             _volCloseTimer.IsRepeating = false;
-            _volCloseTimer.Tick += (_, _) => { if (!_volHover && !_volSlider.Dragging) AnimateWidth(_volSlider, 0, 0); };
+            _volCloseTimer.Tick += (_, _) => { if (!_volHover && !_volSlider.Dragging) HideVolume(); };
         }
         _volCloseTimer.Stop();
-        if (open) AnimateWidth(_volSlider, 112, 1);
-        else _volCloseTimer.Start();
+        if (!open) { _volCloseTimer.Start(); return; }
+        if (_volumeFlyout.Visibility == Visibility.Visible || App.MainWin?.Root is not { } root) return;
+        if (_volumeFlyout.Parent == null) root.Children.Add(_volumeFlyout);
+        var p = _volume.TransformToVisual(root).TransformPoint(new Point(18,0));
+        _volumeFlyout.Margin = new Thickness(Math.Clamp(p.X - 68, 8, Math.Max(8, root.ActualWidth - 144)), Math.Max(0, p.Y - 53), 0, 0);
+        _volumeFlyout.Visibility = Visibility.Visible;
+        Anim.Appear(_volumeFlyout, 0, 6);
     }
 
     /// <summary>폭을 부드럽게 바꾼다 (레이아웃이 함께 움직여서 옆 요소들도 자연스럽게 비켜 감)</summary>

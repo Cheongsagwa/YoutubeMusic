@@ -142,6 +142,7 @@ public sealed class PlayerView : Grid
         artStack.Children.Add(HoverChrome(_art, false, out _fsButton));
         _fsButton.Visibility = Visibility.Collapsed;
         _art.Child = artStack;
+        EnablePullDown();
         _p.VideoChanged += OnVideo;
         _artBox.Children.Add(_glow);
         _artBox.Children.Add(_art);
@@ -239,12 +240,96 @@ public sealed class PlayerView : Grid
         Visibility = Visibility.Collapsed;
     }
 
+    private int _lastTab, _transition;
+    private Vector3 _homeOffset, _homeScale = Vector3.One;
+    private bool _pulling;
+    private void EnablePullDown()
+    {
+        Point start = default;
+        double distance = 0;
+        long when = 0;
+        _art.PointerPressed += (_, e) =>
+        {
+            var point = e.GetCurrentPoint(null);
+            if (!IsOpen || _p.PlayingVideo || !point.Properties.IsLeftButtonPressed) return;
+            start = point.Position;
+            distance = 0;
+            when = Environment.TickCount64;
+            _pulling = _art.CapturePointer(e.Pointer);
+        };
+        _art.PointerMoved += (_, e) =>
+        {
+            if (!_pulling) return;
+            distance = Math.Max(0, e.GetCurrentPoint(null).Position.Y - start.Y);
+            Anim.SetTranslation(this, new Vector3(0, (float)(distance * 0.8), 0));
+            Anim.V(this).Opacity = (float)Math.Max(0.55, 1 - distance / Math.Max(1, ActualHeight));
+        };
+        void Finish(bool cancel)
+        {
+            if (!_pulling) return;
+            _pulling = false;
+            if (!IsOpen) return;
+            if (!cancel && (distance > Math.Clamp(ActualHeight * 0.18, 72, 150) ||
+                (distance > 42 && distance / Math.Max(1, Environment.TickCount64 - when) > 0.65)))
+                App.MainWin?.ClosePlayer();
+            else
+            {
+                Anim.TranslateTo(this, Vector3.Zero, 360);
+                Anim.Opacity(this, 1, 220);
+            }
+        }
+        _art.PointerReleased += (_, e) => { Finish(false); _art.ReleasePointerCapture(e.Pointer); };
+        _art.PointerCaptureLost += (_, _) => Finish(true);
+    }
+
+    private void ConnectArt(bool opening, bool fresh)
+    {
+        var art = App.MainWin?.Bar.Art;
+        if (!opening && !_p.PlayingVideo && art?.Visibility == Visibility.Visible && art.XamlRoot == XamlRoot &&
+            _artBox.ActualWidth > 0 && _artBox.ActualHeight > 0 && art.ActualWidth > 0)
+        {
+            // 창 크기가 달라졌을 때 닫히는 위치를 다시 계산한다.
+            var at = art.TransformToVisual(_artHolder).TransformPoint(new Point());
+            _homeOffset = new Vector3((float)(at.X - (_artHolder.ActualWidth - _artBox.ActualWidth)/2),
+                (float)(at.Y - (_artHolder.ActualHeight - _artBox.ActualHeight)/2), 0);
+            _homeScale = new Vector3((float)(art.ActualWidth / _artBox.ActualWidth),
+                (float)(art.ActualHeight / _artBox.ActualHeight), 1);
+        }
+        var v = Anim.V(_artBox);
+        v.CenterPoint = Vector3.Zero;
+        if (fresh && opening)
+        {
+            _homeOffset = Vector3.Zero;
+            _homeScale = Vector3.One;
+            if (Anim.Enabled && !_p.PlayingVideo && art?.Visibility == Visibility.Visible &&
+                art.ActualWidth > 0 && _artBox.ActualWidth > 0 && _artBox.ActualHeight > 0 && art.XamlRoot == XamlRoot)
+            {
+                var origin = art.TransformToVisual(_artBox).TransformPoint(new Point(0,0));
+                _homeOffset = new Vector3((float)origin.X, (float)origin.Y, 0);
+                _homeScale = new Vector3((float)(art.ActualWidth / _artBox.ActualWidth),
+                    (float)(art.ActualHeight / _artBox.ActualHeight), 1);
+            }
+            v.Scale = _homeScale;
+            Anim.SetTranslation(_artBox, _homeOffset);
+        }
+        int ms = opening ? 490 : 340;
+        v.StartAnimation("Scale", Anim.ScaleAnim(v.Compositor, opening ? Vector3.One : _homeScale, ms));
+        Anim.TranslateTo(_artBox, opening ? Vector3.Zero : _homeOffset, ms);
+    }
+
     private void ShowTab(int i)
     {
         var views = new FrameworkElement[] { _queueTab, _lyricsTab, _comments, _relatedTab };
         for (var k = 0; k < views.Length; k++) views[k].Visibility = k == i ? Visibility.Visible : Visibility.Collapsed;
         _lyrics.Active = i == 1 && IsOpen;
-        Anim.Appear(views[i], 0, 10);
+        if (_lastTab != i && Anim.Enabled)
+        {
+            Anim.SetTranslation(views[i], new Vector3(Math.Sign(i - _lastTab) * 32, 0, 0));
+            Anim.V(views[i]).Opacity = 0;
+            Anim.Slide(views[i], Vector3.Zero, 300);
+            Anim.Opacity(views[i], 1, 190);
+        }
+        _lastTab = i;
         if (i == 2) _comments.Load(_p.Current?.VideoId);
         if (i == 3) LoadRelated();
     }
@@ -255,17 +340,24 @@ public sealed class PlayerView : Grid
     public void Open()
     {
         if (IsOpen) return;
+        ++_transition;
         IsOpen = true;
+        IsHitTestVisible = true;
+        bool fresh = Visibility != Visibility.Visible;
         _artView.Settle();
         Visibility = Visibility.Visible;
-        // pear 64: 화면은 640ms 우아한 감속으로 올라오고, 왼쪽 · 오른쪽 패널은 720ms 동안 떠오른다(오른쪽 60ms 늦게)
-        var h = (float)Math.Max(300, ActualHeight * 0.35);
-        Anim.V(this).Opacity = 0;
-        Anim.SetTranslation(this, new Vector3(0, h, 0));
-        Anim.Slide(this, Vector3.Zero, 640);
-        Anim.Opacity(this, 1, 300);
-        Anim.Rise(_left, 0);
-        Anim.Rise(_panel, 60);
+        if (fresh)
+        {
+            Anim.V(this).Opacity = 0;
+            Anim.SetTranslation(this, Vector3.Zero);
+            UpdateLayout();
+            FitArt();
+            UpdateLayout();
+            Anim.Rise(_panel, 40, 420);
+        }
+        ConnectArt(true, fresh);
+        Anim.Slide(this, Vector3.Zero, 300);
+        Anim.Opacity(this, 1, 230);
         _lyrics.Active = _tabs.Selected == 1;
         if (_queueDirty) BuildQueue();
         if (_tabs.Selected == 2) _comments.Load(_p.Current?.VideoId);
@@ -282,17 +374,26 @@ public sealed class PlayerView : Grid
     public async void Close()
     {
         if (!IsOpen) return;
+        int generation = ++_transition;
         IsOpen = false;
+        _pulling = false;
+        _art.ReleasePointerCaptures();
+        IsHitTestVisible = false;
         _lyrics.Active = false;
         // 영상 화면은 내려가는 애니메이션을 안 따라가고 잔상으로 남는다 → 바로 숨김 (Open 에서 다시)
         if (_fsHost == null) _videoView.Visibility = Visibility.Collapsed;
-        Anim.Slide(this, new Vector3(0, (float)Math.Max(300, ActualHeight * 0.35), 0), 640);
-        Anim.Opacity(this, 0, 240);
-        await Task.Delay(320);
-        if (!IsOpen) Visibility = Visibility.Collapsed;
+        ConnectArt(false, false);
+        Anim.Slide(this, Vector3.Zero, 340);
+        Anim.Opacity(this, 0, 340);
+        await Task.Delay(Anim.D(340));
+        if (generation == _transition && !IsOpen)
+        {
+            Visibility = Visibility.Collapsed;
+            Anim.V(_artBox).Scale = Vector3.One;
+            Anim.SetTranslation(_artBox, Vector3.Zero);
+        }
     }
 
-    /// <summary>노래 ↔ 동영상: 영상이면 16:9 화면, 노래면 아트</summary>
     private void OnVideo()
     {
         var video = _p.PlayingVideo;
@@ -407,6 +508,7 @@ public sealed class PlayerView : Grid
         _artBox.Height = Math.Floor(_artH * s);
     }
 
+    private int _artIndex;
     private void OnTrack()
     {
         var t = _p.Current;
@@ -414,7 +516,8 @@ public sealed class PlayerView : Grid
         // 뮤직비디오 · 동영상(16:9 썸네일)은 자르지 않고 16:9 그대로 (pear 와 같게), 노래는 670×648. 둘 다 세로 가운데
         var wide = _p.PlayingVideo || t?.Thumb?.Contains("ytimg.com") == true;
         MorphArt(wide ? 377 : 648);
-        _artView.Show(t?.Thumb);
+        _artView.Show(t?.Thumb, Math.Sign(_p.Index - _artIndex));
+        _artIndex = _p.Index;
         _glow.Show(t?.Thumb);
         _relatedFor = null;
         if (!IsOpen) { _queueDirty = true; return; }
@@ -685,6 +788,8 @@ public sealed class PlayerView : Grid
         // 아래 줄들은 빈자리로 올라오게 (목록을 다시 그린 뒤 원래 자리에서 출발)
         var step = row.ActualHeight + ((row.Parent as StackPanel)?.Spacing ?? 0);
         var below = _rows.SkipWhile(r => r != row).Skip(1).ToList();
+        if (row.QueueIndex != index || _p.Queue.ElementAtOrDefault(index)?.VideoId != row.Track.VideoId)
+        { row.SwipeReset(); return; }
         _p.RemoveFromQueue(index);
         row.SwipeReset();
         foreach (var r in below)
