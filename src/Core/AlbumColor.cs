@@ -54,6 +54,15 @@ public static class AlbumColor
         return C(r[best] / weight[best], g[best] / weight[best], b[best] / weight[best]);
     }
 
+    internal static Color WaveAccent(Color c)
+    {
+        var (h, s, _) = ToHsl(c.R / 255.0, c.G / 255.0, c.B / 255.0);
+        if (s < 0.12) return c;
+        // 진한 파랑과 보라는 어두운 배경에서 명도를 조금 더 올린다.
+        double lift = Math.Clamp(1 - Math.Abs(h - 252) / 48, 0, 1);
+        return FromHsl(h, Math.Max(s, 0.96), 0.59 + lift * 0.09);
+    }
+
     public static Color ToAccent(Color c)
     {
         var (h, s, l) = ToHsl(c.R / 255.0, c.G / 255.0, c.B / 255.0);

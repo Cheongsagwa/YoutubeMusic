@@ -23,6 +23,17 @@ static void Check(bool ok, string message)
 Check((string)Core("Log").GetProperty("AppDataDir")!.GetValue(null)! == data, "isolated Debug build required");
 if (variant == "after")
 {
+    var accent = Core("AlbumColor").GetMethod("WaveAccent", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<Windows.UI.Color, Windows.UI.Color>>();
+    foreach (var sample in new[] { 0x196595, 0x259751, 0xA9181D, 0x909090 })
+    {
+        var input = Windows.UI.Color.FromArgb(255, (byte)(sample >> 16), (byte)(sample >> 8), (byte)sample);
+        var output = accent(input);
+        int[] rgb = [output.R, output.G, output.B];
+        Check(sample == 0x909090 ? output.Equals(input) : rgb.Max() >= 245 && rgb.Min() <= 55,
+            "wave saturation or neutral color");
+        Console.WriteLine($"Wave #{sample:X6} -> #{output.R:X2}{output.G:X2}{output.B:X2}");
+    }
     var parseLyrics = Core("LyricsService").GetMethod("Parse")!;
     var sampleLines = (IList)parseLyrics.Invoke(null, ["[offset:100]\n[00:01.00][00:03.00]<00:01.00>안녕 <00:01.50>world<00:02.00>\n[00:06.00]other"])!;
     var lineType = Core("LyricLine");
@@ -39,6 +50,21 @@ if (variant == "after")
                 float v = crest(83, i/(double)hz, layer);
                 Check(v is >= 0 and <= 1 && Math.Abs(crest(83,(i+1)/(double)hz,layer)-v)<0.06, "wave continuity");
             }
+    var height = Core("WaveProfile").GetMethod("Height", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<float,double,int,float,float,float>>();
+    // 정상 재생 중 양 끝의 의도적인 페이드 영역을 제외하고 진행선 위에 남는 높이를 검사한다.
+    float minimum = float.MaxValue;
+    foreach (int end in new[] { 128, 403, 960, 1920, 3840 })
+        for (int frame = 0; frame < 600; frame++)
+            for (int x = 40; x <= end - 40; x += 4)
+            {
+                float top = 0;
+                for (int layer = 0; layer < 3; layer++)
+                    top = Math.Max(top, height(x, frame * 0.1, layer, 2, 13));
+                minimum = Math.Min(minimum, top - 2);
+            }
+    Check(minimum > 0.75f, "wave obscured by progress stroke");
+    Console.WriteLine($"PASS | visible wave minimum {minimum:F2} DIP");
     Console.WriteLine("PASS | enhanced LRC timing, repeat, fallback and waveform at 60/120/144 Hz");
 }
 var settings = Core("Settings").GetProperty("Current")!.GetValue(null);

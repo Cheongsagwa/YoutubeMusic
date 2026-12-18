@@ -103,30 +103,23 @@ public sealed class WaveSeekBar : Grid
         get => _color;
         set
         {
-            _color = value;
-            _shades = Shades(value);
+            _color = AlbumColor.WaveAccent(value);
+            _shades = Shades(_color);
             _canvas.Invalidate();
         }
     }
 
-    /// <summary>
-    /// 언덕 색 — 휴대폰 미디어 위젯처럼 줄(앨범 색)보다 밝은 파스텔에, 색상을 가까운 '밝은 색'(노랑 · 하늘 · 분홍) 쪽으로 조금 민다.
-    /// 초록 → 연두 · 노랑, 파랑 → 하늘 · 흰빛, 주황 → 살구. 마지막은 거의 흰색 (Grey 층)
-    /// </summary>
+    // 첫 층은 앨범색을 유지하고 위 두 층은 겹칠수록 밝아지게 합성한다.
     private static Color[] Shades(Color c)
     {
         var (h, s, _) = AlbumColor.ToHsl(c.R / 255.0, c.G / 255.0, c.B / 255.0);
-        // 빨강 · 주황 · 초록 → 노랑 쪽, 파랑 → 하늘 쪽, 보라 · 자주 → 분홍 쪽
-        var anchor = h is > 250 and < 345 ? 320.0 : new[] { 60.0, 190.0 }.MinBy(a => Math.Abs(HueGap(h, a)));
-        double Toward(double max) => (h + Math.Clamp(HueGap(h, anchor), -max, max) + 360) % 360;
-        var sat = s < 0.12 ? s : Math.Max(s, 0.85); // 무채색 앨범은 그대로 회색 계열
-        Color Tone(double hue, double k, double light) => AlbumColor.FromHsl(hue, sat * k, light);
-        return [Tone(Toward(12), 1, 0.57), Tone(Toward(28), 1, 0.64), Tone(h, 1, 0.55), Tone(Toward(28), 1, 0.70)]; // 너무 밝으면(0.7~0.85) 어두운 바탕에서 베이지 · 회색으로 바랜다
+        double shift = h is >= 75 and < 165 ? 12 : h is >= 180 and < 255 ? -12 : 0;
+        return [
+            AlbumColor.FromHsl(h, s, 0.61).WithAlpha(0.90),
+            AlbumColor.FromHsl(h + shift, s, 0.68).WithAlpha(0.68),
+            AlbumColor.FromHsl(h, s, 0.74).WithAlpha(0.60)
+        ];
     }
-
-    /// <summary>a 에서 b 까지 색상환에서 가까운 쪽으로 몇 도 (-180~180)</summary>
-    private static double HueGap(double a, double b) => (b - a + 540) % 360 - 180;
-
     private float PadX => KnobRadius + 8;
     private float TrackWidth => (float)Math.Max(0, ActualWidth - PadX * 2);
 
@@ -208,9 +201,11 @@ public sealed class WaveSeekBar : Grid
         var end = (float)(Math.Clamp(progress, 0, 1) * width);
         var rise = Smooth(_amp);
         var px = PadX;
+        var half = LineWidth / 2;
 
         if (rise > 0 && end > 4)
         {
+            var blend = ds.Blend;
             var fade = MathF.Min(EdgeFade, end / 2);
             for (int i = 0; i < 3; i++)
             {
@@ -224,18 +219,19 @@ public sealed class WaveSeekBar : Grid
                     float edge = Smooth(Math.Clamp(Math.Min(x, end - x) / fade, 0, 1));
                     float distance = (end - x) / 70;
                     float lens = 1 + 0.48f * _zoom * MathF.Exp(-distance * distance);
-                    float y = WaveHeight * rise * edge * lens * (1 - i * 0.19f) * WaveProfile.Crest(x, _phase, i);
+                    float y = rise * edge * WaveProfile.Height(x, _phase, i, half, WaveHeight * lens);
                     pb.AddLine(px + x, baseY - y);
                 }
                 pb.EndFigure(CanvasFigureLoop.Closed);
                 using var path = CanvasGeometry.CreatePath(pb);
-                ds.FillGeometry(path, _shades[i == 0 ? 3 : i - 1].WithAlpha(0.52 + i * 0.18));
+                if (i == 1) ds.Blend = CanvasBlend.Add;
+                ds.FillGeometry(path, _shades[i]);
             }
+            ds.Blend = blend;
         }
 
         // ② 직선 — 재생한 쪽은 앨범 색, 남은 쪽은 흐린 흰색
         var style = _stroke;
-        var half = LineWidth / 2;
         if (end < width - half)
             ds.DrawLine(px + MathF.Max(end, half), baseY, px + width - half, baseY, Colors.White.WithAlpha(0.22), LineWidth, style);
         var loaded = (float)Math.Clamp(Buffered(), 0, 1) * width;
@@ -246,7 +242,8 @@ public sealed class WaveSeekBar : Grid
 
         // ③ 손잡이 — 같은 색 빛(그림자 번짐) + 흰 테두리 + 앨범 색
         var radius = KnobRadius + _zoom * 2;
-        ds.FillCircle(px + end, baseY, radius + 5, _color.WithAlpha(0.14 + _zoom * 0.1));
+        for (int ring = 6; ring >= 1; ring--)
+            ds.FillCircle(px + end, baseY, radius + ring, _color.WithAlpha((7 - ring) * (0.026 + _zoom * 0.01)));
         ds.FillCircle(px + end, baseY, radius, Colors.White);
         ds.FillCircle(px + end, baseY, radius - KnobRing, _color);
     }

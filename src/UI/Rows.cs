@@ -425,16 +425,16 @@ public static class Toast
         {
             var restore = _restore;
             _restore = null;
-            _box!.IsHitTestVisible = false;
-            Anim.Opacity(_box, 0, Anim.Fast);
+            ++_gen;
+            Dismiss(_box!);
             restore?.Invoke();
         };
         content.Children.Add(_text);
         content.Children.Add(_undo);
         _box = new Border
         {
-            CornerRadius = new CornerRadius(20),
-            Background = Theme.Glass(0.75),
+            CornerRadius = new CornerRadius(32),
+            Background = Theme.Glass(0.91),
             Padding = new Thickness(20, 10, 20, 10),
             Child = content,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -453,14 +453,71 @@ public static class Toast
         var g = ++_gen;
         _restore = restore;
         _undo!.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
-        _box.IsHitTestVisible = restore != null;
+        _box.IsHitTestVisible = false;
         _text.Text = message;
-        Anim.RiseSpring(_box);
+        Reveal(_box);
+        if (Anim.Enabled) await Task.Delay(580);
+        if (g != _gen) return;
+        Anim.V(_box).Clip = null;
+        _box.IsHitTestVisible = restore != null;
         await Task.Delay(restore == null ? 2600 : 5000);
         if (g != _gen) return;
-        _box.IsHitTestVisible = false;
         _restore = null;
-        Anim.Opacity(_box, 0, Anim.Fast);
+        Dismiss(_box);
+    }
+
+    private static void Reveal(Border box)
+    {
+        var v = Anim.V(box);
+        var body = Anim.V(box.Child);
+        v.StopAnimation("Opacity");
+        body.StopAnimation("Opacity");
+        v.Clip = null;
+        v.Opacity = 1;
+        body.Opacity = 1;
+        Anim.SetTranslation(box, Vector3.Zero);
+        if (!Anim.Enabled) return;
+
+        // 글자는 원래 크기를 유지하고, 중앙에서 양옆으로 둥근 영역만 연다.
+        box.Measure(box.XamlRoot?.Size ?? new Size(1024, 768));
+        float h = (float)(box.DesiredSize.Height - box.Margin.Bottom);
+        float w = (float)box.DesiredSize.Width;
+        if (h <= 0 || w <= h) return;
+        var c = v.Compositor;
+        var pill = c.CreateRoundedRectangleGeometry();
+        pill.CornerRadius = new Vector2(h / 2);
+        var size = c.CreateVector2KeyFrameAnimation();
+        var offset = c.CreateVector2KeyFrameAnimation();
+        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
+        void Frame(float t, float width)
+        {
+            size.InsertKeyFrame(t, new Vector2(width, h), ease);
+            offset.InsertKeyFrame(t, new Vector2((w - width) / 2, 0), ease);
+        }
+        Frame(0, h);
+        Frame(0.18f, h);
+        Frame(1, w);
+        size.Duration = offset.Duration = TimeSpan.FromMilliseconds(420);
+        pill.Size = new Vector2(w, h);
+        pill.StartAnimation("Size", size);
+        pill.StartAnimation("Offset", offset);
+        v.Clip = c.CreateGeometricClip(pill);
+        var move = c.CreateVector3KeyFrameAnimation();
+        move.Duration = size.Duration;
+        move.InsertKeyFrame(0, new Vector3(0, 26, 0));
+        move.InsertKeyFrame(0.32f, new Vector3(0, -22, 0), Anim.Smooth(c));
+        move.InsertKeyFrame(1, Vector3.Zero, ease);
+        v.StartAnimation("Translation", move);
+        v.Opacity = body.Opacity = 0;
+        Anim.Opacity(box, 1, 100);
+        Anim.Opacity(box.Child, 1, 180, 400);
+    }
+
+    private static void Dismiss(Border box)
+    {
+        box.IsHitTestVisible = false;
+        Anim.TranslateTo(box, new Vector3(0, 18, 0), 170);
+        Anim.Opacity(box, 0, 170);
     }
 }
 
