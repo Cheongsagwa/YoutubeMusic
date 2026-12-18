@@ -7,6 +7,48 @@ public static class Anim
 {
     public static Visual V(UIElement el) => ElementCompositionPreview.GetElementVisual(el);
 
+    // 팝업은 시작값이 정해져 있어 스프링 수식 48개를 만들 필요가 없다.
+    internal static void PopupFade(Visual v, float target, int ms, int delay = 0)
+    {
+        var c = v.Compositor;
+        var fade = c.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1, target, Smooth(c));
+        fade.Duration = TimeSpan.FromMilliseconds(ms);
+        fade.DelayTime = TimeSpan.FromMilliseconds(delay);
+        v.StartAnimation("Opacity", fade);
+    }
+
+    // 배경과 내용을 함께 잘라내고 글자와 아이콘의 실제 크기는 유지한다.
+    internal static void RevealPill(Visual v, Vector2 bounds, Vector2 anchor, float diameter, int ms)
+    {
+        var c = v.Compositor;
+        float d = Math.Min(diameter, Math.Min(bounds.X, bounds.Y));
+        var start = Vector2.Clamp(anchor - new Vector2(d / 2), Vector2.Zero, bounds - new Vector2(d));
+        var pill = c.CreateRoundedRectangleGeometry();
+        pill.CornerRadius = new Vector2(d / 2);
+        pill.Size = bounds;
+        var size = c.CreateVector2KeyFrameAnimation();
+        var offset = c.CreateVector2KeyFrameAnimation();
+        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
+        void Frame(float t, Vector2 extent, Vector2 origin)
+        {
+            size.InsertKeyFrame(t, extent, ease);
+            offset.InsertKeyFrame(t, origin, ease);
+        }
+        Frame(0, new Vector2(d), start);
+        if (bounds.Y > d)
+        {
+            // 메뉴는 버튼에 가까운 쪽에서 먼저 가로로, 이어서 목록 방향으로 열린다.
+            Frame(0.44f, new Vector2(bounds.X, d), new Vector2(0, start.Y));
+        }
+        else Frame(0.18f, new Vector2(d), start);
+        Frame(1, bounds, Vector2.Zero);
+        size.Duration = offset.Duration = TimeSpan.FromMilliseconds(ms);
+        pill.StartAnimation("Size", size);
+        pill.StartAnimation("Offset", offset);
+        v.Clip = c.CreateGeometricClip(pill);
+    }
+
     // ── iOS 스프링 곡선 (UISpringTimingParameters · SwiftUI .smooth / .spring / .bouncy) ──
     // 감쇠 진동 식을 그대로 풀어 키프레임으로 꽂는다. 정지 상태에서 출발해 처음엔 살짝 늦게 붙고, 길고 부드럽게 내려앉는다
     // (예전 pear CSS linear() 곡선은 출발이 급하고 꼬리가 짧아 웹 느낌이었다)
@@ -301,7 +343,7 @@ public static class Anim
             caster.VerticalAlignment = card.VerticalAlignment;
         }
         card.SizeChanged += (_, _) => Sync();
-        card.LayoutUpdated += (_, _) => { if (caster.Margin != card.Margin) caster.Margin = card.Margin; };
+        card.RegisterPropertyChangedCallback(FrameworkElement.MarginProperty, (_, _) => caster.Margin = card.Margin);
         Sync();
         var cv = V(caster);
         var bv = V(card);

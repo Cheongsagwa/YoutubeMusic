@@ -263,6 +263,7 @@ public static class EdgeMask
         CompositionColorGradientStop? t0 = null, t1 = null, b0 = null, b1 = null;
         var showTop = false;
         var showBottom = true;
+        var lastSize = new Vector2(-1);
 
         bool? shownTop = null, shownBottom = null;
 
@@ -299,10 +300,15 @@ public static class EdgeMask
         {
             if (host == null || sprite == null || surface == null) return;
             var size = new Vector2((float)sv.ActualWidth, (float)sv.ActualHeight);
-            sprite.Size = size;
-            surface.SourceSize = size;
             var off = horizontal ? sv.HorizontalOffset : sv.VerticalOffset;
             var scrollable = horizontal ? sv.ScrollableWidth : sv.ScrollableHeight;
+            if (size == lastSize && showTop == (off > 1) && showBottom == (off < scrollable - 1)) return;
+            if (size != lastSize)
+            {
+                sprite.Size = size;
+                surface.SourceSize = size;
+                lastSize = size;
+            }
             showTop = off > 1;
             showBottom = off < scrollable - 1;
             Stops();
@@ -376,7 +382,9 @@ public static class EdgeMask
         sv.Loaded += (_, _) => { Init(); Sync(); };
         sv.SizeChanged += (_, _) => Sync();
         sv.ViewChanged += (_, _) => Sync();
-        sv.LayoutUpdated += (_, _) => Sync();
+        // 팝업 등 다른 요소의 레이아웃 변경은 목록 마스크와 무관하다.
+        sv.RegisterPropertyChangedCallback(horizontal ? ScrollViewer.ScrollableWidthProperty :
+            ScrollViewer.ScrollableHeightProperty, (_, _) => Sync());
     }
 }
 

@@ -4,7 +4,7 @@ namespace OneMusic.UI;
 
 /// <summary>
 /// pear ⋮ 메뉴와 같은 팝업 메뉴 — 뒤가 흐리게 비치는 유리(26px 둥근 모서리), 아이콘 + 글자 줄(48px),
-/// 맨 위 좋아요 · 싫어요 두 칸 줄. 열릴 때 0.92 에서 커지고(oneui-pop), 닫힐 때 200ms 줄어들며 사라진다(oneui-pop-out)
+/// 누른 쪽에서 캡슐이 펼쳐지며 메뉴 내용이 나타난다.
 /// </summary>
 public sealed class OneMenu
 {
@@ -15,6 +15,7 @@ public sealed class OneMenu
     private readonly StackPanel _items = new() { Padding = new Thickness(8) };
     private readonly Border _box;
     private bool _closing;
+    private int _generation;
     private Border? _shadow;
 
     private readonly double _preferredWidth;
@@ -25,7 +26,7 @@ public sealed class OneMenu
         {
             Width = width,
             CornerRadius = new CornerRadius(Theme.RadiusCard),
-            Background = Theme.Glass(0.74, Color.FromArgb(255, 40, 40, 44), blur: 40),
+            Background = Theme.Glass(0.62, Color.FromArgb(255, 40, 40, 44), blur: 24),
             BorderBrush = Theme.B(Color.FromArgb(24, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Child = _items,
@@ -168,8 +169,9 @@ public sealed class OneMenu
                 solid.UpdateLayout();
                 Anim.V(solid).Scale = new Vector3(0.65f,0.65f,1);
                 Anim.ScaleTo(solid, 1, 360, Anim.Spring);
+                int generation = _generation;
                 if (!keepOpen) DispatcherQueue.GetForCurrentThread().TryEnqueue(async () =>
-                { await Task.Delay(280); if (g.IsLoaded) Close(); });
+                { await Task.Delay(280); if (generation == _generation && g.IsLoaded) Close(); });
             }
             else if (!keepOpen) Close();
             try { click(); }
@@ -192,11 +194,13 @@ public sealed class OneMenu
     private void ShowCore(FrameworkElement at, Point? pos)
     {
         CloseAll();
+        ++_generation;
         // 닫힐 때 클릭이 안 되게 막아 둔 것을 다시 풀고, 줄어든 크기 · 투명도도 되돌린다
         // (안 풀면 두 번째로 연 메뉴는 보이기만 하고 클릭이 뒤의 '바깥 판'으로 빠져 메뉴가 그냥 닫혔다)
         _closing = false;
         _box.IsHitTestVisible = true;
         if (_box.Parent is Panel oldParent) oldParent.Children.Remove(_box);
+        if (_shadow?.Parent is Panel previous) previous.Children.Remove(_shadow);
         var layer = _layer ?? throw new InvalidOperationException("메뉴 층이 없음");
         // 층은 닫혀 있을 땐 접혀(Collapsed) 있어서 크기가 0 으로 읽힌다 → 창(XamlRoot) 크기를 쓴다.
         // (예전엔 이 0 때문에 모든 메뉴가 왼쪽 위 구석 — 창 제목 줄 밑 — 으로 밀려 안 보였다)
@@ -204,10 +208,11 @@ public sealed class OneMenu
         layer.Visibility = Visibility.Visible;
         _box.Width = Math.Min(_preferredWidth, Math.Max(1, win.Width - 16));
         _box.Margin = new Thickness(0);
+        if (_box.Child is ScrollViewer scroll) scroll.MaxHeight = Math.Max(1, win.Height - 56);
         _box.Measure(new Size(_box.Width, double.PositiveInfinity));
         var w = _box.Width;
         var h = Math.Min(_box.DesiredSize.Height, Math.Max(1, win.Height - 54));
-        if (_box.DesiredSize.Height > h) WrapScroll(h);
+        if (_box.DesiredSize.Height > h) WrapScroll(Math.Max(1, h - 2));
         double x, y;
         if (pos is { } p)
         {
@@ -228,7 +233,6 @@ public sealed class OneMenu
         // 창 제목 줄(32px)은 끌기 영역이라 그 밑으로
         x = Math.Clamp(x, 8, Math.Max(8, win.Width - w - 8));
         y = Math.Clamp(y, 40, Math.Max(40, win.Height - h - 8));
-        Core.Log.Info($"메뉴 열기 ({x:0},{y:0}) {w:0}x{h:0} 창 {win.Width:0}x{win.Height:0}");
         // 바깥을 누르면 닫히는 투명 판
         _dismiss = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
         _dismiss.PointerPressed += (_, e) => { e.Handled = true; Close(); };
@@ -237,15 +241,41 @@ public sealed class OneMenu
         _box.VerticalAlignment = VerticalAlignment.Top;
         _box.Margin = new Thickness(x, y, 0, 0);
         layer.Children.Add(_dismiss);
-        _shadow = Anim.ShadowFor(_box, 32);
+        _shadow ??= Anim.ShadowFor(_box, 32);
+        _shadow.Margin = _box.Margin;
+        _shadow.Visibility = Anim.Enabled ? Visibility.Collapsed : Visibility.Visible;
         layer.Children.Add(_shadow);
         layer.Children.Add(_box);
         Open.Add(this);
-        // pear: 메뉴는 오른쪽 위를 기준으로 튀어나온다 (위로 열리면 오른쪽 아래)
-        var anchor = pos ?? at.TransformToVisual(null).TransformPoint(new Point(0, 0));
-        var openedUp = y + h <= anchor.Y + 1;
-        _box.Measure(new Size(w, double.PositiveInfinity));
-        Anim.Pop(_box, 0, new Vector2((float)Math.Clamp((anchor.X - x) / w, 0, 1), openedUp ? 1 : 0));
+        var anchor = pos ?? at.TransformToVisual(null).TransformPoint(new Point(at.ActualWidth / 2, at.ActualHeight / 2));
+        Reveal(new Vector2((float)w, (float)h), new Vector2((float)(anchor.X - x), (float)(anchor.Y - y)));
+    }
+
+    private async void Reveal(Vector2 bounds, Vector2 anchor)
+    {
+        int generation = _generation;
+        var v = Anim.V(_box);
+        var body = Anim.V(_items);
+        v.StopAnimation("Scale");
+        v.StopAnimation("Opacity");
+        body.StopAnimation("Opacity");
+        v.Scale = Vector3.One;
+        v.Clip = null;
+        v.CenterPoint = new Vector3(Vector2.Clamp(anchor, Vector2.Zero, bounds), 0);
+        v.Opacity = body.Opacity = Anim.Enabled ? 0 : 1;
+        _items.IsHitTestVisible = !Anim.Enabled;
+        if (!Anim.Enabled) return;
+        const int duration = 320;
+        Anim.RevealPill(v, bounds, anchor, 2 * (float)Theme.RadiusCard, duration);
+        Anim.PopupFade(v, 1, 80);
+        Anim.PopupFade(body, 1, 150, 150);
+        await Task.Delay(180);
+        if (generation != _generation || _closing) return;
+        _items.IsHitTestVisible = true;
+        await Task.Delay(duration - 180);
+        if (generation != _generation || _closing) return;
+        v.Clip = null;
+        _shadow!.Visibility = Visibility.Visible;
     }
 
     /// <summary>메뉴가 창보다 길면 안쪽을 스크롤 (pear: max-height calc(100vh - 160px))</summary>
@@ -260,19 +290,21 @@ public sealed class OneMenu
     {
         if (_layer == null || _closing || !Open.Contains(this)) return;
         _closing = true;
+        int generation = _generation;
         Open.Remove(this);
         if (_dismiss != null) _layer.Children.Remove(_dismiss);
-        // oneui-pop-out: 200ms 동안 0.94 로 줄며 사라짐
-        var v = Anim.V(_box);
-        v.CenterPoint = new Vector3((float)_box.ActualWidth / 2, (float)_box.ActualHeight / 2, 0);
-        Anim.Opacity(_box, 0, 200);
-        var c = v.Compositor;
-        var a = c.CreateVector3KeyFrameAnimation();
-        a.InsertKeyFrame(1f, new Vector3(0.94f, 0.94f, 1), Anim.Smooth(c));
-        a.Duration = TimeSpan.FromMilliseconds(200);
-        v.StartAnimation("Scale", a);
         _box.IsHitTestVisible = false;
-        await Task.Delay(200);
+        if (Anim.Enabled)
+        {
+            var v = Anim.V(_box);
+            Anim.PopupFade(v, 0, 150);
+            var shrink = v.Compositor.CreateVector3KeyFrameAnimation();
+            shrink.InsertKeyFrame(1, new Vector3(0.94f, 0.94f, 1), Anim.Smooth(v.Compositor));
+            shrink.Duration = TimeSpan.FromMilliseconds(150);
+            v.StartAnimation("Scale", shrink);
+            await Task.Delay(150);
+            if (generation != _generation) return;
+        }
         _layer.Children.Remove(_box);
         if (_shadow != null) _layer.Children.Remove(_shadow);
         if (Open.Count == 0) _layer.Visibility = Visibility.Collapsed;

@@ -419,8 +419,23 @@ public static class Toast
     {
         _text = Theme.Text("", 14, FontWeights.SemiBold, Colors.White);
         _text.VerticalAlignment = VerticalAlignment.Center;
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        _undo = new Button { Content = "실행 취소", Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(14) };
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var ink = Theme.B(Color.FromArgb(255, 22, 24, 30));
+        _undo = new Button
+        {
+            Content = "실행 취소", Visibility = Visibility.Collapsed,
+            FontWeight = FontWeights.SemiBold, Foreground = ink, Background = Theme.B(Colors.White),
+            BorderThickness = new Thickness(0), Padding = new Thickness(16, 6, 16, 6),
+            Margin = new Thickness(14, 0, 0, 0), MinHeight = 34, CornerRadius = new CornerRadius(17),
+        };
+        _undo.Resources["ButtonBackgroundPointerOver"] = Theme.B(Color.FromArgb(255, 239, 241, 245));
+        _undo.Resources["ButtonBackgroundPressed"] = Theme.B(Color.FromArgb(255, 215, 219, 225));
+        _undo.Resources["ButtonForegroundPointerOver"] = ink;
+        _undo.Resources["ButtonForegroundPressed"] = ink;
+        _undo.SizeChanged += (sender, e) => ((Button)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
+        Grid.SetColumn(_undo, 1);
         _undo.Click += (_, _) =>
         {
             var restore = _restore;
@@ -433,15 +448,17 @@ public static class Toast
         content.Children.Add(_undo);
         _box = new Border
         {
-            CornerRadius = new CornerRadius(32),
-            Background = Theme.Glass(0.91),
+            CornerRadius = new CornerRadius(22),
+            MinHeight = 44,
+            Background = Theme.Glass(0.56, blur: 24),
             Padding = new Thickness(20, 10, 20, 10),
             Child = content,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, Theme.BarHeight + Theme.FloatGap * 2 + 12),
+            Margin = new Thickness(12, 0, 12, Theme.BarHeight + Theme.FloatGap * 2 + 12),
             IsHitTestVisible = false,
         };
+        _box.SizeChanged += (sender, e) => ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
         Anim.V(_box).Opacity = 0;
         root.Children.Add(_box);
     }
@@ -453,6 +470,7 @@ public static class Toast
         var g = ++_gen;
         _restore = restore;
         _undo!.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
+        _box.Padding = restore == null ? new Thickness(20, 10, 20, 10) : new Thickness(20, 6, 6, 6);
         _box.IsHitTestVisible = false;
         _text.Text = message;
         Reveal(_box);
@@ -481,43 +499,32 @@ public static class Toast
         // 글자는 원래 크기를 유지하고, 중앙에서 양옆으로 둥근 영역만 연다.
         box.Measure(box.XamlRoot?.Size ?? new Size(1024, 768));
         float h = (float)(box.DesiredSize.Height - box.Margin.Bottom);
-        float w = (float)box.DesiredSize.Width;
+        float w = (float)(box.DesiredSize.Width - box.Margin.Left - box.Margin.Right);
         if (h <= 0 || w <= h) return;
         var c = v.Compositor;
-        var pill = c.CreateRoundedRectangleGeometry();
-        pill.CornerRadius = new Vector2(h / 2);
-        var size = c.CreateVector2KeyFrameAnimation();
-        var offset = c.CreateVector2KeyFrameAnimation();
         var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
-        void Frame(float t, float width)
-        {
-            size.InsertKeyFrame(t, new Vector2(width, h), ease);
-            offset.InsertKeyFrame(t, new Vector2((w - width) / 2, 0), ease);
-        }
-        Frame(0, h);
-        Frame(0.18f, h);
-        Frame(1, w);
-        size.Duration = offset.Duration = TimeSpan.FromMilliseconds(420);
-        pill.Size = new Vector2(w, h);
-        pill.StartAnimation("Size", size);
-        pill.StartAnimation("Offset", offset);
-        v.Clip = c.CreateGeometricClip(pill);
+        Anim.RevealPill(v, new Vector2(w, h), new Vector2(w / 2, h / 2), h, 420);
         var move = c.CreateVector3KeyFrameAnimation();
-        move.Duration = size.Duration;
+        move.Duration = TimeSpan.FromMilliseconds(420);
         move.InsertKeyFrame(0, new Vector3(0, 26, 0));
         move.InsertKeyFrame(0.32f, new Vector3(0, -22, 0), Anim.Smooth(c));
         move.InsertKeyFrame(1, Vector3.Zero, ease);
         v.StartAnimation("Translation", move);
         v.Opacity = body.Opacity = 0;
-        Anim.Opacity(box, 1, 100);
-        Anim.Opacity(box.Child, 1, 180, 400);
+        Anim.PopupFade(v, 1, 100);
+        Anim.PopupFade(body, 1, 180, 400);
     }
 
     private static void Dismiss(Border box)
     {
         box.IsHitTestVisible = false;
-        Anim.TranslateTo(box, new Vector3(0, 18, 0), 170);
-        Anim.Opacity(box, 0, 170);
+        var v = Anim.V(box);
+        if (!Anim.Enabled) { v.Opacity = 0; return; }
+        var move = v.Compositor.CreateVector3KeyFrameAnimation();
+        move.InsertKeyFrame(1, new Vector3(0, 18, 0), Anim.Smooth(v.Compositor));
+        move.Duration = TimeSpan.FromMilliseconds(170);
+        v.StartAnimation("Translation", move);
+        Anim.PopupFade(v, 0, 170);
     }
 }
 
