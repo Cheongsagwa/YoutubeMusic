@@ -169,9 +169,10 @@ public static class Theme
     /// 썸네일 주소를 크기에 맞게 고치고, 동영상 썸네일(hqdefault 등 4:3 — 위아래 검은 띠)은 띠 없는 16:9(hq720) 로.
     /// fallback 은 hq720 이 없을 때 쓸 mqdefault
     /// </summary>
-    public static (string? Url, string? Fallback) ImageUrl(string? url, int decodeWidth)
+    public static (string? Url, string? Fallback) ImageUrl(string? url, int decodeWidth, bool preserveAspect = false)
     {
-        var u = Core.Fmt.Thumb(url, Math.Clamp(decodeWidth * 3 / 2, 120, 1000)); // 너무 큰 그림은 받는 데 오래 걸린다
+        int size = Math.Clamp(decodeWidth * 3 / 2, 120, 1000);
+        var u = preserveAspect ? Core.ArtLayout.Thumbnail(url, size) : Core.Fmt.Thumb(url, size);
         string? fallback = null;
         if (u != null)
         {

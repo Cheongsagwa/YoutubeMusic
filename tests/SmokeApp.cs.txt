@@ -1,0 +1,101 @@
+using OneMusic.Core;
+using OneMusic.UI;
+
+namespace OneMusic;
+
+public partial class App : Application
+{
+    public static MainWindow? MainWin { get; private set; }
+    internal static readonly System.Diagnostics.Stopwatch Startup = new();
+
+    public App()
+    {
+        Startup.Start();
+        InitializeComponent();
+        UnhandledException += (_, e) =>
+        {
+            File.WriteAllText(IOPath.Combine(AppContext.BaseDirectory,"result.txt"),e.Exception.ToString());
+            Environment.Exit(1);
+        };
+    }
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        var file = IOPath.Combine(AppContext.BaseDirectory,"result.txt");
+        try {
+            using var rt = new Microsoft.Graphics.Canvas.CanvasRenderTarget(Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice(), 52,52,96);
+            var root = new Grid();
+            Toast.Attach(root);
+            Toast.Show("test", () => {});
+            var art = new ArtView(12,104){Width=52,Height=52,PreserveAspect=true};
+            root.Children.Add(art);
+            var window = new Window { Content = root };
+            root.Measure(new Size(440,240)); root.Arrange(new Rect(0,0,440,240)); root.UpdateLayout();
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            void Call(string name, params object[] args) => typeof(ArtView).GetMethod(name,flags)!.Invoke(art,args);
+            Call("Init"); Call("Resize");
+            foreach(var col in new[]{Colors.White,Colors.Black,Colors.White,Colors.Black}){
+                using(var ds=rt.CreateDrawingSession()) ds.Clear(col);
+                using var stream = new MemoryStream();
+                await rt.SaveAsync(stream.AsRandomAccessStream(),Microsoft.Graphics.Canvas.CanvasBitmapFileFormat.Png);
+                var done = new TaskCompletionSource<LoadedImageSurface>();
+                ArtLoader.Start(stream.ToArray(),new Size(52,52),(img,status)=>done.SetResult(img));
+                Call("Reveal", await done.Task.WaitAsync(TimeSpan.FromSeconds(4)));
+            }
+            var stat = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            object Read(string key) => typeof(Toast).GetField(key, stat)!.GetValue(null)!;
+            Toast.ShowVolume(0);
+            var g = (int)Read("_gen");
+            var box = (Border)Read("_volumeBox");
+            double Measure() { box.Measure(new Size(440,240)); return box.DesiredSize.Width; }
+            double first = Measure();
+            for(int i=1;i<=100;i++){
+                Toast.ShowVolume(i / 100d);
+                if((int)Read("_gen") != g || Measure() != first) throw new Exception("replayed or resized toast");
+            }
+            if(((TextBlock)Read("_percent")).Text!="100%") throw new Exception("bad volume");
+            var transition=typeof(ArtView).GetField("_transition",flags)!;
+            if(Anim.Enabled && transition.GetValue(art)==null)throw new Exception("no composition effect");
+            await Task.Delay(800);
+            if(transition.GetValue(art)!=null || typeof(ArtView).GetField("_previousSurface",flags)!.GetValue(art)!=null) throw new Exception("stale art");
+            if(Read("_restore")==null || !((Border)Read("_box")).IsHitTestVisible || box.Margin.Bottom<=((Border)Read("_box")).Margin.Bottom)
+                throw new Exception("undo lost behind volume");
+            typeof(ArtView).GetField("_displayed",flags)!.SetValue(art,"same");
+            typeof(ArtView).GetField("_loadedPx",flags)!.SetValue(art,104d);
+            var shown = typeof(ArtView).GetField("_shownSurface",flags)!;
+            var before = shown.GetValue(art);
+            art.Show("same");
+            if(shown.GetValue(art)!=before || art.ShownGen!=art.RequestedGen) throw new Exception("duplicate load");
+            typeof(ArtView).GetField("_pendingUrl",flags)!.SetValue(art,"other");
+            Call("Failed",art.RequestedGen,"test failure");
+            if(shown.GetValue(art)!=null) throw new Exception("old art after failure");
+            Tip.Attach(root);
+            Tip.ShowNow("0:12", 50, 180);
+            Tip.ShowNow("1:24", 280, 180);
+            Tip.Hide();
+            OneMenu.Attach(root);
+            var menu = new OneMenu();
+            menu.Header("test");
+            menu.Show(art, new Point(50,50));
+            await Task.Delay(380);
+            if(!OneMenu.IsOpen) throw new Exception("menu open");
+            menu.Close();
+            menu.Show(art,new Point(50,50));
+            await Task.Delay(400);
+            if(!OneMenu.IsOpen) throw new Exception("menu reopen");
+            menu.Close();
+            await Task.Delay(300);
+            if(OneMenu.IsOpen) throw new Exception("menu dismiss");
+            Toast.ShowVolume(0.45);
+            await Task.Delay(1100);
+            if((long)Read("_volumeUntil")==0 || (int)Read("_gen")!=g) throw new Exception("timer too early");
+            Toast.Show("다른 알림", () => {});
+            await Task.Delay(1800);
+            if(!((Border)Read("_box")).IsHitTestVisible || (long)Read("_volumeUntil")!=0) throw new Exception("stale volume timer");
+            var shape=typeof(SmoothShape).GetMethod("Bitmap",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
+            shape.Invoke(null,new object[]{84,34,Colors.White,0d});
+            File.WriteAllText(file,"PASS seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
+            Environment.Exit(0);
+        } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
+    }
+    public static void SaveSession() { }
+}

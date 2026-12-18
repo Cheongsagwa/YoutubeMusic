@@ -19,7 +19,7 @@ public static class Anim
     }
 
     // 배경과 내용을 함께 잘라내고 글자와 아이콘의 실제 크기는 유지한다.
-    internal static void RevealPill(Visual v, Vector2 bounds, Vector2 anchor, float diameter, int ms)
+    internal static void RevealPill(Visual v, Vector2 bounds, Vector2 anchor, float diameter, int ms, bool closing = false)
     {
         var c = v.Compositor;
         float d = Math.Min(diameter, Math.Min(bounds.X, bounds.Y));
@@ -32,6 +32,7 @@ public static class Anim
         var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
         void Frame(float t, Vector2 extent, Vector2 origin)
         {
+            if (closing) t = 1 - t;
             size.InsertKeyFrame(t, extent, ease);
             offset.InsertKeyFrame(t, origin, ease);
         }
@@ -369,18 +370,30 @@ public static class Anim
     /// <summary>누르면 0.9 로 줄었다가 놓으면 스프링으로 (pear: --oneui-pressed-scale 0.9)</summary>
     public static void Pressable(UIElement el, float pressed = PressedScale)
     {
-        el.PointerPressed += (_, _) => Scale(el, pressed);
-        el.PointerReleased += (_, _) => Scale(el, 1f);
-        el.PointerCanceled += (_, _) => Scale(el, 1f);
-        el.PointerCaptureLost += (_, _) => Scale(el, 1f);
-        el.PointerExited += (_, _) => Scale(el, 1f);
+        bool down = false;
+        void Release()
+        {
+            if (!down) return;
+            down = false;
+            Scale(el, 1);
+        }
+        el.PointerPressed += (_, _) =>
+        {
+            if (down || !Enabled) return;
+            down = true;
+            Scale(el, pressed);
+        };
+        el.PointerReleased += (_, _) => Release();
+        el.PointerCanceled += (_, _) => Release();
+        el.PointerCaptureLost += (_, _) => Release();
+        el.PointerExited += (_, _) => Release();
     }
 }
 
 /// <summary>동그란 아이콘 버튼 — 마우스를 올리면 은은한 원, 누르면 스프링</summary>
 public class IconButton : Grid
 {
-    private readonly XEllipse _hover;
+    private readonly Border _hover = new();
     private readonly Grid _content = new();
     public event Action? Click;
 
@@ -388,13 +401,16 @@ public class IconButton : Grid
     {
         Width = Height = size;
         Background = new SolidColorBrush(Colors.Transparent);
-        _hover = new XEllipse { Fill = Theme.B(Theme.ChipHover) };
         Anim.V(_hover).Opacity = 0; // XAML Opacity 가 아니라 GPU 쪽 투명도를 움직인다
         Children.Add(_hover);
         Children.Add(_content);
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
-        PointerEntered += (_, _) => Anim.Opacity(_hover, 1, 180);
-        PointerExited += (_, _) => Anim.Opacity(_hover, 0, 220);
+        PointerEntered += (_, _) =>
+        {
+            if (_hover.Background == null) SmoothShape.Pill(_hover, Theme.ChipHover);
+            Anim.Opacity(_hover, 1, 140);
+        };
+        PointerExited += (_, _) => Anim.Opacity(_hover, 0, 180);
         Tapped += (_, e) =>
         {
             e.Handled = true;
@@ -415,7 +431,7 @@ public class IconButton : Grid
 
     public Brush HoverBrush
     {
-        set => _hover.Fill = value;
+        set => _hover.Background = value;
     }
 
     public void SetCursorHand() => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);

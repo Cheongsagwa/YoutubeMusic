@@ -574,7 +574,7 @@ public sealed class MainWindow : Window
                 var play = new IconButton(32) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
                 play.HoverBrush = new SolidColorBrush(Colors.Transparent);
                 var pg = new Grid();
-                pg.Children.Add(new XEllipse { Width = 28, Height = 28, Fill = Theme.B(Colors.White) });
+                pg.Children.Add(SmoothShape.Disc(28, Colors.White));
                 var tri = Theme.Icon(Icons.Play, 14, Colors.Black);
                 tri.Margin = new Thickness(2, 0, 0, 0);
                 pg.Children.Add(tri);
@@ -1021,6 +1021,7 @@ public sealed class MainWindow : Window
             Root.Children.Add(_mini);
         }
         IsMini = !IsMini;
+        Bar.SetActive(!IsMini && _barShown);
         Bar.HideVolume();
         var scale = Root.XamlRoot?.RasterizationScale ?? 1;
         if (IsMini)
@@ -1060,12 +1061,16 @@ public sealed class MainWindow : Window
         var from = AppWindow.Size;
         if (!Anim.Enabled) { AppWindow.Resize(target); return; }
         long last = 0;
+        var previous = from;
         Tween.Run(_resizeKey, 260, Tween.Out, t =>
         {
             if (t < 1 && Anim.Now - last < 16) return;
             last = Anim.Now;
-            AppWindow.Resize(new SizeInt32((int)Math.Round(from.Width + (target.Width - from.Width) * t),
-                (int)Math.Round(from.Height + (target.Height - from.Height) * t)));
+            var next = new SizeInt32((int)Math.Round(from.Width + (target.Width - from.Width) * t),
+                (int)Math.Round(from.Height + (target.Height - from.Height) * t));
+            if (next.Width == previous.Width && next.Height == previous.Height) return;
+            previous = next;
+            AppWindow.Resize(next);
         });
     }
 
@@ -1077,6 +1082,7 @@ public sealed class MainWindow : Window
     {
         if (show == _barShown) return;
         _barShown = show;
+        Bar.SetActive(show && !IsMini);
         Bar.IsHitTestVisible = show;
         Anim.Slide(Bar, new Vector3(0, show ? 0 : (float)(Theme.BarHeight + Theme.FloatGap * 2), 0), 640);
         Anim.Opacity(Bar, show ? 1 : 0, show ? Anim.Medium : Anim.Fast);
@@ -1101,7 +1107,7 @@ public sealed class MainWindow : Window
         if (Player.Index + 1 < Player.Queue.Count)
         {
             var nextThumb = Player.Queue[Player.Index + 1].Thumb;
-            foreach (var size in new[] { 104, 670, 48 }) ImageCache.Prefetch(Theme.ImageUrl(nextThumb, size).Url);
+            foreach (var size in new[] { 104, 670, 48 }) ImageCache.Prefetch(Theme.ImageUrl(nextThumb, size, size == 104).Url);
         }
         _backdrop.Show(t.Thumb);
         var c = await AlbumColor.FromUrl(t.Thumb);

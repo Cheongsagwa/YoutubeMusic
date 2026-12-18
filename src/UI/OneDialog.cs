@@ -1,4 +1,4 @@
-﻿namespace OneMusic.UI;
+namespace OneMusic.UI;
 
 /// <summary>
 /// One UI 대화상자 — 윈도우 기본 ContentDialog 대신 앱 맨 위 층에 직접 그린다
@@ -110,9 +110,7 @@ public static class OneDialog
             Background = Theme.B(idle),
             Child = label,
         };
-        Anim.FadeBg(b);
-        b.PointerEntered += (_, _) => b.Background = Theme.B(hover);
-        b.PointerExited += (_, _) => b.Background = Theme.B(idle);
+        SmoothShape.Pill(b, idle, hover);
         Anim.Pressable(b);
         b.Tapped += (_, e) => { e.Handled = true; click(); };
         return b;

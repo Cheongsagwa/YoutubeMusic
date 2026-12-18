@@ -646,7 +646,8 @@ public sealed class PlayerView : Grid
                 Child = Theme.Text(c.Text, 14, FontWeights.SemiBold, c.Selected ? Colors.Black : Theme.OnSurface),
             };
             ((TextBlock)chip.Child).VerticalAlignment = VerticalAlignment.Center;
-            Anim.FadeBg(chip);
+            if (c.Selected) SmoothShape.Pill(chip, Colors.White);
+            else Anim.FadeBg(chip);
             chip.PointerEntered += (_, _) => { if (!c.Selected) chip.Background = Theme.B(Theme.Selected); };
             chip.PointerExited += (_, _) => { if (!c.Selected) chip.Background = Theme.B(Theme.Chip); };
             Anim.Pressable(chip);

@@ -435,6 +435,7 @@ public sealed class LyricsView : Grid
                 var bmp = GlowBitmap(sender, tl);
                 ds.DrawImage(bmp, x - GlowPad, y - GlowPad, bmp.Bounds, glowAmt * edge);
             }
+            var highlight = isCurrent ? AlbumColor.Mix(Colors.White, Glow, 0.36) : Colors.White;
             var words = lines[i].Words;
             if (isCurrent && words.Length > 0)
             {
@@ -451,9 +452,9 @@ public sealed class LyricsView : Grid
                 ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha * 0.55));
                 foreach (var bounds in _wordBounds)
                     using (ds.CreateLayer(1f, new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height)))
-                        ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
+                        ds.DrawTextLayout(tl, x, y, highlight.WithAlpha(alpha));
             }
-            else ds.DrawTextLayout(tl, x, y, Colors.White.WithAlpha(alpha));
+            else ds.DrawTextLayout(tl, x, y, highlight.WithAlpha(alpha));
         }
     }
 
@@ -604,7 +605,7 @@ public sealed class LyricsSourceBar : Grid
         {
             // ✓ 흰 동그라미 안 체크
             var g = new Grid { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
-            g.Children.Add(new XEllipse { Fill = Theme.B(Colors.White) });
+            g.Children.Add(SmoothShape.Disc(18, Colors.White));
             g.Children.Add(Theme.Icon(Icons.Check, 14, Colors.Black, stroke: true, strokeWidth: 2.6));
             _center.Children.Add(g);
         }
@@ -619,6 +620,6 @@ public sealed class LyricsSourceBar : Grid
         _center.Children.Add(star);
         _dots.Children.Clear();
         for (var k = 0; k < Sources.Length; k++)
-            _dots.Children.Add(new XEllipse { Width = 5, Height = 5, Fill = Theme.B(k == i ? Colors.White : Color.FromArgb(90, 255, 255, 255)) });
+            _dots.Children.Add(SmoothShape.Disc(5, k == i ? Colors.White : Color.FromArgb(90, 255, 255, 255)));
     }
 }

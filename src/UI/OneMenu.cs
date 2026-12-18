@@ -16,6 +16,7 @@ public sealed class OneMenu
     private readonly Border _box;
     private bool _closing;
     private int _generation;
+    private Vector2 _anchor;
     private Border? _shadow;
 
     private readonly double _preferredWidth;
@@ -26,7 +27,7 @@ public sealed class OneMenu
         {
             Width = width,
             CornerRadius = new CornerRadius(Theme.RadiusCard),
-            Background = Theme.Glass(0.62, Color.FromArgb(255, 40, 40, 44), blur: 24),
+            Background = Theme.Glass(0.62, Color.FromArgb(255, 40, 40, 44), blur: 20),
             BorderBrush = Theme.B(Color.FromArgb(24, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Child = _items,
@@ -253,6 +254,7 @@ public sealed class OneMenu
 
     private async void Reveal(Vector2 bounds, Vector2 anchor)
     {
+        _anchor = anchor;
         int generation = _generation;
         var v = Anim.V(_box);
         var body = Anim.V(_items);
@@ -297,12 +299,17 @@ public sealed class OneMenu
         if (Anim.Enabled)
         {
             var v = Anim.V(_box);
-            Anim.PopupFade(v, 0, 150);
-            var shrink = v.Compositor.CreateVector3KeyFrameAnimation();
-            shrink.InsertKeyFrame(1, new Vector3(0.94f, 0.94f, 1), Anim.Smooth(v.Compositor));
-            shrink.Duration = TimeSpan.FromMilliseconds(150);
-            v.StartAnimation("Scale", shrink);
-            await Task.Delay(150);
+            bool fullyOpen = v.Clip == null;
+            int duration = fullyOpen ? 210 : 95;
+            if (_shadow != null) _shadow.Visibility = Visibility.Collapsed;
+            if (fullyOpen && _box.ActualWidth > 0 && _box.ActualHeight > 0)
+            {
+                var bounds = new Vector2((float)_box.ActualWidth, (float)_box.ActualHeight);
+                Anim.RevealPill(v, bounds, _anchor, 2 * (float)Theme.RadiusCard, duration, closing: true);
+                Anim.PopupFade(Anim.V(_items), 0, 80);
+            }
+            Anim.PopupFade(v, 0, 85, duration - 85);
+            await Task.Delay(duration);
             if (generation != _generation) return;
         }
         _layer.Children.Remove(_box);

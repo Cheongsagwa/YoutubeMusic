@@ -1,4 +1,5 @@
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using System.Numerics;
@@ -21,6 +22,28 @@ public sealed class WaveSeekBar : Grid
     private const float Rise = 0.45f, Fall = 1.1f;
 
     private readonly CanvasControl _canvas = new();
+    private CanvasRadialGradientBrush? _knob;
+    private float _knobDpi;
+    private CanvasRadialGradientBrush? _oldKnob;
+    private Color _from;
+    private Color[]? _oldShades;
+    private long _changedAt;
+    private bool _active = true;
+
+    internal void SetActive(bool active)
+    {
+        if (_active == active) return;
+        _active = active;
+        if (active && IsLoaded) { _position = -1; StartRendering(); }
+        else { StopRendering(); _idle?.Stop(); EndFade(); }
+    }
+
+    private void EndFade()
+    {
+        _oldShades = null;
+        _oldKnob?.Dispose();
+        _oldKnob = null;
+    }
     private double _phase;
     private readonly CanvasStrokeStyle _stroke = new() { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
     private float _zoom;
@@ -51,12 +74,14 @@ public sealed class WaveSeekBar : Grid
         Height = 44;
         Background = new SolidColorBrush(Colors.Transparent);
         _canvas.Draw += OnDraw;
+        _canvas.CreateResources += (_, _) => ResetKnob();
         Children.Add(_canvas);
         Loaded += (_, _) => StartRendering();
         Unloaded += (_, _) =>
         {
             StopRendering();
             _idle?.Stop();
+            ResetKnob();
             _canvas.RemoveFromVisualTree();
         };
         PointerPressed += (_, e) =>
@@ -74,7 +99,7 @@ public sealed class WaveSeekBar : Grid
             var dur = Duration();
             if (dur > 0 && HoverTip)
             {
-                var p = TransformToVisual(null).TransformPoint(new Point(x, 0));
+                var p = TransformToVisual(null).TransformPoint(new Point(PadX + Fraction(x) * TrackWidth, 0));
                 Tip.ShowNow(Fmt.Time(Fraction(x) * dur), p.X, p.Y + 10);
             }
             if (!_dragging) return;
@@ -103,9 +128,22 @@ public sealed class WaveSeekBar : Grid
         get => _color;
         set
         {
-            _color = AlbumColor.WaveAccent(value);
-            _shades = Shades(_color);
-            _canvas.Invalidate();
+            var next = AlbumColor.WaveAccent(value);
+            if (_color == next) return;
+            EndFade();
+            if (_active && IsLoaded && Anim.Enabled && _knob != null)
+            {
+                _oldKnob = _knob;
+                _knob = null;
+                _from = _color;
+                _oldShades = _shades;
+                _changedAt = Anim.Now;
+                StartRendering();
+            }
+            else ResetKnob();
+            _color = next;
+            _shades = Shades(next);
+            if (_active) _canvas.Invalidate();
         }
     }
 
@@ -155,7 +193,7 @@ public sealed class WaveSeekBar : Grid
     private void StartRendering()
     {
         _idle?.Stop();
-        if (_rendering) return;
+        if (!_active || _rendering) return;
         _rendering = true;
         _lastTicks = 0;
         RenderLoop.Rendering += OnFrame;
@@ -186,7 +224,7 @@ public sealed class WaveSeekBar : Grid
             _position = _dragging ? _dragFraction : actual;
         else _position += (actual - _position) * (1 - Math.Exp(-dt * 24));
         _canvas.Invalidate();
-        if (_amp == 0 && !_dragging && !playing && _zoom == 0) { _position = -1; Idle(); }
+        if (_oldShades == null && _amp == 0 && !_dragging && !playing && _zoom == 0) { _position = -1; Idle(); }
     }
 
     private static float Smooth(float t) => t * t * (3 - 2 * t);
@@ -196,6 +234,8 @@ public sealed class WaveSeekBar : Grid
         var ds = args.DrawingSession;
         var width = TrackWidth;
         if (width <= 0) return;
+        float mix = _oldShades == null ? 1 : Smooth(Math.Clamp((Anim.Now - _changedAt) / 720f, 0, 1));
+        if (mix >= 1 && _oldShades != null) EndFade();
         var baseY = (float)ActualHeight - KnobRadius - 8;
         var progress = _dragging ? _dragFraction : _position >= 0 ? _position : Progress();
         var end = (float)(Math.Clamp(progress, 0, 1) * width);
@@ -225,7 +265,14 @@ public sealed class WaveSeekBar : Grid
                 pb.EndFigure(CanvasFigureLoop.Closed);
                 using var path = CanvasGeometry.CreatePath(pb);
                 if (i == 1) ds.Blend = CanvasBlend.Add;
-                ds.FillGeometry(path, _shades[i]);
+                var shade = _shades[i];
+                if (_oldShades != null)
+                {
+                    var alpha = shade.A;
+                    shade = AlbumColor.Mix(_oldShades[i], shade, mix);
+                    shade.A = alpha;
+                }
+                ds.FillGeometry(path, shade);
             }
             ds.Blend = blend;
         }
@@ -238,13 +285,50 @@ public sealed class WaveSeekBar : Grid
         if (loaded > end + half)
             ds.DrawLine(px + end, baseY, px + loaded - half, baseY, Colors.White.WithAlpha(0.20), LineWidth, style);
         if (end > half)
-            ds.DrawLine(px + half, baseY, px + end, baseY, _color, LineWidth, style);
+            ds.DrawLine(px + half, baseY, px + end, baseY, mix < 1 ? AlbumColor.Mix(_from, _color, mix) : _color, LineWidth, style);
 
         // ③ 손잡이 — 같은 색 빛(그림자 번짐) + 흰 테두리 + 앨범 색
         var radius = KnobRadius + _zoom * 2;
-        for (int ring = 6; ring >= 1; ring--)
-            ds.FillCircle(px + end, baseY, radius + ring, _color.WithAlpha((7 - ring) * (0.026 + _zoom * 0.01)));
-        ds.FillCircle(px + end, baseY, radius, Colors.White);
-        ds.FillCircle(px + end, baseY, radius - KnobRing, _color);
+        var brush = KnobBrush(sender);
+        brush.Center = new Vector2(px + end, baseY);
+        float extent = radius * 1.5f;
+        if (_oldKnob != null)
+        {
+            _oldKnob.Center = brush.Center;
+            _oldKnob.RadiusX = _oldKnob.RadiusY = extent;
+            _oldKnob.Opacity = 1;
+            ds.FillRectangle(px + end - extent, baseY - extent, 2 * extent, 2 * extent, _oldKnob);
+        }
+        brush.Opacity = _oldKnob == null ? 1 : mix;
+        brush.RadiusX = brush.RadiusY = extent;
+        ds.FillRectangle(px + end - extent, baseY - extent, 2 * extent, 2 * extent, brush);
+    }
+
+    private void ResetKnob()
+    {
+        EndFade();
+        _knob?.Dispose();
+        _knob = null;
+    }
+
+    // 한 번의 거리 계산으로 내부, 흰 테두리, 후광을 그린다. 이동 중에도 중심은 반올림하지 않는다.
+    private CanvasRadialGradientBrush KnobBrush(CanvasControl sender)
+    {
+        if (_knob != null && _knobDpi == sender.Dpi) return _knob;
+        if (_knobDpi != sender.Dpi) ResetKnob();
+        _knobDpi = sender.Dpi;
+        float aa = Math.Min(0.9f, 0.675f * 96 / _knobDpi);
+        CanvasGradientStop Stop(float distance, Color color) =>
+            new() { Position = distance / (KnobRadius * 1.5f), Color = color };
+        return _knob = new CanvasRadialGradientBrush(sender, new[]
+        {
+            Stop(0, _color),
+            Stop(KnobRadius - KnobRing - aa, _color),
+            Stop(KnobRadius - KnobRing + aa, Colors.White),
+            Stop(KnobRadius - aa, Colors.White),
+            Stop(KnobRadius + aa, _color.WithAlpha(0.44)),
+            Stop(KnobRadius + 2.8f, _color.WithAlpha(0.12)),
+            Stop(KnobRadius * 1.5f, _color.WithAlpha(0))
+        });
     }
 }

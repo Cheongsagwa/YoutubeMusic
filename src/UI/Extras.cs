@@ -73,11 +73,11 @@ public static class Shortcuts
                 return true;
             case VirtualKey.Up:
                 p.Volume = Math.Min(1, p.Volume + 0.05);
-                Toast.Show($"볼륨 {Math.Round(p.Volume * 100)}%");
+                Toast.ShowVolume(p.Volume);
                 return true;
             case VirtualKey.Down:
                 p.Volume = Math.Max(0, p.Volume - 0.05);
-                Toast.Show($"볼륨 {Math.Round(p.Volume * 100)}%");
+                Toast.ShowVolume(p.Volume);
                 return true;
             case VirtualKey.M:
                 p.Muted = !p.Muted;

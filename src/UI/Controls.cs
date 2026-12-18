@@ -9,9 +9,10 @@ namespace OneMusic.UI;
 /// </summary>
 public sealed class OneToggle : Grid
 {
-    private readonly Border _trackOn = new() { Width = 48, Height = 28, CornerRadius = new CornerRadius(14), Background = Theme.B(Colors.White) };
+    private readonly Border _trackOn = new() { Width = 48, Height = 28 };
     private readonly Grid _knob = new() { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(4, 0, 0, 0) };
-    private readonly Border _knobOn = new() { CornerRadius = new CornerRadius(10), Background = Theme.B(Colors.Black) };
+    private readonly Border _knobOn = SmoothShape.Disc(20, Colors.Black);
+    private readonly Border _knobOff = SmoothShape.Disc(20, Colors.White);
     private bool _on, _set;
     public bool IsOn => _on;
     public event Action<bool>? Toggled;
@@ -20,9 +21,10 @@ public sealed class OneToggle : Grid
     {
         Width = 48;
         Height = 28;
-        Children.Add(new Border { Width = 48, Height = 28, CornerRadius = new CornerRadius(14), Background = Theme.B(Color.FromArgb(56, 255, 255, 255)) });
+        Background = Theme.B(Colors.Transparent);
+        SmoothShape.Pill(_trackOn, Colors.White);
         Children.Add(_trackOn);
-        _knob.Children.Add(new Border { CornerRadius = new CornerRadius(10), Background = Theme.B(Colors.White) });
+        _knob.Children.Add(_knobOff);
         _knob.Children.Add(_knobOn);
         Children.Add(_knob);
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
@@ -53,13 +55,15 @@ public sealed class OneToggle : Grid
         if (animate)
         {
             Anim.TranslateTo(_knob, to, Anim.Medium);
-            Anim.Opacity(_trackOn, on ? 1 : 0, 280);
+            Anim.Opacity(_trackOn, on ? 1 : 56f / 255, 280);
+            Anim.Opacity(_knobOff, on ? 0 : 1, 280);
             Anim.Opacity(_knobOn, on ? 1 : 0, 280);
         }
         else
         {
             Anim.SetTranslation(_knob, to);
-            Anim.V(_trackOn).Opacity = on ? 1 : 0;
+            Anim.V(_trackOn).Opacity = on ? 1 : 56f / 255;
+            Anim.V(_knobOff).Opacity = on ? 0 : 1;
             Anim.V(_knobOn).Opacity = on ? 1 : 0;
         }
     }

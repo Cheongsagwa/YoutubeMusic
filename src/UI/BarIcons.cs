@@ -451,6 +451,16 @@ public sealed class VolumeIcon : BarIcon
         s.P.Opacity = shown <= 0.02 ? 0 : 1;
     }
 
+    private int _level = -1;
+    internal void SetLevel(double value)
+    {
+        int level = value <= 0 ? 0 : value < 0.5 ? 1 : 2;
+        if (_level == level) return;
+        _level = level;
+        Set(value <= 0, false);
+        Show(_waves[1], value >= 0.5 ? 1 : 0);
+    }
+
     public void Set(bool muted, bool animate = true)
     {
         if (muted == _muted && animate) return;

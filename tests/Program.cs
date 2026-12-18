@@ -23,6 +23,43 @@ static void Check(bool ok, string message)
 Check((string)Core("Log").GetProperty("AppDataDir")!.GetValue(null)! == data, "isolated Debug build required");
 if (variant == "after")
 {
+    var fitArt = Core("ArtLayout").GetMethod("Fit", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<double,double,(double Width,double Height)>>();
+    var thumbnail = Core("ArtLayout").GetMethod("Thumbnail", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<string,int,string>>();
+    Check(thumbnail("//lh3.googleusercontent.com/a=w320-h180-c-rj",156) ==
+        "https://lh3.googleusercontent.com/a=s156-rj", "bar request must not crop");
+    Check(fitArt(1, 520) == (52d,52d), "square artwork");
+    Check(Math.Abs(fitArt(16d/9, 520).Width - 92.44444) < .001, "wide artwork slot");
+    foreach (double aspect in new[] { 1, 16d/9, 4d/3, 9d/16, 2.39 })
+        for (int available = 120; available <= 900; available++)
+        {
+            var (width, height) = fitArt(aspect, available);
+            if (available < 204) { Check(width == 0 && height == 0, "narrow bar"); continue; }
+            Check(width + 172 <= available && height <= 52.0001 &&
+                Math.Abs(width / height - aspect) < 0.00001, "bar aspect and title space");
+        }
+    var capsule = Core("RoundPixels").GetMethod("Capsule", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<int,int,Windows.UI.Color,double,byte[]>>();
+    var white = Windows.UI.Color.FromArgb(255,255,255,255);
+    foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 2, 2.5, 3 })
+        foreach (var (width, height) in new[] { (5,5), (12,12), (18,18), (52,52), (84,34), (48,28) })
+        {
+            int w = (int)Math.Round(width * dpi), h = (int)Math.Round(height * dpi);
+            var pixels = capsule(w,h,white,0);
+            int Alpha(int x, int y) => pixels[(y * w + x) * 4 + 3];
+            double area = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int a = Alpha(x,y);
+                    Check(a == Alpha(w-1-x,y) && a == Alpha(x,h-1-y), "asymmetric arc");
+                    area += a / 255d;
+                }
+            Check(Alpha(w/2,h/2) == 255 && Alpha(0,0) < 128, "capsule center and corner");
+            Check(Math.Abs(area - ((w-h)*h + Math.PI*h*h/4)) < 0.15 * (w+h), "capsule area");
+        }
+    Console.WriteLine("PASS | bar aspect, title space, capsule symmetry and area at 100-300% DPI");
     var accent = Core("AlbumColor").GetMethod("WaveAccent", BindingFlags.Static | BindingFlags.NonPublic)!
         .CreateDelegate<Func<Windows.UI.Color, Windows.UI.Color>>();
     foreach (var sample in new[] { 0x196595, 0x259751, 0xA9181D, 0x909090 })
@@ -50,7 +87,7 @@ if (variant == "after")
                 float v = crest(83, i/(double)hz, layer);
                 Check(v is >= 0 and <= 1 && Math.Abs(crest(83,(i+1)/(double)hz,layer)-v)<0.06, "wave continuity");
             }
-    var height = Core("WaveProfile").GetMethod("Height", BindingFlags.Static | BindingFlags.NonPublic)!
+    var waveHeight = Core("WaveProfile").GetMethod("Height", BindingFlags.Static | BindingFlags.NonPublic)!
         .CreateDelegate<Func<float,double,int,float,float,float>>();
     // 정상 재생 중 양 끝의 의도적인 페이드 영역을 제외하고 진행선 위에 남는 높이를 검사한다.
     float minimum = float.MaxValue;
@@ -60,7 +97,7 @@ if (variant == "after")
             {
                 float top = 0;
                 for (int layer = 0; layer < 3; layer++)
-                    top = Math.Max(top, height(x, frame * 0.1, layer, 2, 13));
+                    top = Math.Max(top, waveHeight(x, frame * 0.1, layer, 2, 13));
                 minimum = Math.Min(minimum, top - 2);
             }
     Check(minimum > 0.75f, "wave obscured by progress stroke");

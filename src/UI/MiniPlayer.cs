@@ -18,6 +18,9 @@ public sealed class MiniPlayer : Grid
     private readonly XRect _progress = new() { Height = 3, Fill = Theme.B(Colors.White), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom };
     private readonly DispatcherQueueTimer _tick;
     private bool _playing;
+    private bool _compact;
+    private readonly XRect _dim = new() { Fill = Theme.B(Color.FromArgb(110, 0, 0, 0)), IsHitTestVisible = false };
+    private readonly IconButton _exit;
     /// <summary>창 끌기 영역 (맨 위 34px)</summary>
     public Grid DragArea { get; } = new() { Height = 34, VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(Colors.Transparent) };
     public event Action? ExitRequested;
@@ -35,7 +38,7 @@ public sealed class MiniPlayer : Grid
         grad.GradientStops.Add(new GradientStop { Color = Color.FromArgb(200, 0, 0, 0), Offset = 1 });
         shade.Fill = grad;
         Children.Add(shade);
-        var dim = new XRect { Fill = Theme.B(Color.FromArgb(110, 0, 0, 0)), IsHitTestVisible = false };
+        var dim = _dim;
         Anim.V(dim).Opacity = 0;
         Children.Add(dim);
 
@@ -52,7 +55,7 @@ public sealed class MiniPlayer : Grid
         prev.Click += () => { prevIcon.Swap(); _ = _p.Previous(); };
         var play = new IconButton(60) { HoverBrush = new SolidColorBrush(Colors.Transparent) };
         var pg = new Grid();
-        pg.Children.Add(new XEllipse { Width = 60, Height = 60, Fill = Theme.B(Colors.White) });
+        pg.Children.Add(SmoothShape.Disc(60, Colors.White));
         pg.Children.Add(_pp);
         play.Content = pg;
         play.Click += () => _p.TogglePlay();
@@ -62,14 +65,29 @@ public sealed class MiniPlayer : Grid
         row.Children.Add(prev);
         row.Children.Add(play);
         row.Children.Add(next);
-        _controls.Children.Add(row);
+        var controlHost = new Viewbox
+        {
+            Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            Margin = new Thickness(8, 0, 8, 0), Child = row
+        };
+        _controls.Children.Add(controlHost);
+        SizeChanged += (_, _) =>
+        {
+            if (Visibility != Visibility.Visible) return;
+            Tick();
+            var compact = ActualHeight < 210;
+            if (_compact == compact) return;
+            _compact = compact;
+            controlHost.Margin = compact ? new Thickness(10, 34, 10, 48) : new Thickness(8, 0, 8, 0);
+            info.Margin = new Thickness(16, 0, 16, compact ? 8 : 18);
+        };
         Anim.V(_controls).Opacity = 0;
         _controls.IsHitTestVisible = false;
         Children.Add(_controls);
 
         Children.Add(DragArea);
         // 왼쪽 위(창 끌기 줄 바로 밑): 원래 크기로 — 끌기 줄 위는 눌리지 않고, 오른쪽 위에는 창 닫기 단추가 있다
-        var exit = new IconButton(36)
+        var exit = _exit = new IconButton(36)
         {
             Content = Theme.Icon(Icons.Pip, 20, Colors.White, stroke: true, strokeWidth: 1.8),
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -106,14 +124,27 @@ public sealed class MiniPlayer : Grid
 
     public void Start()
     {
+        _title.SetActive(true);
         OnTrack();
         OnState();
         Tick();
         _tick.Start();
-        Anim.Appear(this, 0, 0);
+        if (Anim.Enabled) Anim.Appear(_art, 0, 6);
     }
 
-    public void Stop() => _tick.Stop();
+    public void Stop()
+    {
+        _tick.Stop();
+        _title.SetActive(false);
+        _art.Settle();
+        _controls.IsHitTestVisible = false;
+        foreach (var el in new UIElement[] { _controls, _dim, _exit })
+        {
+            var v = Anim.V(el);
+            v.StopAnimation("Opacity");
+            v.Opacity = 0;
+        }
+    }
 
     private void OnTrack()
     {
@@ -126,6 +157,7 @@ public sealed class MiniPlayer : Grid
 
     private void OnState()
     {
+        if (Visibility != Visibility.Visible) return;
         var playing = _p.IsPlaying || (_p.IsBuffering && _playing);
         if (playing == _playing) return;
         _playing = playing;

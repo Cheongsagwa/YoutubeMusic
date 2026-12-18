@@ -13,7 +13,15 @@ public sealed class FloatingBar : Grid
     private readonly PlayerService _p = PlayerService.Instance;
     private readonly WaveSeekBar _wave = new();
     private readonly TextBlock _time = Theme.Text("0:00 / 0:00", 15, FontWeights.SemiBold, Theme.Secondary);
-    private readonly ArtView _art = new(12, 104) { Width = 52, Height = 52 };
+    private readonly ArtView _art = new(12, 104) { Width = 52, Height = 52, PreserveAspect = true, VerticalAlignment = VerticalAlignment.Center };
+    private double _imageAspect = 1;
+    private double _displayAspect = 1;
+    private bool _active = true;
+    private readonly IconButton _more = new(40)
+    {
+        Content = Theme.Icon(Icons.More, 22, Colors.White),
+        Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
+    };
     internal ArtView Art => _art;
     private readonly Marquee _title = new(18, FontWeights.Bold, Theme.OnSurface);
     private readonly Marquee _artist = new(15, FontWeights.Normal, Theme.Secondary);
@@ -36,7 +44,7 @@ public sealed class FloatingBar : Grid
     private readonly Grid _repeatIcon = new();
     private readonly MiniSlider _volSlider = new() { Width = 112 };
     private readonly Border _volumeFlyout = new() { CornerRadius = new CornerRadius(20), Padding = new Thickness(12,6,12,6),
-        Background = Theme.Glass(0.87), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+        Background = Theme.Glass(0.87, blur: 16), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
         Visibility = Visibility.Collapsed };
     private int _previousIndex = -1;
     private bool _lyricOpen;
@@ -44,27 +52,67 @@ public sealed class FloatingBar : Grid
     private ColumnDefinition _midCol = null!;
     private double _lyricWidth = -1;
 
-    /// <summary>가운데 칸에 들어갈 만큼만 — 가사 칸 폭(0~300), 곡 정보 폭(120~240), 아트는 아주 좁을 때만 숨김</summary>
+    /// <summary>하단 아트 칸 자체를 영상 또는 썸네일의 원래 가로세로비로 전환한다.</summary>
+    private void RefreshAspect()
+    {
+        var session = _p.Media.PlaybackSession;
+        double aspect = _p.PlayingVideo && !_p.Loading && session.NaturalVideoWidth > 0 && session.NaturalVideoHeight > 0
+            ? (double)session.NaturalVideoWidth / session.NaturalVideoHeight : _imageAspect;
+        if (Math.Abs(aspect - _displayAspect) < 0.001) return;
+        _displayAspect = aspect;
+        var w = _art.Width;
+        var h = _art.Height;
+        var oldInfo = _info.Width;
+        var oldLyrics = Math.Max(0, _lyricWidth);
+        bool morph = _active && IsLoaded && Anim.Enabled && _art.Visibility == Visibility.Visible && _art.ActualWidth > 0;
+        // 최종 레이아웃을 한 번만 적용한다. 중간 크기마다 마스크를 다시 만들지 않는다.
+        Fit(false);
+        if (!morph || _art.Visibility != Visibility.Visible || (w == _art.Width && h == _art.Height)) return;
+        double dw = w - _art.Width;
+        double di = oldInfo - _info.Width;
+        double dl = oldLyrics - _lyricWidth + (oldLyrics > 0 ? 12 : 0) - (_lyricWidth > 0 ? 12 : 0);
+        double start = -(dw + di + dl) / 2;
+        void SlideFrom(UIElement el, double dx)
+        {
+            if (Math.Abs(dx) < 0.1) return;
+            Anim.SetTranslation(el, new Vector3((float)dx, 0, 0));
+            Anim.Slide(el, Vector3.Zero, 420);
+        }
+        var v = Anim.V(_art);
+        v.CenterPoint = new Vector3(0, (float)_art.Height / 2, 0);
+        v.Scale = new Vector3((float)(w / _art.Width), (float)(h / _art.Height), 1);
+        v.StartAnimation("Scale", Anim.ScaleAnim(v.Compositor, Vector3.One, 420));
+        SlideFrom(_art, start);
+        SlideFrom(_info, start + dw);
+        SlideFrom(_more, start + dw + di);
+        if (oldLyrics > 0 && _lyricWidth > 0) SlideFrom(_lyric, start + dw + di);
+    }
+
     private void Fit(bool animate)
     {
         var avail = _midCol.ActualWidth;
         if (avail <= 0) return;
-        const double art = 52, gap = 14, more = 48, lyricGap = 12;
-        var infoW = Math.Clamp(avail - art - gap - more, 110, 240);
+        const double gap = 14, more = 48, lyricGap = 12;
+        var (art, height) = ArtLayout.Fit(_displayAspect, avail);
+        _art.Visibility = art > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (art > 0) { _art.Width = art; _art.Height = height; }
+        var infoW = Math.Clamp(avail - art - gap - more, 0, 240);
         _info.Width = infoW;
-        _art.Visibility = avail < 110 + gap + more + art ? Visibility.Collapsed : Visibility.Visible;
         var room = avail - art - gap - infoW - more - lyricGap;
         var lyric = _lyricOpen && room >= 140 ? Math.Min(300, room) : 0;
         if (Math.Abs(lyric - _lyricWidth) < 0.5) return;
+        bool changeVisibility = _lyricWidth < 0 || (_lyricWidth > 0) != (lyric > 0);
         _lyricWidth = lyric;
         _lyric.Margin = new Thickness(lyric > 0 ? lyricGap : 0, 0, 0, 0);
-        if (animate) AnimateWidth(_lyric, lyric, lyric > 0 ? 1 : 0);
+        _lyricStoryboard?.Stop();
+        _lyricStoryboard = null;
+        if (animate && Anim.Enabled) AnimateWidth(_lyric, lyric, lyric > 0 ? 1 : 0);
         else
         {
             _lyric.Width = lyric;
             _lyric.Opacity = lyric > 0 ? 1 : 0;
         }
-        Anim.Opacity(_lyric, lyric > 0 ? 1 : 0, 300);
+        if (changeVisibility) Anim.Opacity(_lyric, lyric > 0 ? 1 : 0, 300);
     }
     private bool _volHover;
     private DispatcherQueueTimer? _volCloseTimer;
@@ -108,7 +156,7 @@ public sealed class FloatingBar : Grid
         prev.Click += () => { prevIcon.Swap(); _ = _p.Previous(); };
         var play = new IconButton(52);
         play.HoverBrush = Theme.B(Colors.Transparent);
-        var circle = new XEllipse { Fill = Theme.B(Colors.White), Width = 52, Height = 52 };
+        var circle = SmoothShape.Disc(52, Colors.White);
         _playIcon.Children.Add(circle);
         _playIcon.Children.Add(_pp);
         Anim.V(_spin).Opacity = 0;
@@ -153,7 +201,7 @@ public sealed class FloatingBar : Grid
         mid.Children.Add(_art);
         mid.Children.Add(info);
         // 곡 이름 옆 ⋮ (pear 재생 바) — 곡 메뉴
-        var more = new IconButton(40) { Content = Theme.Icon(Icons.More, 22, Colors.White), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var more = _more;
         more.Click += () => { if (_p.Current is { } cur) TrackMenu.Show(more, cur, _p.Index, null, fromBar: true); };
         mid.Children.Add(more);
         mid.Children.Add(_lyric);
@@ -183,7 +231,7 @@ public sealed class FloatingBar : Grid
             {
                 var d = e.GetCurrentPoint(el).Properties.MouseWheelDelta;
                 _p.Volume = Math.Clamp(_p.Volume + Math.Sign(d) * 0.02, 0, 1);
-                Toast.Show($"볼륨 {Math.Round(_p.Volume * 100)}%");
+                Toast.ShowVolume(_p.Volume);
                 e.Handled = true;
             };
         _repeatIcon.Children.Add(_rep);
@@ -206,7 +254,7 @@ public sealed class FloatingBar : Grid
         var open = new IconButton(36);
         open.HoverBrush = Theme.B(Colors.Transparent);
         var openGrid = new Grid();
-        openGrid.Children.Add(new XEllipse { Fill = Theme.B(Colors.White), Width = 36, Height = 36 });
+        openGrid.Children.Add(SmoothShape.Disc(36, Colors.White));
         _openGlyph = Theme.Icon(Icons.ChevronUp, 20, Colors.Black, stroke: true, strokeWidth: 2.2);
         openGrid.Children.Add(_openGlyph);
         open.Content = openGrid;
@@ -236,6 +284,9 @@ public sealed class FloatingBar : Grid
         Tapped += (_, e) => { if (!e.Handled) OpenPlayer?.Invoke(); };
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
 
+        _art.AspectChanged += ratio => { _imageAspect = ratio; RefreshAspect(); };
+        _p.VideoChanged += RefreshAspect;
+        _p.Media.PlaybackSession.NaturalVideoSizeChanged += (_, _) => DispatcherQueue.TryEnqueue(RefreshAspect);
         _p.TrackChanged += OnTrack;
         _p.StateChanged += OnState;
         _p.VolumeChanged += OnVolume;
@@ -249,6 +300,28 @@ public sealed class FloatingBar : Grid
         _tick.Interval = TimeSpan.FromMilliseconds(150);
         _tick.Tick += (_, _) => Tick();
         _tick.Start();
+    }
+
+    internal void SetActive(bool active)
+    {
+        if (_active == active) return;
+        _active = active;
+        _wave.SetActive(active);
+        _title.SetActive(active);
+        _artist.SetActive(active);
+        _lyricText.SetActive(active);
+        if (active)
+        {
+            _art.Show(_p.Current?.Thumb);
+            Tick();
+            _tick.Start();
+        }
+        else
+        {
+            _tick.Stop();
+            _art.Settle();
+            HideVolume();
+        }
     }
 
     public void SetAccent(Color c) => _wave.Color = c;
@@ -274,7 +347,7 @@ public sealed class FloatingBar : Grid
         void Change(Marquee line, string text, double size, Windows.UI.Text.FontWeight weight, Color color)
         {
             if (line.Text == text) return;
-            if (line.IsLoaded && line.ActualWidth > 0 && Anim.Enabled)
+            if (_active && line.IsLoaded && line.ActualWidth > 0 && Anim.Enabled)
             {
                 var old = Theme.Text(line.Text, size, weight, color);
                 old.IsHitTestVisible = false;
@@ -293,17 +366,18 @@ public sealed class FloatingBar : Grid
         }
         Change(_title, t?.Title ?? "재생 중인 곡 없음", 18, FontWeights.Bold, Theme.OnSurface);
         Change(_artist, t?.Artist ?? "", 15, FontWeights.Normal, Theme.Secondary);
-        _art.Show(t?.Thumb, dir);
+        if (_active || t == null) _art.Show(t?.Thumb, dir);
         _shownLine = null;
     }
 
     private void OnState()
     {
+        if (_p.PlayingVideo) RefreshAspect();
         var playing = _p.IsPlaying || (_p.IsBuffering && _wasPlaying);
         if (playing == _wasPlaying) return;
         _wasPlaying = playing;
         // 재생 ↔ 일시정지: 막대 둘이 합쳐지며 삼각형이 되고, 삼각형이 갈라지며 막대가 된다
-        _pp.Set(playing);
+        _pp.Set(playing, _active && Anim.Enabled);
     }
 
     private void OnVolume()
@@ -353,9 +427,10 @@ public sealed class FloatingBar : Grid
     }
 
     /// <summary>폭을 부드럽게 바꾼다 (레이아웃이 함께 움직여서 옆 요소들도 자연스럽게 비켜 감)</summary>
-    private static void AnimateWidth(FrameworkElement el, double to, double opacity)
+    private Storyboard? _lyricStoryboard;
+    private void AnimateWidth(FrameworkElement el, double to, double opacity)
     {
-        var sb = new Storyboard();
+        var sb = _lyricStoryboard = new Storyboard();
         var a = new DoubleAnimation
         {
             To = to,

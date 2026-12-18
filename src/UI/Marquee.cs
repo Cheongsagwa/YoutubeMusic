@@ -17,6 +17,13 @@ public sealed class Marquee : Grid
     private double _lastX = -1, _lastAlpha = -1;
     private long _start, _lastFrame;
     private bool _running;
+    private bool _active = true;
+    internal void SetActive(bool active)
+    {
+        if (_active == active) return;
+        _active = active;
+        if (active) Restart(); else Stop();
+    }
 
     public Marquee(double size, FontWeight weight, Color color)
     {
@@ -88,7 +95,7 @@ public sealed class Marquee : Grid
         _clip.Rect = new Rect(0, 0, _viewport.ActualWidth, _viewport.ActualHeight);
         _move.X = 0;
         _lastX = _lastAlpha = -1;
-        if (!IsLoaded || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0 || Over <= 0 || Text.Length == 0)
+        if (!_active || !IsLoaded || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0 || Over <= 0 || Text.Length == 0)
         {
             if (_strip != null)
             {

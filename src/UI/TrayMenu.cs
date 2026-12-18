@@ -43,6 +43,8 @@ public static class TrayMenu
         try
         {
             if (_win == null) Create();
+            _title.SetActive(true);
+            _artist.SetActive(true);
             Refresh();
             AddWave();
             Place(cursor);
@@ -60,6 +62,8 @@ public static class TrayMenu
         try
         {
             _win?.AppWindow.Hide();
+            _title?.SetActive(false);
+            _artist?.SetActive(false);
             // 숨은 동안 파도가 매 프레임 그리지 않게 빼 둔다 (빠지면 Unloaded 에서 멈추고 캔버스도 정리된다)
             _waveHost.Children.Clear();
             _wave = null;
@@ -153,7 +157,7 @@ public static class TrayMenu
         prev.Click += () => { prevIcon.Swap(); _ = _p.Previous(); };
         var play = new IconButton(52) { HoverBrush = Theme.B(Colors.Transparent) };
         var circle = new Grid();
-        circle.Children.Add(new XEllipse { Fill = Theme.B(Colors.White), Width = 52, Height = 52 });
+        circle.Children.Add(SmoothShape.Disc(52, Colors.White));
         _pp = new PlayPauseIcon(28, Colors.Black);
         circle.Children.Add(_pp);
         play.Content = circle;

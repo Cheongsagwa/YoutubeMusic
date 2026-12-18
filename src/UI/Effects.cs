@@ -11,6 +11,10 @@ namespace OneMusic.UI;
 public static class Tip
 {
     private const int Delay = 450;
+    private static bool _seeking;
+    private static Vector2 _tipSize;
+    private static Vector3KeyFrameAnimation? _follow;
+    private static Vector3 _target;
     private static Grid? _layer;
     private static Border? _box;
     private static TextBlock? _text;
@@ -24,7 +28,7 @@ public static class Tip
         {
             Padding = new Thickness(12, 7, 12, 7),
             CornerRadius = new CornerRadius(12),
-            Background = Theme.Glass(0.78, Color.FromArgb(255, 46, 46, 48)),
+            Background = Theme.Glass(0.78, Color.FromArgb(255, 46, 46, 48), blur: 16),
             Child = _text,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -103,18 +107,38 @@ public static class Tip
         if (_box == null || _text == null) return;
         _gen++;
         _current = null;
-        _text.Text = text;
-        _text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var w = _text.DesiredSize.Width + _box.Padding.Left + _box.Padding.Right;
-        var h = _text.DesiredSize.Height + _box.Padding.Top + _box.Padding.Bottom;
-        var win = _box.XamlRoot?.Size ?? new Size(4000, 4000);
-        _box.Margin = new Thickness(Math.Clamp(x - w / 2, 8, Math.Max(8, win.Width - w - 8)), Math.Max(8, y - h - 10), 0, 0);
-        if (Anim.V(_box).Opacity < 0.99f)
+        if (!_seeking || _text.Text != text)
         {
-            Anim.V(_box).Scale = Vector3.One;
-            Anim.SetTranslation(_box, Vector3.Zero);
-            Anim.Opacity(_box, 1, Anim.Fast);
+            _text.Text = text;
+            _text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _tipSize = new Vector2((float)(_text.DesiredSize.Width + _box.Padding.Left + _box.Padding.Right),
+                (float)(_text.DesiredSize.Height + _box.Padding.Top + _box.Padding.Bottom));
         }
+        var win = _box.XamlRoot?.Size ?? new Size(4000, 4000);
+        var to = new Vector3((float)Math.Clamp(x - _tipSize.X / 2, 8, Math.Max(8, win.Width - _tipSize.X - 8)),
+            (float)Math.Max(8, y - _tipSize.Y - 10), 20);
+        var v = Anim.V(_box);
+        if (_seeking && _target == to) return;
+        _target = to;
+        if (!_seeking)
+        {
+            _seeking = true;
+            _box.Margin = new Thickness(0);
+            v.StopAnimation("Scale");
+            v.Scale = Vector3.One;
+            Anim.SetTranslation(_box, to);
+            Anim.PopupFade(v, 1, Anim.D(95));
+            return;
+        }
+        if (!Anim.Enabled) { Anim.SetTranslation(_box, to); return; }
+        if (_follow == null)
+        {
+            _follow = v.Compositor.CreateVector3KeyFrameAnimation();
+            _follow.InsertExpressionKeyFrame(1, "destination", Anim.Smooth(v.Compositor));
+            _follow.Duration = TimeSpan.FromMilliseconds(65);
+        }
+        _follow.SetVector3Parameter("destination", to);
+        v.StartAnimation("Translation", _follow);
     }
 
     /// <summary>개발용: 툴팁을 즉시 띄우고 위치 진단</summary>
@@ -132,6 +156,7 @@ public static class Tip
 
     public static void Hide()
     {
+        _seeking = false;
         _gen++;
         _current = null;
         if (_box != null && Anim.V(_box).Opacity > 0) Anim.Opacity(_box, 0, Anim.Fast);

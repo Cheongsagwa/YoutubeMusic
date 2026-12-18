@@ -5,7 +5,7 @@ public sealed class MiniSlider : Grid
 {
     private readonly XRect _track = new() { Height = 4, RadiusX = 2, RadiusY = 2, Fill = Theme.B(Color.FromArgb(56, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center };
     private readonly XRect _fill = new() { Height = 4, RadiusX = 2, RadiusY = 2, Fill = Theme.B(Colors.White), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-    private readonly XEllipse _knob = new() { Width = 12, Height = 12, Fill = Theme.B(Colors.White), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _knob = SmoothShape.Disc(12, Colors.White);
     private double _value;
     private bool _drag;
     public event Action<double>? ValueChanged;
@@ -16,6 +16,8 @@ public sealed class MiniSlider : Grid
         Background = new SolidColorBrush(Colors.Transparent);
         Children.Add(_track);
         Children.Add(_fill);
+        _knob.HorizontalAlignment = HorizontalAlignment.Left;
+        _knob.VerticalAlignment = VerticalAlignment.Center;
         Children.Add(_knob);
         SizeChanged += (_, _) => Layout();
         PointerPressed += (_, e) => { _drag = true; CapturePointer(e.Pointer); Set(e.GetCurrentPoint(this).Position.X); };

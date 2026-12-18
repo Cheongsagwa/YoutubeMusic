@@ -465,7 +465,7 @@ public sealed class DetailView : ScrollPage
         void Draw()
         {
             var g = new Grid();
-            g.Children.Add(new XEllipse { Width = 40, Height = 40, Fill = Theme.B(Theme.Chip) });
+            g.Children.Add(SmoothShape.Disc(40, Theme.Chip));
             g.Children.Add(Theme.Icon(on ? Icons.LibrarySaved : Icons.LibraryAdd, 20, Colors.White, stroke: true, strokeWidth: 2));
             b.Content = g;
         }
@@ -488,7 +488,7 @@ public sealed class DetailView : ScrollPage
     {
         var b = new IconButton(size);
         var grid = new Grid();
-        grid.Children.Add(new XEllipse { Width = size, Height = size, Fill = Theme.B(primary ? Colors.White : Theme.Chip) });
+        grid.Children.Add(SmoothShape.Disc(size, primary ? Colors.White : Theme.Chip));
         grid.Children.Add(Theme.Icon(icon, primary ? 30 : 20, primary ? Colors.Black : Colors.White, stroke: stroke, strokeWidth: 2));
         b.Content = grid;
         if (primary) b.HoverBrush = new SolidColorBrush(Colors.Transparent);
@@ -537,9 +537,7 @@ public sealed class DetailView : ScrollPage
             Background = Theme.B(idle),
             Child = row,
         };
-        Anim.FadeBg(b);
-        b.PointerEntered += (_, _) => b.Background = Theme.B(hover);
-        b.PointerExited += (_, _) => b.Background = Theme.B(idle);
+        SmoothShape.Pill(b, idle, hover);
         Anim.Pressable(b);
         b.Tapped += (_, _) => click();
         return b;

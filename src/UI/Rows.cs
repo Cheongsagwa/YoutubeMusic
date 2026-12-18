@@ -360,7 +360,7 @@ public sealed class CardView : StackPanel
         {
             play = new IconButton(40) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 10, 10) };
             var pg = new Grid();
-            pg.Children.Add(new XEllipse { Width = 40, Height = 40, Fill = Theme.B(Color.FromArgb(150, 0, 0, 0)) });
+            pg.Children.Add(SmoothShape.Disc(40, Color.FromArgb(150, 0, 0, 0)));
             pg.Children.Add(Theme.Icon(Icons.Play, 20, Colors.White));
             play.Content = pg;
             play.HoverBrush = new SolidColorBrush(Colors.Transparent);
@@ -409,6 +409,11 @@ public sealed class CardView : StackPanel
 /// <summary>재생 바 위에 잠깐 떴다 사라지는 알림 (pear 의 토스트)</summary>
 public static class Toast
 {
+    private static long _volumeUntil;
+    private static Border? _volumeBox;
+    private static TextBlock? _percent;
+    private static VolumeIcon? _speaker;
+    private static bool _noticeActive;
     private static Border? _box;
     private static TextBlock? _text;
     private static Button? _undo;
@@ -426,15 +431,13 @@ public static class Toast
         _undo = new Button
         {
             Content = "실행 취소", Visibility = Visibility.Collapsed,
-            FontWeight = FontWeights.SemiBold, Foreground = ink, Background = Theme.B(Colors.White),
+            FontWeight = FontWeights.SemiBold, Foreground = ink,
             BorderThickness = new Thickness(0), Padding = new Thickness(16, 6, 16, 6),
-            Margin = new Thickness(14, 0, 0, 0), MinHeight = 34, CornerRadius = new CornerRadius(17),
+            Margin = new Thickness(14, 0, 0, 0), MinHeight = 34,
         };
-        _undo.Resources["ButtonBackgroundPointerOver"] = Theme.B(Color.FromArgb(255, 239, 241, 245));
-        _undo.Resources["ButtonBackgroundPressed"] = Theme.B(Color.FromArgb(255, 215, 219, 225));
         _undo.Resources["ButtonForegroundPointerOver"] = ink;
         _undo.Resources["ButtonForegroundPressed"] = ink;
-        _undo.SizeChanged += (sender, e) => ((Button)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
+        SmoothShape.ButtonFill(_undo);
         Grid.SetColumn(_undo, 1);
         _undo.Click += (_, _) =>
         {
@@ -450,7 +453,7 @@ public static class Toast
         {
             CornerRadius = new CornerRadius(22),
             MinHeight = 44,
-            Background = Theme.Glass(0.56, blur: 24),
+            Background = Theme.Glass(0.56, blur: 20),
             Padding = new Thickness(20, 10, 20, 10),
             Child = content,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -461,19 +464,68 @@ public static class Toast
         _box.SizeChanged += (sender, e) => ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
         Anim.V(_box).Opacity = 0;
         root.Children.Add(_box);
+        _speaker = new VolumeIcon(20, Colors.White);
+        _percent = Theme.Text("100%", 14, FontWeights.SemiBold, Colors.White);
+        _percent.VerticalAlignment = VerticalAlignment.Center;
+        _percent.TextAlignment = TextAlignment.Center;
+        _percent.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _percent.MinWidth = Math.Ceiling(_percent.DesiredSize.Width) + 4;
+        var volume = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        volume.Children.Add(_speaker);
+        volume.Children.Add(_percent);
+        _volumeBox = new Border
+        {
+            Background = Theme.Glass(0.56, blur: 20), CornerRadius = new CornerRadius(22),
+            Padding = new Thickness(16, 10, 16, 10), MinHeight = 44, Child = volume,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = _box.Margin, IsHitTestVisible = false
+        };
+        _volumeBox.SizeChanged += (sender, e) => ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
+        Anim.V(_volumeBox).Opacity = 0;
+        root.Children.Add(_volumeBox);
     }
 
     public static void Show(string message) => Show(message, null);
+    // 음량 표시와 실행 취소는 수명과 클릭 대상이 서로 다르다.
+    public static async void ShowVolume(double value)
+    {
+        if (_volumeBox == null || _percent == null || _box == null) return;
+        var message = $"{Math.Round(value * 100)}%";
+        if (_percent.Text != message) _percent.Text = message;
+        _speaker!.SetLevel(value);
+        bool repeat = _volumeUntil != 0;
+        _volumeUntil = Anim.Now + 2600;
+        if (repeat) return;
+        _volumeBox.Margin = _box.Margin;
+        Reveal(_volumeBox);
+        if (_noticeActive) LiftVolume();
+        if (Anim.Enabled) await Task.Delay(580);
+        Anim.V(_volumeBox).Clip = null;
+        while (_volumeUntil > Anim.Now)
+            await Task.Delay((int)Math.Max(1, _volumeUntil - Anim.Now));
+        _volumeUntil = 0;
+        Dismiss(_volumeBox);
+    }
+
+    private static void LiftVolume()
+    {
+        if (_volumeUntil == 0 || _volumeBox == null || _box == null) return;
+        var bottom = _box.Margin.Bottom;
+        _volumeBox.Margin = new Thickness(12, 0, 12, bottom + Math.Max(46, _box.DesiredSize.Height - bottom) + 8);
+    }
+
     public static async void Show(string message, Action? restore)
     {
         if (_box == null || _text == null) return;
         var g = ++_gen;
+        _noticeActive = true;
         _restore = restore;
         _undo!.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
         _box.Padding = restore == null ? new Thickness(20, 10, 20, 10) : new Thickness(20, 6, 6, 6);
         _box.IsHitTestVisible = false;
         _text.Text = message;
         Reveal(_box);
+        LiftVolume();
         if (Anim.Enabled) await Task.Delay(580);
         if (g != _gen) return;
         Anim.V(_box).Clip = null;
@@ -517,6 +569,7 @@ public static class Toast
 
     private static void Dismiss(Border box)
     {
+        if (box == _box) _noticeActive = false;
         box.IsHitTestVisible = false;
         var v = Anim.V(box);
         if (!Anim.Enabled) { v.Opacity = 0; return; }

@@ -210,6 +210,7 @@ public sealed class ShelvesView : ScrollPage
         var border = new Border { CornerRadius = new CornerRadius(Theme.RadiusCard), Background = Theme.Glass(0.4), Child = card, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 520, Margin = new Thickness(Left, 32, 0, 0) };
         card.Children.Add(Theme.Text("YouTube Music 로그인", 22, FontWeights.ExtraBold, Theme.OnSurface));
         var btn = new Border { CornerRadius = new CornerRadius(22), Background = Theme.B(Colors.White), Padding = new Thickness(24, 12, 24, 12), HorizontalAlignment = HorizontalAlignment.Left };
+        SmoothShape.Pill(btn, Colors.White);
         btn.Child = Theme.Text("구글 계정으로 로그인", 15, FontWeights.Bold, Colors.Black);
         Anim.Pressable(btn);
         btn.Tapped += async (_, _) =>
@@ -490,7 +491,8 @@ public sealed class ShelvesView : ScrollPage
                 Child = Theme.Text(c.Text, 14, FontWeights.SemiBold, selected ? Colors.Black : Theme.OnSurface),
             };
             ((TextBlock)chip.Child).VerticalAlignment = VerticalAlignment.Center;
-            Anim.FadeBg(chip);
+            if (selected) SmoothShape.Pill(chip, Colors.White);
+            else Anim.FadeBg(chip);
             chip.PointerEntered += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.ChipHover); };
             chip.PointerExited += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.Chip); };
             Anim.Pressable(chip);
@@ -769,7 +771,7 @@ public sealed class ShelvesView : ScrollPage
         IconButton Arrow(string icon, int dir)
         {
             var b = new IconButton(36) { Content = Theme.Icon(icon, 20, Colors.White, stroke: true, strokeWidth: 2) };
-            b.Children.Insert(0, new XEllipse { Stroke = Theme.B(Color.FromArgb(70, 255, 255, 255)), StrokeThickness = 1 });
+            b.Children.Insert(0, SmoothShape.Disc(36, Color.FromArgb(70, 255, 255, 255), outline: true));
             b.Click += () => sv.ChangeView(SnapTarget(sv, sv.HorizontalOffset + dir * sv.ViewportWidth * 0.8), null, null);
             return b;
         }
@@ -975,7 +977,8 @@ public sealed class SearchView : ScrollPage
                 Child = Theme.Text(c.Text, 14, FontWeights.SemiBold, selected ? Colors.Black : Theme.OnSurface),
             };
             ((TextBlock)chip.Child).VerticalAlignment = VerticalAlignment.Center;
-            Anim.FadeBg(chip);
+            if (selected) SmoothShape.Pill(chip, Colors.White);
+            else Anim.FadeBg(chip);
             chip.PointerEntered += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.Selected); };
             chip.PointerExited += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.Chip); };
             Anim.Pressable(chip);
@@ -1111,7 +1114,8 @@ public sealed class SearchView : ScrollPage
             BorderThickness = new Thickness(primary ? 0 : 1),
             Child = row,
         };
-        if (!primary)
+        if (primary) SmoothShape.Pill(b, Colors.White);
+        else
         {
             Anim.FadeBg(b);
             b.PointerEntered += (_, _) => b.Background = Theme.B(Theme.ChipHover);

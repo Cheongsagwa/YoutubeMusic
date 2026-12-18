@@ -344,9 +344,7 @@ public sealed class CommentsView : Grid
         };
         Tip.Set(pill, $"{label}(으)로 이동");
         Anim.Pressable(pill);
-        Anim.FadeBg(pill);
-        pill.PointerEntered += (_, _) => pill.Background = Theme.B(Color.FromArgb(255, 220, 220, 222));
-        pill.PointerExited += (_, _) => pill.Background = Theme.B(Colors.White);
+        SmoothShape.Pill(pill, Colors.White, Color.FromArgb(255, 220, 220, 222));
         pill.Tapped += (_, e) =>
         {
             e.Handled = true;
