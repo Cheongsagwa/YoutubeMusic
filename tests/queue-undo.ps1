@@ -15,11 +15,12 @@ public static string Run(string path){
  var queue=(IList)Activator.CreateInstance(type.GetProperty("Queue").PropertyType);
  for(int i=0;i<6;i++) queue.Add(Activator.CreateInstance(track,new object[]{""+i,"A","B",null,null,30,null,null}));
  type.GetProperty("Queue").SetValue(player,queue);
+ type.GetProperty("VideoMode").SetValue(player,true);
  type.GetProperty("Index").SetValue(player,2);
  type.GetProperty("AutoStart").SetValue(player,4);
  Action undo=null;
  type.GetEvent("QueueUndoAvailable").AddEventHandler(player,(Action<Action>)(a=>undo=a));
- foreach(int idx in new int[]{0,1,4,5}){
+ foreach(int idx in new int[]{0,1,3,4,5}){
  var old=queue[idx];
  type.GetMethod("RemoveFromQueue").Invoke(player,new object[]{idx});
  if(queue.Count!=5)throw new Exception("remove");

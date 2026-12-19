@@ -66,6 +66,158 @@ public partial class App : Application
         return $"wave geometry 3x300 median {old[2]:F1} -> {next[2]:F1} us, pixel match";
     }
 
+    private static string CheckWaveEdges(CanvasDevice device)
+    {
+        const int width = 1200, baseline = 27;
+        var bar = new WaveSeekBar { Color = Color.FromArgb(255, 47, 165, 254) };
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var shades = (Color[])typeof(WaveSeekBar).GetField("_shades", flags)!.GetValue(bar)!;
+        var phase = typeof(WaveSeekBar).GetField("_phase", flags)!;
+        string result = "";
+        foreach (int dpi in new[] {96,120,144,192})
+        {
+            using var rt = new CanvasRenderTarget(device, width, 44, dpi);
+            using var reference = new CanvasRenderTarget(device, width, 44*8, dpi);
+            double t = 0;
+            var points = new Vector2[width/4 + 1];
+            var fine = new Vector2[width*4 + 1];
+            void Draw(int mode)
+            {
+                using var ds = (mode == 2 ? reference : rt).CreateDrawingSession();
+                ds.Clear(Colors.Transparent);
+                if (mode == 1) { bar.DrawWaves(ds,width,0,baseline,width,1,1); return; }
+                var vertices = mode == 2 ? fine : points;
+                if (mode == 2) ds.Transform = Matrix3x2.CreateScale(1,8);
+                for (int i=0; i<3; i++)
+                {
+                    for (int k=0;k<vertices.Length;k++)
+                    {
+                        float x = k * (mode == 2 ? 0.25f : 4f);
+                        float u = MathF.Min(1, Math.Min(x,width-x)/40);
+                        vertices[k] = new Vector2(x,baseline-u*u*(3-2*u)*WaveProfile.Height(x,t,i,2,13));
+                    }
+                    using var path = CanvasGeometry.CreatePolygon(ds,vertices);
+                    if (i==1) ds.Blend = CanvasBlend.Add;
+                    ds.FillGeometry(path,shades[i]);
+                }
+            }
+            double before = 0, after = 0;
+            for(int frame=0;frame<4;frame++)
+            {
+                t=frame*0.73;
+                phase.SetValue(bar,t);
+                Draw(0); var old=rt.GetPixelBytes();
+                Draw(1); var now=rt.GetPixelBytes();
+                Draw(2); var ideal=reference.GetPixelBytes();
+                int pitch=width*dpi/96*4;
+                for(int k=0;k<pitch*24*dpi/96;k++)
+                {
+                    int start=k/pitch*8*pitch + k%pitch;
+                    int sum=0;
+                    for(int y=0;y<8;y++) sum+=ideal[start+y*pitch];
+                    before+=Math.Abs(old[k]-sum/8.0);
+                    after+=Math.Abs(now[k]-sum/8.0);
+                }
+            }
+            result += $" {dpi}dpi error {after/before:P1}";
+            if (!(after<before)) throw new Exception(result);
+            if(dpi==96)
+            {
+                double Measure(int mode)
+                {
+                    var timer=System.Diagnostics.Stopwatch.StartNew();
+                    for(int i=0;i<30;i++) Draw(mode);
+                    rt.GetPixelBytes();
+                    return timer.Elapsed.TotalMilliseconds/30;
+                }
+                Measure(0); Measure(1);
+                result += $" 1200dip {Measure(0):F3}->{Measure(1):F3}ms";
+            }
+        }
+        double buffer = 0.4;
+        bar.Buffered = () => buffer;
+        bar.Progress = () => 0.2;
+        bool Changed() => (bool)typeof(WaveSeekBar).GetMethod("IdleChanged",flags)!.Invoke(bar,null)!;
+        if (!Changed() || Changed()) throw new Exception("paused redraw");
+        buffer = 0.8;
+        if (!Changed() || Changed()) throw new Exception("buffer redraw");
+        bar.SetActive(false);
+        if (typeof(WaveSeekBar).GetField("_waveStrip",flags)!.GetValue(bar)!=null) throw new Exception("wave surface retained");
+        return result;
+    }
+
+    private static void CheckRepeat()
+    {
+        // Exercise the player without opening a media source or requesting recommendations.
+        var type = typeof(PlayerService);
+        var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        void Set(string name, object value) => type.GetProperty(name)!.SetValue(p, value);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        type.GetField("_deferredPage",flags)!.SetValue(p, new List<Track>());
+        using var silent = new Windows.Media.Playback.MediaPlayer();
+        type.GetField("_mp", flags)!.SetValue(p, silent);
+        p.Volume = 0.37;
+        p.Volume = 0;
+        if (!p.Muted) throw new Exception("zero volume");
+        p.Muted = false;
+        if (p.Muted || Math.Abs(p.Volume - 0.37) > 1e-6 || silent.Volume <= 0)
+            throw new Exception("restore last volume");
+        var nextId = type.GetField("_nextId", flags)!;
+        Set("VideoMode", true);
+        var list = Enumerable.Range(0, 6).Select(i => new Track(i.ToString(),"A","B",null,null,30)).ToList();
+        Set("Queue", list);
+        Settings.Current.Autoplay = true;
+        foreach (bool toggle in new[] { true, false })
+        foreach (int current in new[] { 0, 1, 3, 5 })
+        {
+            Set("ShowAutoplayToggle", toggle);
+            Set("AutoStart", 2);
+            Set("Index", current);
+            p.CycleRepeat();
+            if (p.Autoplay || p.QueueEnd != current+1 || p.NextIndex != 0)
+                throw new Exception("repeat prefix");
+            if (current > 0)
+            {
+                Action? undo = null;
+                void SaveUndo(Action a) => undo = a;
+                p.QueueUndoAvailable += SaveUndo;
+                nextId.SetValue(p, "0");
+                p.RemoveFromQueue(0);
+                if (nextId.GetValue(p) != null) throw new Exception("stale prefetch on wrap");
+                if (p.QueueEnd != current || p.NextIndex != 0) throw new Exception("repeat removal");
+                undo!();
+                p.QueueUndoAvailable -= SaveUndo;
+            }
+            for (int n=0; n<2*(current+1); n++)
+            {
+                if (p.NextIndex != n % (current+1)) throw new Exception("repeat wrap");
+                Set("Index", p.NextIndex);
+            }
+            p.CycleRepeat();
+            if (p.Repeat != RepeatMode.One || p.QueueEnd != current+1) throw new Exception("repeat one");
+            p.CycleRepeat();
+            if (!p.Autoplay || p.QueueEnd != 6 || list.Count != 6) throw new Exception("repeat restore");
+        }
+        Set("ShowAutoplayToggle", true);
+        Set("Index", 3);
+        p.CycleRepeat();
+        Set("Index", 0);
+        var page = new List<Track> { new Track("new","A","B",null,null,30) };
+        type.GetMethod("OnPagerLoaded",flags)!.Invoke(p, new object[]{page});
+        if (list.Count != 6 || p.QueueEnd != 4 || p.NextIndex != 1) throw new Exception("late page entered repeat");
+        p.CycleRepeat();
+        p.CycleRepeat();
+        if (list.Count != 7 || list[2].VideoId != "new") throw new Exception("late page lost");
+        Set("AutoStart", 2);
+        Settings.Current.Autoplay = false;
+        Set("Index", 1);
+        p.CycleRepeat();
+        p.CycleRepeat();
+        p.CycleRepeat();
+        if (p.Autoplay || p.NextIndex != -1) throw new Exception("autoplay preference lost");
+        Settings.Current.Autoplay = true;
+    }
+
     public App()
     {
         Startup.Start();
@@ -115,7 +267,7 @@ public partial class App : Application
             if(Anim.Enabled && transition.GetValue(art)==null)throw new Exception("no composition effect");
             await Task.Delay(800);
             if(transition.GetValue(art)!=null || typeof(ArtView).GetField("_previousSurface",flags)!.GetValue(art)!=null) throw new Exception("stale art");
-            if(Read("_restore")==null || !((Border)Read("_box")).IsHitTestVisible || box.Margin.Bottom<=((Border)Read("_box")).Margin.Bottom)
+            if(Read("_restore")==null || !((Border)Read("_box")).IsHitTestVisible || (float)Read("_lift") < 54)
                 throw new Exception("undo lost behind volume");
             typeof(ArtView).GetField("_displayed",flags)!.SetValue(art,"same");
             typeof(ArtView).GetField("_loadedPx",flags)!.SetValue(art,104d);
@@ -143,6 +295,18 @@ public partial class App : Application
             menu.Close();
             await Task.Delay(300);
             if(OneMenu.IsOpen) throw new Exception("menu dismiss");
+            var search = new SearchDropdown(root);
+            void Suggest(string text) => search.Show(art, new[] { new Suggestion(text) }, Array.Empty<SearchItem>());
+            Suggest("first");
+            search.Move(1);
+            search.Hide(submitting: true);
+            if (search.IsOpen || !Equals(search.Selected,"first")) throw new Exception("selection lost on submit");
+            Suggest("second");
+            await Task.Delay(170);
+            search.Move(1);
+            if (!search.IsOpen || !Equals(search.Selected,"second")) throw new Exception("stale search dismissal");
+            search.Hide();
+            if (search.Selected != null) throw new Exception("cancel retained selection");
             Toast.ShowVolume(0.45);
             await Task.Delay(1100);
             if((long)Read("_volumeUntil")==0 || (int)Read("_gen")!=g) throw new Exception("timer too early");
@@ -152,16 +316,50 @@ public partial class App : Application
             var shape=typeof(SmoothShape).GetMethod("Bitmap",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
             shape.Invoke(null,new object[]{84,34,Colors.White,0d});
             var idle = root.DispatcherQueue.CreateTimer();
-            RenderLoop.Watch(idle);
+            RenderLoop.Main.Watch(idle);
             if (!idle.IsRunning) throw new Exception("timer did not start");
             RenderLoop.Check(true, false);
             if (idle.IsRunning) throw new Exception("hidden timer");
+            var trayTimer = root.DispatcherQueue.CreateTimer();
+            RenderLoop.Tray.Watch(trayTimer);
+            RenderLoop.SetTrayVisible(true);
+            if (!trayTimer.IsRunning || idle.IsRunning || RenderLoop.Main.Visible.IsCompleted)
+                throw new Exception("tray woke main window");
+            RenderLoop.SetTrayVisible(false);
+            if (trayTimer.IsRunning || idle.IsRunning) throw new Exception("tray did not pause");
+            RenderLoop.Tray.Unwatch(trayTimer);
             RenderLoop.Check(false, true);
             if (!idle.IsRunning) throw new Exception("timer did not resume");
-            RenderLoop.Unwatch(idle);
+            RenderLoop.Main.Unwatch(idle);
             if (idle.IsRunning) throw new Exception("timer leak");
-            var perf = CheckRendering(rt.Device);
-            File.WriteAllText(file,"PASS "+perf+", seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
+            var percent = (TextBlock)Read("_percent");
+            var speaker = (VolumeIcon)Read("_speaker");
+            var row = (StackPanel)box.Child;
+            foreach (int level in new[] { 0, 9, 30, 50, 100 })
+            {
+                Toast.ShowVolume(level / 100d);
+                int expected = level == 0 ? 0 : level < 50 ? 1 : 2;
+                if ((int)typeof(VolumeIcon).GetField("_level",flags)!.GetValue(speaker)! != expected)
+                    throw new Exception("speaker level");
+                row.Measure(new Size(200,50));
+                row.Arrange(new Rect(0,0,row.DesiredSize.Width,row.DesiredSize.Height));
+                double Mid(FrameworkElement el) => el.TransformToVisual(row).TransformPoint(new Point(0,el.ActualHeight/2)).Y;
+                if (Math.Abs(Mid(percent)-Mid(speaker)) > 0.51 || percent.TextLineBounds != TextLineBounds.Tight)
+                    throw new Exception($"volume alignment {level} {Mid(speaker)} {Mid(percent)}");
+            }
+            typeof(Toast).GetMethod("Dismiss",stat)!.Invoke(null,new[]{ Read("_box") });
+            if ((float)Read("_lift") != 0 || (long)Read("_volumeUntil") == 0) throw new Exception("volume return");
+            if (Anim.Ease.Max() is < 1.01f or > 1.02f || Anim.SmoothCurve[12] < 0.68f ||
+                !Anim.SmoothCurve.SequenceEqual(Anim.SmoothCurve.OrderBy(x => x)) ||
+                Anim.SmoothCurve[0] != 0 || Anim.SmoothCurve[^1] != 1)
+                throw new Exception("motion settling");
+            CheckRepeat();
+            var elapsedLabel = FloatingBar.CreateTimeLabel();
+            elapsedLabel.Text = "11:59:59 / 12:00:00";
+            elapsedLabel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, 50));
+            if (elapsedLabel.DesiredSize.Width <= 108) throw new Exception("long track duration clipped");
+            var perf = "repeat prefix, wrap, removal, undo, restore, " + CheckRendering(rt.Device) + CheckWaveEdges(rt.Device);
+            File.WriteAllText(file,"PASS "+perf+", zero-volume restore, wrap prefetch reset, buffer redraw, tray pause, volume return, search reopen, seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
             Environment.Exit(0);
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
     }

@@ -401,10 +401,18 @@ public sealed class DetailView : ScrollPage
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollMode = ScrollMode.Disabled,
         };
+        _ = new WheelMotion(sv);
         sv.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
         {
             if (sv.ScrollableHeight > 0) return;
-            Scroller.ChangeView(null, Scroller.VerticalOffset - e.GetCurrentPoint(sv).Properties.MouseWheelDelta, null);
+            var properties = e.GetCurrentPoint(sv).Properties;
+            if (properties.IsHorizontalMouseWheel || e.KeyModifiers != Windows.System.VirtualKeyModifiers.None) return;
+            int delta = properties.MouseWheelDelta;
+            if (delta % 120 != 0 || !Wheel.Scroll(delta))
+            {
+                Wheel.Stop();
+                Scroller.ChangeView(null, Scroller.VerticalOffset - delta, null);
+            }
         }), true);
         Children.Add(sv);
         Anim.Appear(side);

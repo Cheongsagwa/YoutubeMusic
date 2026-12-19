@@ -93,6 +93,7 @@ public sealed class PlayerView : Grid
     private readonly PillTabs _tabs = new("다음 트랙", "가사", "댓글", "관련 항목");
     private readonly StackPanel _queue = new();
     private readonly ScrollViewer _queueScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+    private readonly WheelMotion _queueMotion;
     private readonly Grid _queueTab = new();
     private readonly TextBlock _source = Theme.Text("", 16, FontWeights.Bold, Theme.OnSurface);
     private readonly OneToggle _autoplay;
@@ -207,6 +208,7 @@ public sealed class PlayerView : Grid
         Grid.SetRow(autoRow, 1);
         _queueTab.Children.Add(autoRow);
         _queueScroll.Content = _queue;
+        _queueMotion = new WheelMotion(_queueScroll);
         var queueViewport = EdgeMask.PanelViewport(_queueScroll);
         Grid.SetRow(queueViewport, 2);
         _queueTab.Children.Add(queueViewport);
@@ -223,6 +225,7 @@ public sealed class PlayerView : Grid
         content.Children.Add(_lyricsTab);
         content.Children.Add(_comments);
         _related.Content = _relatedList;
+        _ = new WheelMotion(_related);
         _relatedTab = EdgeMask.PanelViewport(_related);
         content.Children.Add(_relatedTab);
         Grid.SetRow(content, 1);
@@ -409,7 +412,9 @@ public sealed class PlayerView : Grid
     private void Arrange()
     {
         if (ActualWidth <= 0) return;
-        var portrait = ActualHeight > ActualWidth;
+        // Avoid swapping both panes repeatedly as a near-square window crosses the breakpoint.
+        var portrait = ActualHeight > ActualWidth + (!_arranged ? 0 : _portrait ? -22 : 22);
+        bool animate = _arranged && IsOpen && Anim.Enabled && !_p.PlayingVideo;
         if (portrait == _portrait && _arranged) return;
         _portrait = portrait;
         _arranged = true;
@@ -420,6 +425,11 @@ public sealed class PlayerView : Grid
         RowSpacing = portrait ? 32 : 0;
         Grid.SetColumn(_panel, portrait ? 0 : 1);
         Grid.SetRow(_panel, portrait ? 1 : 0);
+        if (animate)
+        {
+            Anim.Appear(_panel, 0, portrait ? 18 : -12);
+            Anim.Appear(_left, 0, portrait ? -10 : 10);
+        }
     }
 
     /// <summary>
@@ -539,8 +549,15 @@ public sealed class PlayerView : Grid
             _queueDirty = true;
             return;
         }
+        bool animateRows = Anim.Enabled && !_queueDirty && _tabs.Selected == 0 &&
+            _rows.Count > 0 && _dragSibs.Count == 0 && _gesture == 0 && _queueScroll.ViewportHeight > 0;
+        int first = Math.Max(0, (int)(_queueScroll.VerticalOffset / 70) - 4);
+        int last = first + (int)(_queueScroll.ViewportHeight / 70) + 9;
         _queueDirty = false;
         _source.Text = _p.QueueTitle ?? (_p.Current != null ? $"{_p.Current.Title} 믹스" : "");
+        bool repeating = _p.Repeat != RepeatMode.Off;
+        _autoRow.IsHitTestVisible = !repeating;
+        _autoRow.Opacity = repeating ? 0.55 : 1;
         _autoplay.Set(_p.Autoplay, false);
         foreach (var r in _rows) (r.Parent as Panel)?.Children.Remove(r);
         _queue.Children.Clear();
@@ -548,7 +565,7 @@ public sealed class PlayerView : Grid
         var q = _p.Queue;
         var autoStart = Math.Min(_p.AutoStart, q.Count);
         // 칩을 바꿔 다시 받는 동안: 지금 곡 뒤만 흐리게
-        var dimFrom = _p.AutoLoading ? (_p.ShowAutoplayToggle ? (q.Count > autoStart ? autoStart : int.MaxValue) : (q.Count > 1 ? _p.Index + 1 : int.MaxValue)) : int.MaxValue;
+        var dimFrom = !repeating && _p.AutoLoading ? (_p.ShowAutoplayToggle ? (q.Count > autoStart ? autoStart : int.MaxValue) : (q.Count > 1 ? _p.Index + 1 : int.MaxValue)) : int.MaxValue;
         void AddRows(int from, int to, Panel into)
         {
             for (var i = from; i < to; i++)
@@ -556,6 +573,15 @@ public sealed class PlayerView : Grid
                 // 지금 곡은 보이는 모습 그대로 (이어 준 영상으로 볼 땐 영상 제목 · 채널 · 썸네일)
                 var row = Row(i == _p.Index && _p.Current is { } cur ? cur : q[i]);
                 row.Divider = i < to - 1 && i != _p.Index && i + 1 != _p.Index;
+                if (animateRows && i >= first && i <= last)
+                {
+                    if (row.QueueIndex is int old && old != i)
+                    {
+                        Anim.SetTranslation(row, new Vector3(0, Math.Clamp(old - i, -2, 2) * 70, 0));
+                        Anim.Slide(row, Vector3.Zero, 320);
+                    }
+                    else if (row.QueueIndex == null && i < dimFrom) Anim.Appear(row, 0, 10);
+                }
                 row.QueueIndex = i;
                 row.SetCurrent(i == _p.Index);
                 var dim = i >= dimFrom ? 0.45f : 1f;
@@ -573,6 +599,14 @@ public sealed class PlayerView : Grid
         // 검색에서 튼 곡이 아니면: 알고리즘 칩이 맨 위, 목록은 하나로 (자동재생 토글 없음)
         _autoRow.Visibility = _p.ShowAutoplayToggle ? Visibility.Visible : Visibility.Collapsed;
         _queueHead.Margin = new Thickness(8, 12, 8, _p.ShowAutoplayToggle ? 8 : 20);
+        if (repeating)
+        {
+            _shownAutoplay = false;
+            var loop = new StackPanel { Spacing = 2 };
+            AddRows(0, _p.QueueEnd, loop);
+            _queue.Children.Add(loop);
+            return;
+        }
         if (!_p.ShowAutoplayToggle)
         {
             if (_p.AutoChips.Count > 0) _queue.Children.Add(BuildAutoChips());
@@ -747,8 +781,10 @@ public sealed class PlayerView : Grid
         Anim.SetTranslation(row, new Vector3(0, (float)dy, 0));
         var to = Math.Clamp(_dragFrom + (int)Math.Round(dy / _dragStep), 0, _dragSibs.Count - 1);
         if (to == _dragTo) return;
+        int old = _dragTo;
         _dragTo = to;
-        for (var i = 0; i < _dragSibs.Count; i++)
+        // Only rows crossed since the previous pointer update change position.
+        for (var i = Math.Min(old, to); i <= Math.Max(old, to); i++)
         {
             if (i == _dragFrom) continue;
             var shift = i > _dragFrom && i <= to ? -_dragStep : i < _dragFrom && i >= to ? _dragStep : 0;
@@ -766,7 +802,8 @@ public sealed class PlayerView : Grid
         _justDragged = true;
         if (g == 2)
         {
-            foreach (var s in _dragSibs) if (s != row) Anim.SetTranslation(s, Vector3.Zero);
+            for (int i = Math.Min(_dragFrom, _dragTo); i <= Math.Max(_dragFrom, _dragTo); ++i)
+                if (i != _dragFrom) Anim.SetTranslation(_dragSibs[i], Vector3.Zero);
             var from = row.QueueIndex;
             var to = _dragSibs[_dragTo].QueueIndex;
             // 목록을 다시 그리면 잡은 줄은 새 자리에 놓인다 → 지금 보이는 자리에서 그 자리로 미끄러져 내려앉게
@@ -786,24 +823,16 @@ public sealed class PlayerView : Grid
     {
         row.SwipeOut(dir);
         await Task.Delay(Anim.D(200));
-        // 아래 줄들은 빈자리로 올라오게 (목록을 다시 그린 뒤 원래 자리에서 출발)
-        var step = row.ActualHeight + ((row.Parent as StackPanel)?.Spacing ?? 0);
-        var below = _rows.SkipWhile(r => r != row).Skip(1).ToList();
         if (row.QueueIndex != index || _p.Queue.ElementAtOrDefault(index)?.VideoId != row.Track.VideoId)
         { row.SwipeReset(); return; }
         _p.RemoveFromQueue(index);
         row.SwipeReset();
-        foreach (var r in below)
-        {
-            Anim.SetTranslation(r, new Vector3(0, (float)step, 0));
-            Anim.TranslateTo(r, Vector3.Zero, 280);
-        }
     }
 
     /// <summary>다음 트랙 '저장' — 지금 목록(자동재생 구간 빼고)을 새 재생목록으로 또는 내 재생목록에</summary>
     private async void SaveQueue(FrameworkElement at)
     {
-        var ids = _p.Queue.Take(_p.ShowAutoplayToggle ? _p.AutoStart : _p.Queue.Count).Select(t => t.VideoId).Distinct().ToList();
+        var ids = _p.Queue.Take(_p.Repeat != RepeatMode.Off ? _p.QueueEnd : _p.ShowAutoplayToggle ? _p.AutoStart : _p.Queue.Count).Select(t => t.VideoId).Distinct().ToList();
         if (ids.Count == 0) return;
         if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
         List<(string Title, string PlaylistId, bool Contains)> lists;
@@ -889,6 +918,7 @@ public sealed class PlayerView : Grid
     private void ScrollToCurrent()
     {
         if (_p.Index < 0 || _p.Index >= _rows.Count) return;
+        _queueMotion.Stop();
         var row = _rows[_p.Index];
         DispatcherQueue.TryEnqueue(() =>
         {

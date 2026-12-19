@@ -5,6 +5,7 @@ namespace OneMusic.UI;
 /// <summary>재생 바 글자는 일반 목록과 같은 XAML TextBlock으로 그리고, 넘칠 때만 이동한다.</summary>
 public sealed class Marquee : Grid
 {
+    internal FrameClock Clock { get; init; } = RenderLoop.Main;
     private const double Speed = 38, Edge = 22;
     private const double HoldStart = 2200, HoldEnd = 1400, Fade = 280;
     private readonly TextBlock _label;
@@ -108,14 +109,14 @@ public sealed class Marquee : Grid
         _start = Anim.Now;
         _running = true;
         Draw(0, 1);
-        if (Anim.Enabled) RenderLoop.Rendering += OnFrame;
+        if (Anim.Enabled) Clock.Rendering += OnFrame;
     }
 
     private void Stop()
     {
         if (!_running) return;
         _running = false;
-        RenderLoop.Rendering -= OnFrame;
+        Clock.Rendering -= OnFrame;
     }
 
     private void Draw(double x, double alpha)

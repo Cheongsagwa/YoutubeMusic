@@ -39,7 +39,7 @@ internal static class Tween
     }
 
     /// <summary>0→1 진행을 ms 동안 흘린다 (같은 key 에 다시 걸면 앞의 것은 멈춘다)</summary>
-    public static void Run(object key, int ms, Func<double, double> ease, Action<double> frame, int delayMs = 0)
+    public static void Run(object key, int ms, Func<double, double> ease, Action<double> frame, int delayMs = 0, FrameClock? clock = null)
     {
         Stop(key);
         ms = Anim.D(ms);
@@ -53,8 +53,9 @@ internal static class Tween
             frame(ease(t));
             if (t >= 1) Stop(key);
         };
-        RenderLoop.Rendering += h;
-        Running[key] = () => RenderLoop.Rendering -= h;
+        clock ??= RenderLoop.Main;
+        clock.Rendering += h;
+        Running[key] = () => clock.Rendering -= h;
     }
 
     public static void Stop(object key)
@@ -66,6 +67,9 @@ internal static class Tween
 /// <summary>24×24 캔버스를 size 크기로 보여 주는 아이콘 바탕</summary>
 public abstract class BarIcon : Grid
 {
+    internal FrameClock Clock { get; init; } = RenderLoop.Main;
+    protected void RunIcon(object key, int ms, Func<double,double> ease, Action<double> frame, int delayMs = 0)
+        => Tween.Run(key, ms, ease, frame, delayMs, Clock);
     /// <summary>
     /// 재생 바 선 아이콘 굵기 — 정수 2. 곧은 변을 정수 좌표에 두면 정확히 두 픽셀에 맞아 번지지 않는다
     /// (1.7 굵기는 어디에 놓아도 두 픽셀에 반씩 걸쳐 흐릿했다)
@@ -162,7 +166,7 @@ public sealed class PlayPauseIcon : BarIcon
             Apply(to);
             return;
         }
-        Tween.Run(this, 380, Tween.Out, k =>
+        RunIcon(this, 380, Tween.Out, k =>
         {
             var cur = new Point[2][];
             for (var i = 0; i < 2; i++)
@@ -217,13 +221,13 @@ public sealed class SkipIcon : BarIcon
     public void Swap()
     {
         var dx = _next ? -7 : 7;
-        Tween.Run(this, 420, Tween.Out, k =>
+        RunIcon(this, 420, Tween.Out, k =>
         {
             _t.TranslateX = dx * (1 - k);
             _t.ScaleX = _t.ScaleY = 0.2 + 0.8 * k;
         });
         // 투명도는 60% 지점에서 다 나타난다 (keyframes 60% opacity 1)
-        Tween.Run(_tri, 420, t => Math.Min(1, t / 0.6), k => _tri.Opacity = k);
+        RunIcon(_tri, 420, t => Math.Min(1, t / 0.6), k => _tri.Opacity = k);
     }
 }
 
@@ -331,9 +335,9 @@ public sealed class ShuffleIcon : BarIcon
         Apply();
         // 셔플은 켜고 끄는 모드가 아니라 '한 번 섞기' 라서 섞는 동안만 밝게
         ActiveChanged?.Invoke(true);
-        Tween.Run(_ha, 700, Tween.InOut, k => { _ka = k; Apply(); });
-        Tween.Run(_hb, 700, Tween.InOut, k => { _kb = k; Apply(); }, 90);
-        Tween.Run(this, 900, t => t, k => { if (k >= 1) ActiveChanged?.Invoke(false); });
+        RunIcon(_ha, 700, Tween.InOut, k => { _ka = k; Apply(); });
+        RunIcon(_hb, 700, Tween.InOut, k => { _kb = k; Apply(); }, 90);
+        RunIcon(this, 900, t => t, k => { if (k >= 1) ActiveChanged?.Invoke(false); });
     }
 }
 
@@ -379,7 +383,7 @@ public sealed class RepeatIcon : BarIcon
     public void Spin()
     {
         var len = _loop.Length;
-        Tween.Run(this, 760, Tween.InOut, k => SetPos(Home + len * k));
+        RunIcon(this, 760, Tween.InOut, k => SetPos(Home + len * k));
     }
 
     /// <summary>한 곡 반복이면 가운데 '1' 이 튕기며 나타난다 (opacity 440 smooth · scale 440 spring)</summary>
@@ -395,8 +399,8 @@ public sealed class RepeatIcon : BarIcon
         }
         var from = _one.Opacity;
         var fromS = _oneT.ScaleX;
-        Tween.Run(_one, Anim.Medium, t => Curve(Anim.SmoothCurve, t), k => _one.Opacity = from + ((one ? 1 : 0) - from) * k);
-        Tween.Run(_oneT, Anim.Medium, t => Curve(Anim.Spring, t), k => _oneT.ScaleX = _oneT.ScaleY = fromS + ((one ? 1 : 0.4) - fromS) * k);
+        RunIcon(_one, Anim.Medium, t => Curve(Anim.SmoothCurve, t), k => _one.Opacity = from + ((one ? 1 : 0) - from) * k);
+        RunIcon(_oneT, Anim.Medium, t => Curve(Anim.Spring, t), k => _oneT.ScaleX = _oneT.ScaleY = fromS + ((one ? 1 : 0.4) - fromS) * k);
     }
 
     /// <summary>pear linear() 곡선 점들 사이를 이어 읽는다</summary>
@@ -412,7 +416,6 @@ public sealed class RepeatIcon : BarIcon
 public sealed class VolumeIcon : BarIcon
 {
     private readonly (Path P, double Len)[] _waves, _x;
-    private bool _muted;
 
     public VolumeIcon(double size, Color color) : base(size, color)
     {
@@ -440,7 +443,7 @@ public sealed class VolumeIcon : BarIcon
         // 물결: 스피커 쪽 (12.5,12) 을 중심으로 퍼지는 반지름 4 · 7.5 의 90° 원호 (길이 6.28 · 11.78), X 의 획은 5√2
         _waves = [(L("M15.33 9.17a4 4 0 0 1 0 5.66", 6.28), 6.28), (L("M17.8 6.7a7.5 7.5 0 0 1 0 10.6", 11.78), 11.78)];
         _x = [(L("M15.5 9.5l5 5", 7.07), 7.07), (L("M20.5 9.5l-5 5", 7.07), 7.07)];
-        Set(false, false);
+        SetLevel(1);
     }
 
     /// <summary>보이는 정도(0 = 지워짐, 1 = 다 그려짐)를 대시 위치로</summary>
@@ -452,24 +455,19 @@ public sealed class VolumeIcon : BarIcon
     }
 
     private int _level = -1;
-    internal void SetLevel(double value)
+    internal void SetLevel(double value, bool animate = false)
     {
-        int level = value <= 0 ? 0 : value < 0.5 ? 1 : 2;
+        int level = value <= 0.001 ? 0 : value < 0.5 ? 1 : 2;
         if (_level == level) return;
+        bool wasMuted = _level == 0;
         _level = level;
-        Set(value <= 0, false);
-        Show(_waves[1], value >= 0.5 ? 1 : 0);
-    }
-
-    public void Set(bool muted, bool animate = true)
-    {
-        if (muted == _muted && animate) return;
-        _muted = muted;
+        bool muted = level == 0;
         void Go((Path P, double Len) s, double to, int delay)
         {
-            if (!animate) { Show(s, to); return; }
+            if (!animate || !Anim.Enabled) { Tween.Stop(s.P); Show(s, to); return; }
             var from = 1 - s.P.StrokeDashOffset * StrokeW / s.Len;
-            Tween.Run(s.P, 320, Tween.Out, k => Show(s, from + (to - from) * k), delay);
+            if (Math.Abs(from - to) < 0.001) { Tween.Stop(s.P); Show(s, to); return; }
+            RunIcon(s.P, 240, Tween.Out, k => Show(s, from + (to - from) * k), delay);
         }
         if (muted)
         {
@@ -482,8 +480,8 @@ public sealed class VolumeIcon : BarIcon
         {
             Go(_x[0], 0, 0);
             Go(_x[1], 0, 0);
-            Go(_waves[0], 1, 140);
-            Go(_waves[1], 1, 200);
+            Go(_waves[0], 1, wasMuted ? 80 : 0);
+            Go(_waves[1], level == 2 ? 1 : 0, wasMuted ? 120 : 0);
         }
     }
 }

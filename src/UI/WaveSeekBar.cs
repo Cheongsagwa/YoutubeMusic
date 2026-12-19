@@ -14,6 +14,7 @@ namespace OneMusic.UI;
 /// </summary>
 public sealed class WaveSeekBar : Grid
 {
+    internal FrameClock Clock { get; init; } = RenderLoop.Main;
     private const float LineWidth = 4;
     private const float WaveHeight = 13;
     private const float KnobRadius = 9;
@@ -22,6 +23,12 @@ public sealed class WaveSeekBar : Grid
     private const float Rise = 0.45f, Fall = 1.1f;
 
     private readonly CanvasControl _canvas = new();
+    private CanvasRenderTarget? _waveStrip;
+    private void ReleaseStrip()
+    {
+        _waveStrip?.Dispose();
+        _waveStrip = null;
+    }
     private CanvasRadialGradientBrush? _knob;
     private float _knobDpi;
     private CanvasRadialGradientBrush? _oldKnob;
@@ -35,7 +42,15 @@ public sealed class WaveSeekBar : Grid
         if (_active == active) return;
         _active = active;
         if (active && IsLoaded) { _position = -1; StartRendering(); }
-        else { StopRendering(); RenderLoop.Unwatch(_idle); EndFade(); }
+        else
+        {
+            if (_dragging) { _dragging = false; ReleasePointerCaptures(); }
+            _zoom = _velocity = 0;
+            StopRendering();
+            Clock.Unwatch(_idle);
+            EndFade();
+            ReleaseStrip();
+        }
     }
 
     private void EndFade()
@@ -75,21 +90,22 @@ public sealed class WaveSeekBar : Grid
         Height = 44;
         Background = new SolidColorBrush(Colors.Transparent);
         _canvas.Draw += OnDraw;
-        _canvas.CreateResources += (_, _) => ResetKnob();
+        _canvas.CreateResources += (_, _) => { ResetKnob(); ReleaseStrip(); };
         Children.Add(_canvas);
         Loaded += (_, _) => StartRendering();
         Unloaded += (_, _) =>
         {
             StopRendering();
-            RenderLoop.Unwatch(_idle);
+            Clock.Unwatch(_idle);
             ResetKnob();
+            ReleaseStrip();
             _canvas.RemoveFromVisualTree();
         };
         PointerPressed += (_, e) =>
         {
+            if (!_active || !CapturePointer(e.Pointer)) return;
             _dragging = true;
             StartRendering();
-            CapturePointer(e.Pointer);
             _dragFraction = Fraction(e.GetCurrentPoint(this).Position.X);
             _canvas.Invalidate();
         };
@@ -107,7 +123,7 @@ public sealed class WaveSeekBar : Grid
             _dragFraction = Fraction(x);
             _canvas.Invalidate();
         };
-        PointerExited += (_, _) => { if (!_dragging) Tip.Hide(); };
+        PointerExited += (_, _) => { if (HoverTip && !_dragging) Tip.Hide(); };
         PointerReleased += (_, e) =>
         {
             if (!_dragging) return;
@@ -118,7 +134,7 @@ public sealed class WaveSeekBar : Grid
             Seek?.Invoke(_dragFraction);
             if (HoverTip) Tip.Hide();
         };
-        PointerCaptureLost += (_, _) => { _dragging = false; Tip.Hide(); };
+        PointerCaptureLost += (_, _) => { _dragging = false; if (HoverTip) Tip.Hide(); };
         // 넘기기만 하고 재생 화면은 열지 않게 (바를 누르면 재생 화면이 열린다)
         Tapped += (_, e) => e.Handled = true;
         ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
@@ -181,7 +197,15 @@ public sealed class WaveSeekBar : Grid
     private double Fraction(double x) => TrackWidth <= 0 ? 0 : Math.Clamp((x - PadX) / TrackWidth, 0, 1);
 
     private DispatcherQueueTimer? _idle;
-    private double _idleProgress = -1;
+    private double _idleProgress = -1, _idleBuffered = -1;
+    private bool IdleChanged()
+    {
+        double p = Progress(), b = Buffered();
+        if (Math.Abs(p - _idleProgress) < 1e-6 && Math.Abs(b - _idleBuffered) < 1e-6) return false;
+        _idleProgress = p;
+        _idleBuffered = b;
+        return true;
+    }
 
     /// <summary>
     /// 멈춰서 파도가 다 가라앉으면 프레임 구독을 끊고 0.25초마다 위치만 다시 그린다
@@ -197,30 +221,27 @@ public sealed class WaveSeekBar : Grid
             _idle.Tick += (_, _) =>
             {
                 if ((IsPlaying() && Anim.Enabled) || _dragging) { StartRendering(); return; }
-                var p = Progress();
-                if (Math.Abs(p - _idleProgress) < 1e-6) return;
-                _idleProgress = p;
-                _canvas.Invalidate();
+                if (IdleChanged()) _canvas.Invalidate();
             };
         }
-        _idleProgress = Progress();
-        RenderLoop.Watch(_idle);
+        IdleChanged();
+        Clock.Watch(_idle);
     }
 
     private void StartRendering()
     {
-        RenderLoop.Unwatch(_idle);
+        Clock.Unwatch(_idle);
         if (!_active || _rendering) return;
         _rendering = true;
         _lastTicks = 0;
-        RenderLoop.Rendering += OnFrame;
+        Clock.Rendering += OnFrame;
     }
 
     private void StopRendering()
     {
         if (!_rendering) return;
         _rendering = false;
-        RenderLoop.Rendering -= OnFrame;
+        Clock.Rendering -= OnFrame;
     }
 
     private void OnFrame(object? sender, object e)
@@ -250,6 +271,7 @@ public sealed class WaveSeekBar : Grid
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
+        if (!_active) return;
         var ds = args.DrawingSession;
         var width = TrackWidth;
         if (width <= 0) return;
@@ -263,40 +285,93 @@ public sealed class WaveSeekBar : Grid
         var half = LineWidth / 2;
 
         if (rise > 0 && end > 4)
+            DrawWaves(ds, width, px, baseY, end, rise, mix);
+
+        DrawTrack(sender, ds, width, px, baseY, end, half, mix);
+    }
+
+    // Composite at twice the vertical resolution before resolving the saturated overlaps.
+    // Only the narrow wave strip needs extra pixels. Keep its origin on a device pixel.
+    internal void DrawWaves(CanvasDrawingSession output, float width, float px, float baseY,
+        float end, float rise, float mix)
+    {
+        float scale = output.Dpi / 96f;
+        const float maxHeight = WaveHeight * (1 + 0.48f * 1.1f) + 2;
+        float top = MathF.Floor((baseY - maxHeight) * scale) / scale;
+        float height = MathF.Ceiling((baseY - top + 1) * scale) / scale;
+        // Grow by blocks when the window is resized, not one texture per pixel.
+        float visible = MathF.Ceiling((px + end + 1) * scale) / scale;
+        float span = MathF.Ceiling((px + width + 1) * scale / 64) * 64 / scale;
+        if (_waveStrip == null || _waveStrip.Dpi != output.Dpi ||
+            _waveStrip.Size.Width + 0.01 < span || _waveStrip.Size.Height + 0.01 < height * 2)
         {
-            var blend = ds.Blend;
-            var fade = MathF.Min(EdgeFade, end / 2);
-            int samples = (int)MathF.Ceiling(end / 4);
-            // Batch vertices across the WinRT boundary. Pad the last block at the closing vertex.
-            int count = (samples + 32) & ~31;
-            if (_points.Length < count || _points.Length > count + 32) _points = new Vector2[count];
-            _points[0] = new Vector2(px, baseY);
-            Array.Fill(_points, _points[0], samples + 1, _points.Length - samples - 1);
-            float zoom = Math.Max(0, _zoom);
-            for (int i = 0; i < 3; i++)
-            {
-                for (int k = 1; k <= samples; k++)
-                {
-                    float x = Math.Min(k * 4f, end);
-                    float edge = Smooth(Math.Clamp(Math.Min(x, end - x) / fade, 0, 1));
-                    float distance = (end - x) / 70;
-                    float lens = zoom == 0 ? 1 : 1 + 0.48f * zoom * MathF.Exp(-distance * distance);
-                    float y = rise * edge * WaveProfile.Height(x, _phase, i, half, WaveHeight * lens);
-                    _points[k] = new Vector2(px + x, baseY - y);
-                }
-                using var path = CanvasGeometry.CreatePolygon(ds, _points);
-                if (i == 1) ds.Blend = CanvasBlend.Add;
-                var shade = _shades[i];
-                if (_oldShades != null)
-                {
-                    var alpha = shade.A;
-                    shade = AlbumColor.Mix(_oldShades[i], shade, mix);
-                    shade.A = alpha;
-                }
-                ds.FillGeometry(path, shade);
-            }
-            ds.Blend = blend;
+            ReleaseStrip();
+            _waveStrip = new CanvasRenderTarget(output.Device, span, 2 * height, output.Dpi);
         }
+        using (var layer = _waveStrip.CreateDrawingSession())
+        {
+            layer.Clear(Colors.Transparent);
+            layer.Transform = Matrix3x2.CreateScale(1, 2);
+            FillWaves(layer, px, baseY - top, end, rise, mix);
+        }
+        output.DrawImage(_waveStrip, new Rect(0, top, visible, height),
+            new Rect(0, 0, visible, 2 * height), 1, CanvasImageInterpolation.Linear);
+    }
+
+    private void FillWaves(CanvasDrawingSession ds, float px, float baseY, float end, float rise, float mix)
+    {
+        const float half = LineWidth / 2;
+        ds.Antialiasing = CanvasAntialiasing.Antialiased;
+        var blend = ds.Blend;
+        var fade = MathF.Min(EdgeFade, end / 2);
+        int samples = (int)MathF.Ceiling(end / 2);
+        // Batch vertices across the WinRT boundary. Pad the last block at the closing vertex.
+        int count = (samples + 32) & ~31;
+        if (_points.Length < count || _points.Length > count + 32) _points = new Vector2[count];
+        _points[0] = new Vector2(px, baseY);
+        Array.Fill(_points, _points[0], samples + 1, _points.Length - samples - 1);
+        float zoom = Math.Max(0, _zoom);
+        for (int i = 0; i < 3; i++)
+        {
+            // Uniform interior samples can be reconstructed from their four neighbours.
+            // Evaluate the fading ends and drag lens directly, including the fractional end.
+            bool interpolate = zoom == 0 && samples >= 64;
+            for (int k = 1; k <= samples; k++)
+            {
+                if (interpolate && (k & 1) != 0 && k > 24 && k < samples - 24) continue;
+                float x = Math.Min(k * 2f, end);
+                float edge = Smooth(Math.Clamp(Math.Min(x, end - x) / fade, 0, 1));
+                float distance = (end - x) / 70;
+                float lens = zoom == 0 ? 1 : 1 + 0.48f * zoom * MathF.Exp(-distance * distance);
+                float y = rise * edge * WaveProfile.Height(x, _phase, i, half, WaveHeight * lens);
+                _points[k] = new Vector2(px + x, baseY - y);
+            }
+            if (interpolate)
+            {
+                for (int k = 25; k < samples - 24; k += 2)
+                {
+                    float y = (9 * (_points[k-1].Y + _points[k+1].Y)
+                        - _points[k-3].Y - _points[k+3].Y) / 16;
+                    _points[k] = new Vector2(px + 2 * k, y);
+                }
+            }
+            using var path = CanvasGeometry.CreatePolygon(ds, _points);
+            if (i == 1) ds.Blend = CanvasBlend.Add;
+            var shade = _shades[i];
+            if (_oldShades != null)
+            {
+                var alpha = shade.A;
+                shade = AlbumColor.Mix(_oldShades[i], shade, mix);
+                shade.A = alpha;
+            }
+            ds.FillGeometry(path, shade);
+        }
+        ds.Blend = blend;
+    }
+
+    private void DrawTrack(CanvasControl sender, CanvasDrawingSession ds, float width,
+        float px, float baseY, float end, float half, float mix)
+    {
 
         // ② 직선 — 재생한 쪽은 앨범 색, 남은 쪽은 흐린 흰색
         var style = _stroke;

@@ -264,7 +264,7 @@ public sealed class OneMenu
     {
         var v = Anim.V(_box);
         var move = v.Compositor.CreateVector3KeyFrameAnimation();
-        move.InsertKeyFrame(1, new Vector3(to, 0), Anim.PopupEase(v.Compositor));
+        move.InsertKeyFrame(1, new Vector3(to, 0), _closing ? Anim.ExitEase(v.Compositor) : Anim.PopupEase(v.Compositor));
         move.Duration = TimeSpan.FromMilliseconds(duration);
         v.StartAnimation("Translation", move);
     }
@@ -291,11 +291,11 @@ public sealed class OneMenu
         MoveMenu(Vector2.Zero, duration);
         Anim.RevealPill(v, bounds, anchor, 2 * (float)Theme.RadiusCard, duration);
         Anim.PopupFade(v, 1, 80);
-        Anim.PopupFade(body, 1, 150, 150);
-        await Task.Delay(180);
+        Anim.PopupFade(body, 1, 180, 65);
+        await Task.Delay(110);
         if (generation != _generation || _closing) return;
         _items.IsHitTestVisible = true;
-        await Task.Delay(duration - 180);
+        await Task.Delay(duration - 110);
         if (generation != _generation || _closing) return;
         v.Clip = null;
         _shadow!.Visibility = Visibility.Visible;

@@ -238,16 +238,16 @@ public sealed class Equalizer : StackPanel
         if (_running) return;
         _running = true;
         _last = 0;
-        RenderLoop.Unwatch(_idle);
-        RenderLoop.Rendering += OnFrame;
+        RenderLoop.Main.Unwatch(_idle);
+        RenderLoop.Main.Rendering += OnFrame;
     }
 
     public void Stop()
     {
-        RenderLoop.Unwatch(_idle);
+        RenderLoop.Main.Unwatch(_idle);
         if (!_running) return;
         _running = false;
-        RenderLoop.Rendering -= OnFrame;
+        RenderLoop.Main.Rendering -= OnFrame;
     }
 
     /// <summary>
@@ -259,7 +259,7 @@ public sealed class Equalizer : StackPanel
         if (_running)
         {
             _running = false;
-            RenderLoop.Rendering -= OnFrame;
+            RenderLoop.Main.Rendering -= OnFrame;
         }
         if (_idle == null)
         {
@@ -270,7 +270,7 @@ public sealed class Equalizer : StackPanel
                 if (IsLoaded && Shown() && (PlayerService.Instance.IsPlaying || _amp > 0)) Start();
             };
         }
-        RenderLoop.Watch(_idle);
+        RenderLoop.Main.Watch(_idle);
     }
 
     private bool Shown()
@@ -411,6 +411,9 @@ public static class Toast
 {
     private static long _volumeUntil;
     private static Border? _volumeBox;
+    // Keep stacking motion separate from the toast's entrance and dismissal.
+    private static Grid? _volumeHost;
+    private static float _lift;
     private static TextBlock? _percent;
     private static VolumeIcon? _speaker;
     private static bool _noticeActive;
@@ -461,16 +464,22 @@ public static class Toast
             Margin = new Thickness(12, 0, 12, Theme.BarHeight + Theme.FloatGap * 2 + 12),
             IsHitTestVisible = false,
         };
-        _box.SizeChanged += (sender, e) => ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
+        _box.SizeChanged += (sender, e) =>
+        {
+            ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
+            PositionVolume(false);
+        };
         Anim.V(_box).Opacity = 0;
         root.Children.Add(_box);
-        _speaker = new VolumeIcon(20, Colors.White);
+        _speaker = new VolumeIcon(20, Colors.White) { VerticalAlignment = VerticalAlignment.Center };
         _percent = Theme.Text("100%", 14, FontWeights.SemiBold, Colors.White);
+        // Center the digits between cap height and baseline, excluding line spacing.
+        _percent.TextLineBounds = TextLineBounds.Tight;
         _percent.VerticalAlignment = VerticalAlignment.Center;
         _percent.TextAlignment = TextAlignment.Center;
         _percent.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         _percent.MinWidth = Math.Ceiling(_percent.DesiredSize.Width) + 4;
-        var volume = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var volume = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         volume.Children.Add(_speaker);
         volume.Children.Add(_percent);
         _volumeBox = new Border
@@ -482,7 +491,9 @@ public static class Toast
         };
         _volumeBox.SizeChanged += (sender, e) => ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height / 2);
         Anim.V(_volumeBox).Opacity = 0;
-        root.Children.Add(_volumeBox);
+        _volumeHost = new Grid { IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Bottom };
+        _volumeHost.Children.Add(_volumeBox);
+        root.Children.Add(_volumeHost);
     }
 
     public static void Show(string message) => Show(message, null);
@@ -496,10 +507,9 @@ public static class Toast
         bool repeat = _volumeUntil != 0;
         _volumeUntil = Anim.Now + 2600;
         if (repeat) return;
-        _volumeBox.Margin = _box.Margin;
+        PositionVolume(true);
         Reveal(_volumeBox);
-        if (_noticeActive) LiftVolume();
-        if (Anim.Enabled) await Task.Delay(580);
+        if (Anim.Enabled) await Task.Delay(420);
         Anim.V(_volumeBox).Clip = null;
         while (_volumeUntil > Anim.Now)
             await Task.Delay((int)Math.Max(1, _volumeUntil - Anim.Now));
@@ -507,11 +517,15 @@ public static class Toast
         Dismiss(_volumeBox);
     }
 
-    private static void LiftVolume()
+    private static void PositionVolume(bool initial)
     {
-        if (_volumeUntil == 0 || _volumeBox == null || _box == null) return;
-        var bottom = _box.Margin.Bottom;
-        _volumeBox.Margin = new Thickness(12, 0, 12, bottom + Math.Max(46, _box.DesiredSize.Height - bottom) + 8);
+        if (_volumeUntil == 0 || _volumeHost == null || _box == null) return;
+        float next = _noticeActive ? (float)Math.Max(46, _box.DesiredSize.Height - _box.Margin.Bottom) + 8 : 0;
+        if (!initial && next == _lift) return;
+        _lift = next;
+        var target = new Vector3(0, -next, 0);
+        if (initial || !Anim.Enabled) Anim.SetTranslation(_volumeHost, target);
+        else Anim.Slide(_volumeHost, target, 290);
     }
 
     public static async void Show(string message, Action? restore)
@@ -525,8 +539,8 @@ public static class Toast
         _box.IsHitTestVisible = false;
         _text.Text = message;
         Reveal(_box);
-        LiftVolume();
-        if (Anim.Enabled) await Task.Delay(580);
+        PositionVolume(false);
+        if (Anim.Enabled) await Task.Delay(420);
         if (g != _gen) return;
         Anim.V(_box).Clip = null;
         _box.IsHitTestVisible = restore != null;
@@ -554,27 +568,30 @@ public static class Toast
         float w = (float)(box.DesiredSize.Width - box.Margin.Left - box.Margin.Right);
         if (h <= 0 || w <= h) return;
         var c = v.Compositor;
-        var ease = Anim.PopupEase(c);
         Anim.RevealPill(v, new Vector2(w, h), new Vector2(w / 2, h / 2), h, 420);
         var move = c.CreateVector3KeyFrameAnimation();
         move.Duration = TimeSpan.FromMilliseconds(420);
         move.InsertKeyFrame(0, new Vector3(0, 26, 0));
-        move.InsertKeyFrame(0.32f, new Vector3(0, -22, 0), Anim.Smooth(c));
-        move.InsertKeyFrame(1, Vector3.Zero, ease);
+        move.InsertKeyFrame(0.46f, new Vector3(0, -2.5f, 0), Anim.PopupEase(c));
+        move.InsertKeyFrame(1, Vector3.Zero, Anim.Smooth(c));
         v.StartAnimation("Translation", move);
         v.Opacity = body.Opacity = 0;
         Anim.PopupFade(v, 1, 100);
-        Anim.PopupFade(body, 1, 180, 400);
+        Anim.PopupFade(body, 1, 200, 90);
     }
 
     private static void Dismiss(Border box)
     {
-        if (box == _box) _noticeActive = false;
+        if (box == _box)
+        {
+            _noticeActive = false;
+            PositionVolume(false);
+        }
         box.IsHitTestVisible = false;
         var v = Anim.V(box);
         if (!Anim.Enabled) { v.Opacity = 0; return; }
         var move = v.Compositor.CreateVector3KeyFrameAnimation();
-        move.InsertKeyFrame(1, new Vector3(0, 18, 0), Anim.Smooth(v.Compositor));
+        move.InsertKeyFrame(1, new Vector3(0, 14, 0), Anim.ExitEase(v.Compositor));
         move.Duration = TimeSpan.FromMilliseconds(170);
         v.StartAnimation("Translation", move);
         Anim.PopupFade(v, 0, 170);

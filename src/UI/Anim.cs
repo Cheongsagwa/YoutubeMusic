@@ -12,7 +12,7 @@ public static class Anim
     {
         var c = v.Compositor;
         var fade = c.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(1, target, Smooth(c));
+        fade.InsertKeyFrame(1, target, target == 0 ? ExitEase(c) : PopupEase(c));
         fade.Duration = TimeSpan.FromMilliseconds(ms);
         fade.DelayTime = TimeSpan.FromMilliseconds(delay);
         v.StartAnimation("Opacity", fade);
@@ -29,7 +29,7 @@ public static class Anim
         pill.Size = bounds;
         var size = c.CreateVector2KeyFrameAnimation();
         var offset = c.CreateVector2KeyFrameAnimation();
-        var ease = PopupEase(c);
+        var ease = closing ? ExitEase(c) : PopupEase(c);
         void Frame(float t, Vector2 extent, Vector2 origin)
         {
             if (closing) t = 1 - t;
@@ -37,12 +37,7 @@ public static class Anim
             offset.InsertKeyFrame(t, origin, ease);
         }
         Frame(0, new Vector2(d), start);
-        if (bounds.Y > d)
-        {
-            // 메뉴는 버튼에 가까운 쪽에서 먼저 가로로, 이어서 목록 방향으로 열린다.
-            Frame(0.44f, new Vector2(bounds.X, d), new Vector2(0, start.Y));
-        }
-        else Frame(0.18f, new Vector2(d), start);
+        // Interpolate both axes together so the clip never stalls halfway.
         Frame(1, bounds, Vector2.Zero);
         size.Duration = offset.Duration = TimeSpan.FromMilliseconds(ms);
         pill.StartAnimation("Size", size);
@@ -53,8 +48,8 @@ public static class Anim
     // ── iOS 스프링 곡선 (UISpringTimingParameters · SwiftUI .smooth / .spring / .bouncy) ──
     // 감쇠 진동 식을 그대로 풀어 키프레임으로 꽂는다. 정지 상태에서 출발해 처음엔 살짝 늦게 붙고, 길고 부드럽게 내려앉는다
     // (예전 pear CSS linear() 곡선은 출발이 급하고 꼬리가 짧아 웹 느낌이었다)
-    /// <summary>기본 — 감쇠비 0.86, 아주 살짝(0.5%) 넘쳤다 돌아온다 (iOS 기본 스프링)</summary>
-    public static readonly float[] Ease = Sample(0.86);
+    /// <summary>기본 — 감쇠비 0.80, 살짝(1.5%) 넘쳤다 돌아온다 (iOS 기본 스프링)</summary>
+    public static readonly float[] Ease = Sample(0.80);
     /// <summary>넘치지 않는 감속 — 임계 감쇠 (SwiftUI .smooth)</summary>
     public static readonly float[] SmoothCurve = Sample(1);
     /// <summary>눌렀다 뗄 때 튕기는 곡선 — 감쇠비 0.72, 4% 쯤 넘친다 (SwiftUI .bouncy 보다 얌전하게)</summary>
@@ -70,7 +65,7 @@ public static class Anim
         if (t >= 1) return 1;
         if (zeta >= 1)
         {
-            const double w = 8.4; // (1 + w) e^-w ≈ 0.002
+            const double w = 9.6; // (1 + w) e^-w < 0.001
             return 1 - (1 + w * t) * Math.Exp(-w * t);
         }
         var wn = 6.2 / zeta; // e^-6.2 ≈ 0.002
@@ -82,7 +77,7 @@ public static class Anim
         Enumerable.Range(0, n + 1).Select(i => (float)SpringAt(zeta, i / (double)n)).ToArray();
 
     public const int Fast = 220, Medium = 440, Morph = 560;
-    public const float PressedScale = 0.9f;
+    public const float PressedScale = 0.94f;
 
     /// <summary>
     /// 윈도우 설정 '애니메이션 효과' 를 끈 사람에겐 움직임을 거의 바로 끝낸다 (pear: prefers-reduced-motion → 1ms)
@@ -100,9 +95,11 @@ public static class Anim
     public static long Now => Clock.ElapsedMilliseconds;
     public static int D(int ms) => Enabled ? ms : 1;
 
-    private static CompositionEasingFunction? _smooth, _linear, _popup;
+    private static CompositionEasingFunction? _smooth, _linear, _popup, _exit;
     internal static CompositionEasingFunction PopupEase(Compositor c) =>
-        _popup ??= c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.35f, 1));
+        _popup ??= c.CreateCubicBezierEasingFunction(new Vector2(0.18f, 0.82f), new Vector2(0.24f, 1));
+    internal static CompositionEasingFunction ExitEase(Compositor c) =>
+        _exit ??= c.CreateCubicBezierEasingFunction(new Vector2(0.38f, 0), new Vector2(0.8f, 0.34f));
     public static CompositionEasingFunction Smooth(Compositor c) =>
         _smooth ??= c.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
     private static CompositionEasingFunction Linear(Compositor c) => _linear ??= c.CreateLinearEasingFunction();
@@ -369,26 +366,34 @@ public static class Anim
         return el;
     }
 
-    /// <summary>누르면 0.9 로 줄었다가 놓으면 스프링으로 (pear: --oneui-pressed-scale 0.9)</summary>
-    public static void Pressable(UIElement el, float pressed = PressedScale)
+    // Cap the travel on wide buttons, keeping small icon buttons tactile.
+    internal static float PressDepth(float width, float requested) =>
+        Math.Max(requested, 1 - 5f / Math.Max(1, width));
+    public static void Pressable(UIElement el, float pressed = PressedScale, UIElement? hitArea = null)
     {
+        var target = hitArea ?? el;
         bool down = false;
         void Release()
         {
             if (!down) return;
             down = false;
-            Scale(el, 1);
+            var v = V(el);
+            v.StartAnimation("Scale", Vec(v.Compositor, Vector3.One, Spring, 350, 0));
         }
-        el.PointerPressed += (_, _) =>
+        target.PointerPressed += (_, _) =>
         {
             if (down || !Enabled) return;
             down = true;
-            Scale(el, pressed);
+            var v = V(el);
+            Center(el, v);
+            float depth = PressDepth(el.ActualSize.X, pressed);
+            v.StartAnimation("Scale", Vec(v.Compositor, new Vector3(depth, depth, 1), SmoothCurve, 140, 0));
         };
-        el.PointerReleased += (_, _) => Release();
-        el.PointerCanceled += (_, _) => Release();
-        el.PointerCaptureLost += (_, _) => Release();
-        el.PointerExited += (_, _) => Release();
+        if (el is FrameworkElement fe) fe.Unloaded += (_, _) => Release();
+        target.PointerReleased += (_, _) => Release();
+        target.PointerCanceled += (_, _) => Release();
+        target.PointerCaptureLost += (_, _) => Release();
+        target.PointerExited += (_, _) => Release();
     }
 }
 
@@ -418,7 +423,7 @@ public class IconButton : Grid
             e.Handled = true;
             Click?.Invoke();
         };
-        Anim.Pressable(_content);
+        Anim.Pressable(_content, hitArea: this);
     }
 
     public UIElement? Content

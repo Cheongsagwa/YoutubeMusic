@@ -12,7 +12,18 @@ public sealed class FloatingBar : Grid
 {
     private readonly PlayerService _p = PlayerService.Instance;
     private readonly WaveSeekBar _wave = new();
-    private readonly TextBlock _time = Theme.Text("0:00 / 0:00", 15, FontWeights.SemiBold, Theme.Secondary);
+    private readonly TextBlock _time = CreateTimeLabel();
+
+    internal static TextBlock CreateTimeLabel()
+    {
+        var label = Theme.Text("0:00 / 0:00", 15, FontWeights.SemiBold, Theme.Secondary);
+        label.TextLineBounds = TextLineBounds.Tight;
+        label.MinWidth = 108;
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(label, FontNumeralAlignment.Tabular);
+        label.TextTrimming = TextTrimming.None;
+        return label;
+    }
+
     private readonly ArtView _art = new(12, 104) { Width = 52, Height = 52, PreserveAspect = true, VerticalAlignment = VerticalAlignment.Center };
     private double _imageAspect = 1;
     private double _displayAspect = 1;
@@ -167,7 +178,7 @@ public sealed class FloatingBar : Grid
         var nextIcon = new SkipIcon(true, 24, Colors.White);
         var next = new IconButton(44) { Content = nextIcon };
         next.Click += () => { nextIcon.Swap(); _ = _p.Next(); };
-        _time.Width = 108;
+        _time.SizeChanged += (_, _) => Fit(false);
         _time.Margin = new Thickness(12, 0, 0, 0);
         _time.VerticalAlignment = VerticalAlignment.Center;
         left.Children.Add(prev);
@@ -216,6 +227,7 @@ public sealed class FloatingBar : Grid
         _volSlider.VerticalAlignment = VerticalAlignment.Center;
         _volSlider.Value = _p.Volume;
         _volSlider.ValueChanged += v => _p.Volume = v;
+        _volSlider.DragEnded += () => { if (!_volHover) SetVolumeOpen(false); };
         _volumeIcon.Children.Add(_vol);
         _volume.Content = _volumeIcon;
         _volume.Click += () => _p.Muted = !_p.Muted;
@@ -299,7 +311,8 @@ public sealed class FloatingBar : Grid
         _tick = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _tick.Interval = TimeSpan.FromMilliseconds(150);
         _tick.Tick += (_, _) => Tick();
-        _tick.Start();
+        Loaded += (_, _) => { if (_active) RenderLoop.Main.Watch(_tick); };
+        Unloaded += (_, _) => RenderLoop.Main.Unwatch(_tick);
     }
 
     internal void SetActive(bool active)
@@ -314,11 +327,11 @@ public sealed class FloatingBar : Grid
         {
             _art.Show(_p.Current?.Thumb);
             Tick();
-            _tick.Start();
+            if (IsLoaded) RenderLoop.Main.Watch(_tick);
         }
         else
         {
-            _tick.Stop();
+            RenderLoop.Main.Unwatch(_tick);
             _art.Settle();
             HideVolume();
         }
@@ -380,12 +393,16 @@ public sealed class FloatingBar : Grid
         _pp.Set(playing, _active && Anim.Enabled);
     }
 
+    private bool? _lastMuted;
     private void OnVolume()
     {
         var muted = _p.Muted;
-        _vol.Set(muted);
-        // 꺼짐 · 음소거는 회색(흐리게), 켜짐은 흰색
-        Anim.Opacity(_volumeIcon, muted ? 0.55f : 1f, 240);
+        _vol.SetLevel(muted ? 0 : _p.Volume, _active && IsLoaded);
+        if (_lastMuted != muted)
+        {
+            _lastMuted = muted;
+            Anim.Opacity(_volumeIcon, muted ? 0.55f : 1f, 240);
+        }
         if (!_volSlider.Dragging) _volSlider.Value = _p.Volume;
     }
 
@@ -399,8 +416,25 @@ public sealed class FloatingBar : Grid
         _lastRepeat = mode;
     }
 
+    private bool _volumeClosing;
+    private int _volumeMotion;
+    private async void DismissVolume()
+    {
+        if (_volumeFlyout.Visibility != Visibility.Visible) return;
+        if (!Anim.Enabled) { HideVolume(); return; }
+        _volumeClosing = true;
+        int generation = ++_volumeMotion;
+        var v = Anim.V(_volumeFlyout);
+        Anim.PopupFade(v, 0, 140);
+        Anim.Slide(_volumeFlyout, new Vector3(0, 5, 0), 160);
+        await Task.Delay(150);
+        if (generation == _volumeMotion && !_volHover && !_volSlider.Dragging) HideVolume();
+    }
+
     internal void HideVolume()
     {
+        ++_volumeMotion;
+        _volumeClosing = false;
         _volHover = false;
         _volCloseTimer?.Stop();
         _volumeFlyout.Visibility = Visibility.Collapsed;
@@ -414,11 +448,20 @@ public sealed class FloatingBar : Grid
             _volCloseTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             _volCloseTimer.Interval = TimeSpan.FromMilliseconds(260);
             _volCloseTimer.IsRepeating = false;
-            _volCloseTimer.Tick += (_, _) => { if (!_volHover && !_volSlider.Dragging) HideVolume(); };
+            _volCloseTimer.Tick += (_, _) => { if (!_volHover && !_volSlider.Dragging) DismissVolume(); };
         }
         _volCloseTimer.Stop();
         if (!open) { _volCloseTimer.Start(); return; }
-        if (_volumeFlyout.Visibility == Visibility.Visible || App.MainWin?.Root is not { } root) return;
+        ++_volumeMotion;
+        if (_volumeFlyout.Visibility == Visibility.Visible)
+        {
+            if (!_volumeClosing) return;
+            _volumeClosing = false;
+            Anim.Opacity(_volumeFlyout, 1, 160);
+            Anim.Slide(_volumeFlyout, Vector3.Zero, 200);
+            return;
+        }
+        if (App.MainWin?.Root is not { } root) return;
         if (_volumeFlyout.Parent == null) root.Children.Add(_volumeFlyout);
         var p = _volume.TransformToVisual(root).TransformPoint(new Point(18,0));
         _volumeFlyout.Margin = new Thickness(Math.Clamp(p.X - 68, 8, Math.Max(8, root.ActualWidth - 144)), Math.Max(0, p.Y - 53), 0, 0);
@@ -441,7 +484,11 @@ public sealed class FloatingBar : Grid
         Storyboard.SetTarget(a, el);
         Storyboard.SetTargetProperty(a, "Width");
         sb.Children.Add(a);
-        var o = new DoubleAnimation { To = opacity, Duration = TimeSpan.FromMilliseconds(260) };
+        var o = new DoubleAnimation
+        {
+            To = opacity, Duration = TimeSpan.FromMilliseconds(260),
+            EasingFunction = new CubicEase { EasingMode = opacity > 0 ? EasingMode.EaseOut : EasingMode.EaseIn },
+        };
         Storyboard.SetTarget(o, el);
         Storyboard.SetTargetProperty(o, "Opacity");
         sb.Children.Add(o);
@@ -450,7 +497,10 @@ public sealed class FloatingBar : Grid
 
     private void Tick()
     {
-        var time = $"{Fmt.Time(_p.Position)} / {Fmt.Time(_p.Duration)}";
+        var duration = _p.Duration;
+        var position = _p.Position;
+        var at = _wave.DragFraction is { } f ? duration * f : position;
+        var time = $"{Fmt.Time(at)} / {Fmt.Time(duration)}";
         if (time != _time.Text) _time.Text = time;
         // 불러오는 중이면 재생 아이콘 대신 로딩 (0.3초 넘게 걸릴 때만 — 바로 열리는 곡은 깜빡이지 않게)
         var busy = _p.Current != null && _p.IsBuffering;
@@ -471,7 +521,8 @@ public sealed class FloatingBar : Grid
         // 가사 한 줄
         var lines = LyricsState.Instance.Lines;
         // 시간 정보가 있는 가사일 때만 (pear: 없으면 아무것도 띄우지 않는다), 첫 줄이 나오기 전(전주)에도 비워 두지 않고 접는다
-        var has = lines != null && lines.Count > 0 && LyricsState.Instance.Synced && LyricsState.Instance.IndexAt(_p.Position + 0.15) >= 0;
+        int idx = lines is { Count: > 0 } && LyricsState.Instance.Synced ? LyricsState.Instance.IndexAt(position + 0.15) : -1;
+        bool has = idx >= 0;
         if (has != _lyricOpen)
         {
             _lyricOpen = has;
@@ -480,8 +531,7 @@ public sealed class FloatingBar : Grid
         }
         if (has)
         {
-            var idx = LyricsState.Instance.IndexAt(_p.Position + 0.15);
-            var line = idx >= 0 ? lines![idx].Text : "";
+            var line = lines![idx].Text;
             if (string.IsNullOrWhiteSpace(line)) line = "♪";
             if (line != _shownLine)
             {

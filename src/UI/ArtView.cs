@@ -28,6 +28,7 @@ internal static class ArtLoader
 /// </summary>
 public sealed class ArtView : Grid
 {
+    internal FrameClock Clock { get; init; } = RenderLoop.Main;
     private readonly float _radius;
     private readonly int _decode;
     private SpriteVisual? _top;
@@ -47,6 +48,7 @@ public sealed class ArtView : Grid
     private double _scale;
     private string? _loading, _displayed;
     private int _transitionId;
+    private long _nextBlend;
     private CompositionEffectBrush? _idleBlend;
 
     /// <summary>개발용: 마지막으로 바꾸라 한 차례 · 실제로 드러낸 차례 (같으면 아트가 따라왔다)</summary>
@@ -132,7 +134,7 @@ public sealed class ArtView : Grid
     private int _direction;
     public void Show(string? url, int direction = 0)
     {
-        _direction = url != _pendingUrl ? direction : 0;
+        if (url != _pendingUrl) _direction = direction;
         _pendingUrl = url;
         if (_top == null) return;
         if (url != null && _loading == url) return;
@@ -157,10 +159,14 @@ public sealed class ArtView : Grid
         byte[] bytes;
         try
         {
-            await RenderLoop.Visible;
+            await Clock.Visible;
             if (gen != _gen) return;
             bytes = await ImageCache.Get(url);
-            await RenderLoop.Visible;
+            if (gen != _gen) return;
+            // Fetch immediately, but coalesce rapid skips before decoding or changing aspect.
+            long delay = _nextBlend - Anim.Now;
+            if (_transition != null && delay > 0 && OnScreen()) await Task.Delay((int)delay);
+            await Clock.Visible;
         }
         catch (Exception e)
         {
@@ -282,11 +288,12 @@ public sealed class ArtView : Grid
             fx.SetSourceParameter("newArt", brush);
             _rounded.Source = fx;
             if (_radius <= 0) _top.Brush = fx;
-            var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.33f, 0), new Vector2(0.2f, 1));
+            var ease = Anim.PopupEase(c);
             var fade = c.CreateScalarKeyFrameAnimation();
             fade.InsertKeyFrame(0, 0);
             fade.InsertKeyFrame(1, 1, ease);
-            fade.Duration = TimeSpan.FromMilliseconds(700);
+            fade.Duration = TimeSpan.FromMilliseconds(470);
+            _nextBlend = Anim.Now + 190;
             fx.StartAnimation("Incoming.Opacity", fade);
             // 모서리 마스크는 움직이지 않고 그림만 확대 여유 안에서 움직인다.
             var zoom = c.CreateVector2KeyFrameAnimation();
@@ -313,7 +320,7 @@ public sealed class ArtView : Grid
 
     private async void Finish(int id)
     {
-        await Task.Delay(720);
+        await Task.Delay(490);
         if (id == _transitionId && _transition != null) Settle();
     }
 
@@ -408,10 +415,10 @@ public sealed class AmbientGlow : Grid
         byte[] bytes;
         try
         {
-            await RenderLoop.Visible;
+            await RenderLoop.Main.Visible;
             if (gen != _gen) return;
             bytes = await ImageCache.Get(url);
-            await RenderLoop.Visible;
+            await RenderLoop.Main.Visible;
         }
         catch
         {
@@ -551,10 +558,10 @@ public sealed class ArtBackdrop : Grid
         byte[] bytes;
         try
         {
-            await RenderLoop.Visible;
+            await RenderLoop.Main.Visible;
             if (gen != _gen) return;
             bytes = await ImageCache.Get(url);
-            await RenderLoop.Visible;
+            await RenderLoop.Main.Visible;
         }
         catch
         {

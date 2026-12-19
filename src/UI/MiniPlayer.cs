@@ -82,6 +82,7 @@ public sealed class MiniPlayer : Grid
             info.Margin = new Thickness(16, 0, 16, compact ? 8 : 18);
         };
         Anim.V(_controls).Opacity = 0;
+        Anim.SetTranslation(_controls, new Vector3(0, 7, 0));
         _controls.IsHitTestVisible = false;
         Children.Add(_controls);
 
@@ -97,6 +98,7 @@ public sealed class MiniPlayer : Grid
         Tip.Set(exit, "원래 크기로");
         exit.Click += () => ExitRequested?.Invoke();
         Anim.V(exit).Opacity = 0;
+        exit.IsHitTestVisible = false;
         Children.Add(exit);
 
         PointerEntered += (_, _) =>
@@ -104,14 +106,16 @@ public sealed class MiniPlayer : Grid
             Anim.Opacity(dim, 1, Anim.Medium);
             Anim.Opacity(_controls, 1, Anim.Fast);
             Anim.Opacity(exit, 1, Anim.Fast);
-            _controls.IsHitTestVisible = true;
+            Anim.Slide(_controls, Vector3.Zero, 300);
+            _controls.IsHitTestVisible = exit.IsHitTestVisible = true;
         };
         PointerExited += (_, _) =>
         {
             Anim.Opacity(dim, 0, Anim.Medium);
             Anim.Opacity(_controls, 0, Anim.Medium);
             Anim.Opacity(exit, 0, Anim.Medium);
-            _controls.IsHitTestVisible = false;
+            Anim.Slide(_controls, new Vector3(0, 7, 0), 240);
+            _controls.IsHitTestVisible = exit.IsHitTestVisible = false;
         };
         DoubleTapped += (_, _) => ExitRequested?.Invoke();
 
@@ -128,16 +132,17 @@ public sealed class MiniPlayer : Grid
         OnTrack();
         OnState();
         Tick();
-        _tick.Start();
+        RenderLoop.Main.Watch(_tick);
         if (Anim.Enabled) Anim.Appear(_art, 0, 6);
     }
 
     public void Stop()
     {
-        _tick.Stop();
+        RenderLoop.Main.Unwatch(_tick);
         _title.SetActive(false);
         _art.Settle();
-        _controls.IsHitTestVisible = false;
+        _controls.IsHitTestVisible = _exit.IsHitTestVisible = false;
+        Anim.SetTranslation(_controls, new Vector3(0, 7, 0));
         foreach (var el in new UIElement[] { _controls, _dim, _exit })
         {
             var v = Anim.V(el);

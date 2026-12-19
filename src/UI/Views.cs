@@ -73,11 +73,14 @@ public class ScrollPage : Grid
     /// <summary>내용 왼쪽 · 오른쪽 여백 — 홈 · 둘러보기 · 보관함 · 검색 · 상세 화면 모두 같게 (너무 붙으면 답답해서 다시 넓힘)</summary>
     public const double Left = 48, Right = 48;
 
+    internal readonly WheelMotion Wheel;
+
     public ScrollPage()
     {
         // 위 여백은 스크롤 상자가 아니라 내용 쪽에 — 스크롤 상자에 여백을 주면 그 위로 내용이 잘려서
         // 상단 바 뒤(유리 아래)로 내용이 흘러 들어가지 않았다
         Scroller.Content = new Border { Padding = new Thickness(0, TopInset, 0, 0), Child = Body };
+        Wheel = new WheelMotion(Scroller);
         Children.Add(Scroller);
         Scroller.UseSystemFocusVisuals = false;
         Scroller.LostFocus += (_, _) => Scroller.IsTabStop = false;
@@ -98,8 +101,8 @@ public class ScrollPage : Grid
     protected static Border BottomSpace() => new() { Height = Theme.BarHeight + Theme.FloatGap * 2 + 24 };
 
     /// <summary>맨 위로 부드럽게 (지금 탭을 다시 누르면 — YT Music 과 같게)</summary>
-    public void ScrollToTop() => Scroller.ChangeView(null, 0, null, false);
-    public void ScrollTo(double y) => Scroller.ChangeView(null, y, null, true);
+    public void ScrollToTop() { Wheel.Stop(); Scroller.ChangeView(null, 0, null, false); }
+    public void ScrollTo(double y) { Wheel.Stop(); Scroller.ChangeView(null, y, null, true); }
 }
 
 /// <summary>셸프 화면 (홈 · 둘러보기 · 보관함) — pear 의 One UI 셸프 모양 그대로</summary>

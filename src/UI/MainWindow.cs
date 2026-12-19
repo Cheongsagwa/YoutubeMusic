@@ -402,7 +402,7 @@ public sealed class MainWindow : Window
             else if (e.Key == Windows.System.VirtualKey.Up) { _drop.Move(-1); e.Handled = true; }
             else if (e.Key == Windows.System.VirtualKey.Escape && _drop.IsOpen) { _drop.Hide(); e.Handled = true; }
             // 엔터는 누르는 순간 닫는다 (검색은 QuerySubmitted 가 한다 — 고른 추천은 Selected 로 남아 있다)
-            else if (e.Key == Windows.System.VirtualKey.Enter) { _suggestCts?.Cancel(); _drop.Hide(); }
+            else if (e.Key == Windows.System.VirtualKey.Enter) { _suggestCts?.Cancel(); _drop.Hide(submitting: true); }
         }), true);
         _search.LostFocus += async (_, _) =>
         {
@@ -1104,9 +1104,10 @@ public sealed class MainWindow : Window
             if (Settings.Current.ResumeSession) Player.Snapshot().SaveInBackground();
         }
         // 다음 곡 아트를 미리 받아 둔다 (재생 바 · 재생 화면 · 앰비언트 빛 크기 모두) → 곡이 바뀌면 바로 보이게
-        if (Player.Index + 1 < Player.Queue.Count)
+        int nextIndex = Player.NextIndex;
+        if (nextIndex >= 0 && nextIndex != Player.Index && Player.Repeat != RepeatMode.One)
         {
-            var nextThumb = Player.Queue[Player.Index + 1].Thumb;
+            var nextThumb = Player.Queue[nextIndex].Thumb;
             foreach (var size in new[] { 104, 670, 48 }) ImageCache.Prefetch(Theme.ImageUrl(nextThumb, size, size == 104).Url);
         }
         _backdrop.Show(t.Thumb);

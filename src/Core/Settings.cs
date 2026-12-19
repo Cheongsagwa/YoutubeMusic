@@ -7,6 +7,7 @@ public sealed class Settings
 {
     public double Volume { get; set; } = 0.6;
     public bool Muted { get; set; }
+    public double LastAudibleVolume { get; set; } = 0.1;
     public RepeatMode Repeat { get; set; } = RepeatMode.Off;
     public bool Autoplay { get; set; } = true;
     /// <summary>가사를 먼저 찾을 곳 (☆ 로 바꾼다)</summary>

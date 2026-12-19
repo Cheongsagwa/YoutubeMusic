@@ -572,7 +572,7 @@ public static class TrackMenu
         m.Info("재생 위치", $"{Fmt.Time(p.Position)} / {Fmt.Time(p.Duration)}");
         m.Info("음량 표준화", p.Normalize ? $"{p.GainDb:+0.0;-0.0;0} dB" : "꺼짐");
         m.Info("볼륨", $"{Math.Round(p.Volume * 100)}%{(p.Muted ? " (음소거)" : "")}");
-        m.Info("다음 트랙", $"{p.Queue.Count}곡 · {(p.Radio ? "라디오" : p.ShowAutoplayToggle ? (p.Autoplay ? "자동재생 켜짐" : "자동재생 꺼짐") : "목록")}");
+        m.Info("다음 트랙", $"{p.QueueEnd}곡 · {(p.Radio ? "라디오" : p.ShowAutoplayToggle ? (p.Autoplay ? "자동재생 켜짐" : "자동재생 꺼짐") : "목록")}");
         m.Show(at, null);
     }
 

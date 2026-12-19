@@ -20,17 +20,27 @@ public sealed class MiniSlider : Grid
         _knob.VerticalAlignment = VerticalAlignment.Center;
         Children.Add(_knob);
         SizeChanged += (_, _) => Layout();
-        PointerPressed += (_, e) => { _drag = true; CapturePointer(e.Pointer); Set(e.GetCurrentPoint(this).Position.X); };
-        PointerMoved += (_, e) => { if (_drag) Set(e.GetCurrentPoint(this).Position.X); };
-        PointerCaptureLost += (_, _) => _drag = false;
-        PointerReleased += (_, e) => { _drag = false; ReleasePointerCapture(e.Pointer); };
-        Tapped += (_, e) => e.Handled = true;
-        PointerWheelChanged += (_, e) =>
+        PointerPressed += (_, e) =>
         {
-            Value = Math.Clamp(_value + e.GetCurrentPoint(this).Properties.MouseWheelDelta / 120.0 * 0.05, 0, 1);
-            ValueChanged?.Invoke(_value);
-            e.Handled = true;
+            if (!CapturePointer(e.Pointer)) return;
+            _drag = true;
+            if (Anim.Enabled) Anim.Scale(_knob, 1.16f);
+            Set(e.GetCurrentPoint(this).Position.X);
         };
+        PointerMoved += (_, e) => { if (_drag) Set(e.GetCurrentPoint(this).Position.X); };
+        PointerCaptureLost += (_, _) => EndDrag();
+        PointerCanceled += (_, _) => EndDrag();
+        PointerReleased += (_, e) => { EndDrag(); ReleasePointerCapture(e.Pointer); };
+        Tapped += (_, e) => e.Handled = true;
+    }
+
+    public event Action? DragEnded;
+    private void EndDrag()
+    {
+        if (!_drag) return;
+        _drag = false;
+        if (Anim.Enabled) Anim.Scale(_knob, 1);
+        DragEnded?.Invoke();
     }
 
     public bool Dragging => _drag;
@@ -40,6 +50,7 @@ public sealed class MiniSlider : Grid
         get => _value;
         set
         {
+            if (_value == value) return;
             _value = Math.Clamp(value, 0, 1);
             Layout();
         }

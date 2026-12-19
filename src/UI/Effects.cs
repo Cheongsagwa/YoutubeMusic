@@ -163,15 +163,69 @@ public static class Tip
     }
 }
 
-/// <summary>
-/// 패널 안 목록 · 가로 줄의 끝 흐림 (pear scroll-fade.ts — 위 44 · 아래 56, 가로 줄은 양옆 32 / 셸프 56).
-/// 유리 패널 위라서 덮개를 칠할 수 없어, 끝 쪽에 걸친 줄 · 카드의 투명도를 낮춘다. 더 있는 쪽만 흐린다
-/// </summary>
-/// <summary>
-/// 세로 목록 위 · 아래 끝을 '픽셀 단위'로 흐린다 — 줄마다 투명도를 먹이면 큰 줄(긴 댓글)은 통째로 흐려져서,
-/// 목록 전체를 한 장으로 비춰(VisualSurface) 위 · 아래 띠에만 그라데이션 마스크를 씌워 그린다.
-/// 원래 목록은 GPU 투명도만 0 으로 숨겨서 클릭 · 스크롤은 그대로 원래 목록이 받는다. 가로 줄(셸프 카드)은 왼쪽 · 오른쪽 끝
-/// </summary>
+// Apply inertia only to discrete wheel ticks, preserving native precision gestures.
+internal sealed class WheelMotion
+{
+    private readonly ScrollViewer _view;
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    private static extern bool SystemParametersInfo(uint action, uint param, out uint value, uint flags);
+    private const uint GetWheelScrollLines = 0x0068;
+    private bool _moving;
+    private double _target;
+    private int _direction;
+
+    internal WheelMotion(ScrollViewer view)
+    {
+        _view = view;
+        if (!Anim.Enabled || view.Content is not UIElement body) return;
+        body.PointerWheelChanged += (_, e) =>
+        {
+            var p = e.GetCurrentPoint(view).Properties;
+            int delta = p.MouseWheelDelta;
+            // Leave precision input, horizontal gestures and modified wheel actions to Windows.
+            if (p.IsHorizontalMouseWheel || delta == 0 || delta % 120 != 0 ||
+                e.KeyModifiers != Windows.System.VirtualKeyModifiers.None)
+            {
+                Stop();
+                return;
+            }
+            if (Scroll(delta)) e.Handled = true;
+        };
+        view.Unloaded += (_, _) => Stop();
+        view.AddHandler(UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => Stop()), true);
+    }
+
+    internal void Stop()
+    {
+        Tween.Stop(this);
+        _moving = false;
+    }
+
+    internal bool Scroll(int delta)
+    {
+        if (!Anim.Enabled || delta == 0 || _view.ScrollableHeight <= 0) return false;
+        if (!SystemParametersInfo(GetWheelScrollLines, 0, out uint lines, 0) || lines == 0) return false;
+        double step = Math.Min(_view.ViewportHeight, 32.0 * lines);
+        double start = _view.VerticalOffset;
+        double basis = _moving && _direction == Math.Sign(delta) ? _target : start;
+        _target = Math.Clamp(basis - step * delta / 120.0, 0, _view.ScrollableHeight);
+        if (Math.Abs(start - _target) < 0.5) { Stop(); return false; }
+        _direction = Math.Sign(delta);
+        _moving = true;
+        Tween.Run(this, 340, t => 1 - Math.Pow(1 - t, 4), k =>
+        {
+            if (!_view.IsLoaded || _view.Visibility != Visibility.Visible) { Stop(); return; }
+            double y = Math.Clamp(start + (_target - start) * k, 0, _view.ScrollableHeight);
+            if (k >= 1 || Math.Abs(y - _view.VerticalOffset) >= 0.5)
+                _view.ChangeView(null, y, null, true);
+            if (k >= 1) _moving = false;
+        });
+        return true;
+    }
+}
+
+/// <summary>스크롤 목록의 가장자리에만 그라데이션 마스크를 씌운다.</summary>
 public static class EdgeMask
 {
     internal static byte EdgeAlpha(double remaining, double band)

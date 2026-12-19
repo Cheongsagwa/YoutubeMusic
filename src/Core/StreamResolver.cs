@@ -86,6 +86,12 @@ public sealed class StreamResolver
         return data.Stream();
     }
 
+    internal void CancelPrefetch(string id)
+    {
+        lock (_audio)
+            if (_audio.TryGetValue(id, out var job)) StopUnused(id, job);
+    }
+
     private void StopUnused(string id, AudioJob job)
     {
         if (job.Pinned || job.Players != 0 || job.Complete.IsCompleted) return;

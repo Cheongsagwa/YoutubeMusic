@@ -60,6 +60,7 @@ public sealed class CommentsView : Grid
         Children.Add(_compose);
 
         _scroll.Content = _list;
+        _ = new WheelMotion(_scroll);
         var viewport = EdgeMask.PanelViewport(_scroll);
         SetRow(viewport, 2);
         Children.Add(viewport);

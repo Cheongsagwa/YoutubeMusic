@@ -207,9 +207,9 @@ public static class Theme
     {
         try
         {
-            await RenderLoop.Visible;
+            await RenderLoop.Main.Visible;
             var data = await OneMusic.Core.ImageCache.Get(url);
-            await RenderLoop.Visible;
+            await RenderLoop.Main.Visible;
             using var source = new MemoryStream(data, false).AsRandomAccessStream();
             await bmp.SetSourceAsync(source);
         }
