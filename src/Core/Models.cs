@@ -238,7 +238,6 @@ public sealed class SessionState
     public int Index { get; set; } = -1;
     public double Position { get; set; }
     public int AutoStart { get; set; }
-    public int? RepeatEnd { get; set; }
     public bool Radio { get; set; }
     public bool ShowAutoplayToggle { get; set; }
     /// <summary>알고리즘 칩 (고른 칩 표시 포함) — 예전엔 안 남겨서 다시 켜면 칩 줄이 사라졌다</summary>

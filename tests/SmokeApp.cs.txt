@@ -174,8 +174,10 @@ public partial class App : Application
             Set("AutoStart", 2);
             Set("Index", current);
             p.CycleRepeat();
-            if (p.Autoplay || p.QueueEnd != current+1 || p.NextIndex != 0)
-                throw new Exception("repeat prefix");
+            int end = toggle ? 2 : list.Count;
+            int firstNext = current + 1 < end ? current + 1 : 0;
+            if (p.Autoplay || p.QueueEnd != end || p.NextIndex != firstNext)
+                throw new Exception("playlist boundary");
             if (current > 0)
             {
                 Action? undo = null;
@@ -183,18 +185,18 @@ public partial class App : Application
                 p.QueueUndoAvailable += SaveUndo;
                 nextId.SetValue(p, "0");
                 p.RemoveFromQueue(0);
-                if (nextId.GetValue(p) != null) throw new Exception("stale prefetch on wrap");
-                if (p.QueueEnd != current || p.NextIndex != 0) throw new Exception("repeat removal");
+                if (firstNext == 0 && nextId.GetValue(p) != null) throw new Exception("stale prefetch on wrap");
+                if (p.QueueEnd != end - 1 || p.NextIndex != Math.Max(0, firstNext - 1)) throw new Exception("repeat removal");
                 undo!();
                 p.QueueUndoAvailable -= SaveUndo;
             }
-            for (int n=0; n<2*(current+1); n++)
+            for (int n=0; n<2*end; n++)
             {
-                if (p.NextIndex != n % (current+1)) throw new Exception("repeat wrap");
+                if (p.NextIndex != (firstNext + n) % end) throw new Exception("repeat wrap");
                 Set("Index", p.NextIndex);
             }
             p.CycleRepeat();
-            if (p.Repeat != RepeatMode.One || p.QueueEnd != current+1) throw new Exception("repeat one");
+            if (p.Repeat != RepeatMode.One || p.QueueEnd != end) throw new Exception("repeat one");
             p.CycleRepeat();
             if (!p.Autoplay || p.QueueEnd != 6 || list.Count != 6) throw new Exception("repeat restore");
         }
@@ -204,7 +206,7 @@ public partial class App : Application
         Set("Index", 0);
         var page = new List<Track> { new Track("new","A","B",null,null,30) };
         type.GetMethod("OnPagerLoaded",flags)!.Invoke(p, new object[]{page});
-        if (list.Count != 6 || p.QueueEnd != 4 || p.NextIndex != 1) throw new Exception("late page entered repeat");
+        if (list.Count != 6 || p.QueueEnd != 2 || p.NextIndex != 1) throw new Exception("late page entered repeat");
         p.CycleRepeat();
         p.CycleRepeat();
         if (list.Count != 7 || list[2].VideoId != "new") throw new Exception("late page lost");
@@ -216,6 +218,19 @@ public partial class App : Application
         p.CycleRepeat();
         if (p.Autoplay || p.NextIndex != -1) throw new Exception("autoplay preference lost");
         Settings.Current.Autoplay = true;
+        Set("AutoStart", 1);
+        Set("Index", 4);
+        var recommendation = p.Current;
+        p.CycleRepeat();
+        if (p.QueueEnd != 1 || p.NextIndex != 0) throw new Exception("single song from autoplay");
+        p.PlayNext(new Track("next","A","B",null,null,30));
+        if (p.QueueEnd != 2 || p.Current != recommendation || p.NextIndex != 0 || list[0].VideoId != "next")
+            throw new Exception("play next promoted autoplay tracks");
+        p.AddToQueue(new Track("last","A","B",null,null,30));
+        if (p.QueueEnd != 3 || list[2].VideoId != "last" || p.Current != recommendation)
+            throw new Exception("explicit addition outside loop");
+        p.CycleRepeat();
+        p.CycleRepeat();
     }
 
     public App()
@@ -358,7 +373,7 @@ public partial class App : Application
             elapsedLabel.Text = "11:59:59 / 12:00:00";
             elapsedLabel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, 50));
             if (elapsedLabel.DesiredSize.Width <= 108) throw new Exception("long track duration clipped");
-            var perf = "repeat prefix, wrap, removal, undo, restore, " + CheckRendering(rt.Device) + CheckWaveEdges(rt.Device);
+            var perf = "playlist repeat, autoplay exclusion, edits, wrap, removal, undo, restore, " + CheckRendering(rt.Device) + CheckWaveEdges(rt.Device);
             File.WriteAllText(file,"PASS "+perf+", zero-volume restore, wrap prefetch reset, buffer redraw, tray pause, volume return, search reopen, seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
             Environment.Exit(0);
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}

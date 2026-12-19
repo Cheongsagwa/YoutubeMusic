@@ -42,19 +42,14 @@ public sealed class PlayerService
     /// Queue[AutoStart..] 는 '자동재생 사용 중' 아래에 보이는 비슷한 곡들 (칩으로 고른 알고리즘에 따라 바뀜)
     /// </summary>
     public int AutoStart { get; private set; }
-    // Freeze the visible prefix on Off -> All. Index changes must not shrink it on wrap.
-    private int? _repeatEnd;
-    public int QueueEnd => _repeatEnd is int end ? Math.Min(end, Queue.Count)
-        : !ShowAutoplayToggle || Autoplay ? Queue.Count : Math.Min(AutoStart, Queue.Count);
+    // The playlist ends at the autoplay divider, even when the current track is below it.
+    // Mixes without a divider display one queue. A saved 2.5.5 cursor is not a boundary.
+    private int? RepeatEnd => Repeat == RepeatMode.Off ? null :
+        ShowAutoplayToggle ? Math.Min(AutoStart, Queue.Count) : Queue.Count;
+    public int QueueEnd => RepeatEnd ?? (!ShowAutoplayToggle || Autoplay ? Queue.Count : Math.Min(AutoStart, Queue.Count));
 
     internal int NextIndex => Index < 0 || QueueEnd == 0 ? -1 :
         Index + 1 < QueueEnd ? Index + 1 : Repeat != RepeatMode.Off ? 0 : -1;
-
-    private void SetRepeatRange(int? saved = null)
-    {
-        _repeatEnd = Repeat == RepeatMode.Off ? null :
-            Math.Clamp(saved ?? Index + 1, Index + 1, Queue.Count);
-    }
 
     private void PrepareUpcoming()
     {
@@ -97,7 +92,7 @@ public sealed class PlayerService
     /// <summary>이어 받은 묶음을 고른 곡들 끝(자동재생 구간 앞)에 붙인다 (셔플이면 묶음도 섞어서)</summary>
     private void OnPagerLoaded(List<Track> add)
     {
-        if (_repeatEnd != null)
+        if (RepeatEnd != null)
         {
             // A shared playlist pager can still finish while the repeat range is frozen.
             _deferredPage.AddRange(add);
@@ -126,7 +121,7 @@ public sealed class PlayerService
     /// <summary>고른 곡들 끝이 가까우면 나머지 묶음을 미리 받는다</summary>
     private void MaybePage()
     {
-        if (_repeatEnd == null && _pager is { HasMore: true } pg && Index < AutoStart && Index + 5 >= AutoStart) _ = pg.Next();
+        if (RepeatEnd == null && _pager is { HasMore: true } pg && Index < AutoStart && Index + 5 >= AutoStart) _ = pg.Next();
     }
 
     /// <summary>자동재생 — 목록 끝에 다다르면 비슷한 곡을 이어서 튼다</summary>
@@ -565,7 +560,6 @@ public sealed class PlayerService
         Queue = new List<Track> { t };
         Index = 0;
         AutoStart = 1;
-        SetRepeatRange();
         Radio = !fromSearch;
         AutoChips = new();
         QueueTitle = null;
@@ -585,7 +579,7 @@ public sealed class PlayerService
             RelatedBrowseId = data.RelatedBrowseId;
             AutoChips = data.Chips;
             // 기다리는 동안 '다음에 재생' · '재생목록에 추가' 로 넣은 곡(고른 곡 구간)과 지금 위치는 그대로 두고 라디오만 뒤에 붙인다
-            var keep = Queue.Take(Math.Max(_repeatEnd ?? 0, Math.Max(AutoStart, Index + 1))).ToList();
+            var keep = Queue.Take(Math.Max(RepeatEnd ?? 0, Math.Max(AutoStart, Index + 1))).ToList();
             var known = keep.Select(x => x.VideoId).ToHashSet();
             Queue = keep.Concat(data.Tracks.Where(x => known.Add(x.VideoId))).ToList();
             PrepareUpcoming();
@@ -616,7 +610,6 @@ public sealed class PlayerService
         // 앨범 · 플레이리스트는 끝이 있는 목록 → YT Music 처럼 자동재생 토글 + 끝에 비슷한 곡
         ShowAutoplayToggle = true;
         Index = Math.Clamp(start, 0, list.Count - 1);
-        SetRepeatRange(Queue.Count);
         var version = ++_autoVersion;
         QueueChanged?.Invoke();
         var load = Load();
@@ -661,7 +654,7 @@ public sealed class PlayerService
             // 지금 곡이 자동재생 구간에 있으면 그 곡까지는 남긴다 (라디오는 지금 곡 뒤를 통째로 바꾼다)
             // 알고리즘 칩(토글 없는 경우)은 지금 곡 바로 다음부터 통째로 바꾼다 (사용자 요청)
             var fromNext = keepChips && !ShowAutoplayToggle || Radio;
-            var keep = Queue.Take(Math.Max(_repeatEnd ?? 0, fromNext ? Index + 1 : Math.Max(AutoStart, Index + 1))).ToList();
+            var keep = Queue.Take(Math.Max(RepeatEnd ?? 0, fromNext ? Index + 1 : Math.Max(AutoStart, Index + 1))).ToList();
             if (fromNext) AutoStart = Math.Min(AutoStart, Index + 1);
             var known = keep.Select(t => t.VideoId).ToHashSet();
             Queue = keep.Concat(data.Tracks.Where(t => known.Add(t.VideoId))).ToList();
@@ -701,11 +694,13 @@ public sealed class PlayerService
         if (Current == null) { _ = PlayList(tracks.ToList()); return; }
         LeaveRadio();
         foreach (var t in tracks) Remove(t.VideoId, keepCurrent: true);
-        Queue.InsertRange(Index + 1, tracks.Where(t => t.VideoId != Current?.VideoId));
-        var added = tracks.Count(t => t.VideoId != Current?.VideoId);
-        _repeatEnd += added;
-        if (Index + 1 < AutoStart) AutoStart += added;
-        else AutoStart = Index + 1 + added;
+        var added = tracks.Where(t => t.VideoId != Current?.VideoId).ToList();
+        if (added.Count == 0) return;
+        // From an out-of-loop recommendation, the next slot is the start of the playlist.
+        int at = Index >= RepeatEnd ? 0 : Index + 1;
+        Queue.InsertRange(at, added);
+        if (at <= Index) Index += added.Count;
+        AutoStart = Math.Max(AutoStart, at) + added.Count;
         QueueChanged?.Invoke();
         PrepareUpcoming();
     }
@@ -720,9 +715,8 @@ public sealed class PlayerService
         LeaveRadio();
         foreach (var t in tracks) Remove(t.VideoId, keepCurrent: true);
         var list = tracks.Where(t => t.VideoId != Current?.VideoId).ToList();
-        var at = _repeatEnd ?? Math.Min(AutoStart, Queue.Count);
+        var at = RepeatEnd ?? Math.Min(AutoStart, Queue.Count);
         Queue.InsertRange(at, list);
-        _repeatEnd += list.Count;
         if (at <= Index) Index += list.Count;
         AutoStart = Math.Max(at, AutoStart) + list.Count;
         PrepareUpcoming();
@@ -741,7 +735,6 @@ public sealed class PlayerService
         var start = videoId == null ? 0 : Math.Max(0, data.Tracks.FindIndex(t => t.VideoId == videoId));
         Queue = data.Tracks.ToList();
         Index = start;
-        SetRepeatRange(Queue.Count);
         AutoStart = Queue.Count;
         Radio = true;
         ShowAutoplayToggle = false;
@@ -767,7 +760,6 @@ public sealed class PlayerService
         _pendingStart = 0;
         Queue = new();
         Index = -1;
-        _repeatEnd = null;
         AutoStart = 0;
         AutoChips = new();
         Radio = false;
@@ -784,7 +776,7 @@ public sealed class PlayerService
     /// <summary>다음 트랙 순서 바꾸기 (끌어다 놓기) — 지금 곡 · 자동재생 구간 경계도 따라 옮긴다</summary>
     public void MoveQueue(int from, int to)
     {
-        if (from >= _repeatEnd || to >= _repeatEnd || from == to || from < 0 || from >= Queue.Count || to < 0 || to >= Queue.Count) return;
+        if (from >= RepeatEnd || to >= RepeatEnd || from == to || from < 0 || from >= Queue.Count || to < 0 || to >= Queue.Count) return;
         var t = Queue[from];
         Queue.RemoveAt(from);
         Queue.Insert(to, t);
@@ -808,8 +800,6 @@ public sealed class PlayerService
         queue.RemoveAt(index);
         if (index < Index) Index--;
         if (index < AutoStart) AutoStart--;
-        bool inLoop = index < _repeatEnd;
-        if (inLoop) _repeatEnd--;
         var duplicates = queue.Count(t => ReferenceEquals(t, removed));
         var next = queue.ElementAtOrDefault(index);
         var previous = queue.ElementAtOrDefault(index - 1);
@@ -831,7 +821,6 @@ public sealed class PlayerService
             queue.Insert(at, removed);
             if (at <= Index) Index++;
             if (!auto) AutoStart++;
-            if (at < _repeatEnd || (inLoop && at == _repeatEnd)) _repeatEnd++;
             QueueChanged?.Invoke();
             if (at == NextIndex) PrepareUpcoming();
         });
@@ -845,7 +834,6 @@ public sealed class PlayerService
                 Queue.RemoveAt(i);
                 if (i < Index) Index--;
                 if (i < AutoStart) AutoStart--;
-                if (i < _repeatEnd) _repeatEnd--;
             }
     }
 
@@ -875,7 +863,7 @@ public sealed class PlayerService
         if (Queue.Count == 0) return;
         // 긴 목록의 끝에 다다랐으면 나머지를 받아서 이어 간다
         var request = _loadCts;
-        if (_repeatEnd == null && _pager is { HasMore: true } pg && Index + 1 == AutoStart)
+        if (RepeatEnd == null && _pager is { HasMore: true } pg && Index + 1 == AutoStart)
             await pg.Next();
         if (request != _loadCts || Queue.Count == 0) return;
         int next = NextIndex;
@@ -898,14 +886,14 @@ public sealed class PlayerService
             Seek(0);
             return;
         }
-        Index--;
+        if (RepeatEnd == 0) return;
+        Index = Math.Min(Index - 1, (RepeatEnd ?? Queue.Count) - 1);
         await Load();
     }
 
     public void CycleRepeat()
     {
         Repeat = Repeat switch { RepeatMode.Off => RepeatMode.All, RepeatMode.All => RepeatMode.One, _ => RepeatMode.Off };
-        if (Repeat != RepeatMode.One) SetRepeatRange();
         Settings.Current.Repeat = Repeat;
         Settings.Current.SaveSoon();
         RepeatChanged?.Invoke();
@@ -930,7 +918,7 @@ public sealed class PlayerService
     public void Shuffle()
     {
         // 사용자가 고른 곡들 안에서만 섞는다 (지금 곡이 자동재생 구간이면 그 뒤를)
-        var end = _repeatEnd ?? (Radio || Index >= AutoStart ? Queue.Count : AutoStart);
+        var end = RepeatEnd ?? (Radio || Index >= AutoStart ? Queue.Count : AutoStart);
         if (end - Index <= 2) return;
         var mid = Queue.Skip(Index + 1).Take(end - Index - 1).OrderBy(_ => Random.Shared.Next());
         Queue = Queue.Take(Index + 1).Concat(mid).Concat(Queue.Skip(end)).ToList();
@@ -1129,7 +1117,7 @@ public sealed class PlayerService
             StateChanged?.Invoke();
             return;
         }
-        if (Repeat == RepeatMode.One || (Repeat == RepeatMode.All && QueueEnd == 1))
+        if (Repeat == RepeatMode.One || (Repeat == RepeatMode.All && QueueEnd == 1 && Index == 0))
         {
             _reportPending = _playedId; // 한 곡 반복도 한 번 더 들은 것
             Seek(0);
@@ -1155,7 +1143,6 @@ public sealed class PlayerService
         Index = Index - start,
         Position = Position,
         AutoStart = Math.Max(0, AutoStart - start),
-        RepeatEnd = _repeatEnd - start,
         Radio = Radio,
         ShowAutoplayToggle = ShowAutoplayToggle,
         AutoChips = AutoChips.ToList(),
@@ -1170,8 +1157,7 @@ public sealed class PlayerService
         _playRequest = Environment.TickCount64;
         Queue = s.Queue;
         Index = s.Index;
-        SetRepeatRange(s.RepeatEnd);
-        AutoStart = Math.Min(s.AutoStart, Queue.Count);
+        AutoStart = Math.Clamp(s.AutoStart, 0, Queue.Count);
         Radio = s.Radio;
         ShowAutoplayToggle = s.ShowAutoplayToggle;
         AutoChips = s.AutoChips ?? new();
