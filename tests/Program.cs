@@ -151,6 +151,31 @@ if (variant == "after")
     var home = Core("HomeCache");
     var jar = (CookieContainer)Core("Auth").GetProperty("Cookies")!.GetValue(null)!;
     jar.Add(new Cookie("SAPISID", "test-session", "/", ".youtube.com"));
+    // Local format fixtures only. A standard transfer must not mask an upgraded address.
+    var canReuse = type.GetMethod("CanReuse", BindingFlags.Static | BindingFlags.NonPublic)!;
+    bool Reuse(string tag, int minutes, bool high) => (bool)canReuse.Invoke(null,
+        ["https://test.invalid/?itag=" + tag, TimeSpan.FromMinutes(minutes), high])!;
+    Check(Reuse("140", 1, false) && !Reuse("140", 1, true) && !Reuse("1410", 1, true)
+        && Reuse("141", 59, true) && !Reuse("141", 60, true), "quality URL policy");
+    var preference = Core("Settings").GetProperty("HighQuality")!;
+    preference.SetValue(settings, false);
+    await Audio("upgrade");
+    await Audio("normal2");
+    await Audio("normal3");
+    preference.SetValue(settings, true);
+    if ((bool)type.GetProperty("PremiumReady")!.GetValue(resolver)!)
+    {
+        remember.Invoke(resolver, ["upgrade", "https://test.invalid/?itag=141&c=WEB_REMIX"]);
+        int startRequests = media.Requests;
+        await (Task<byte[]>)audio.Invoke(resolver, ["upgrade", false, CancellationToken.None])!;
+        var stats = (List<(string,string)>)type.GetMethod("Info")!.Invoke(resolver, ["upgrade"])!;
+        Check(media.Requests > startRequests && stats.Contains(("itag","141")) &&
+            stats.Any(x=>x.Item2.Contains("256kbps")), "ordinary memory cache blocked high quality");
+        var other = (List<(string,string)>)type.GetMethod("Info")!.Invoke(resolver, ["normal3"])!;
+        Check(other.Contains(("itag","140")) && other.Contains(("출처","YouTube")) &&
+            stats.Contains(("출처","YouTube Music")), "cross-track stats");
+        Console.WriteLine("PASS | 128 to 256 cache upgrade, independent playback stats");
+    }
     var key = (string)home.GetMethod("Key")!.Invoke(null, null)!;
     home.GetMethod("Clear")!.Invoke(null, null);
     home.GetMethod("Save")!.Invoke(null, [key, parse.Invoke(null, [JsonNode.Parse(jsonInput), true])]);

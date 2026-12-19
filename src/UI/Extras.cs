@@ -423,6 +423,7 @@ public static class SettingsMenu
         m.Toggle("높은 음질", Icons.Bars, () => s.HighQuality, () =>
         {
             s.HighQuality = !s.HighQuality;
+            p.RefreshUpcomingQuality();
             s.Save();
             // 켰는데 쓸 수 없는 상태면 무엇이 필요한지
             if (s.HighQuality && !StreamResolver.Instance.PremiumReady)

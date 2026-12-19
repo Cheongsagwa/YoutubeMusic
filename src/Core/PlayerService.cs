@@ -932,6 +932,12 @@ public sealed class PlayerService
     private MediaSource? _prepared;
     private int _nextGeneration;
 
+    internal void RefreshUpcomingQuality()
+    {
+        ResetNext();
+        PrepareUpcoming();
+    }
+
     private void ResetNext()
     {
         ++_nextGeneration;
@@ -1042,7 +1048,7 @@ public sealed class PlayerService
             if (gain != null) ApplyGain(gainId, gain);
             if (play) _mp.Play();
             else { Loading = false; StateChanged?.Invoke(); }
-            Log.Info($"재생: {t.Artist} - {t.Title} ({(vid != null ? "뮤직비디오 " + vid : StreamResolver.Instance.LastSource)})");
+            Log.Info($"재생: {t.Artist} - {t.Title} ({(vid != null ? "뮤직비디오 " + vid : StreamResolver.Instance.SourceFor(t.VideoId))})");
             _unplayableRun = 0;
             // 다음 곡 주소를 미리 받아 둔다
             PrepareUpcoming();

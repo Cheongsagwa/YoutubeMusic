@@ -15,7 +15,7 @@ public sealed class StreamResolver
     // Instance의 필드 초기화에서 읽으므로 경로를 먼저 정해야 한다.
     private static readonly string LoudnessFile = IOPath.Combine(Log.AppDataDir, "loudness.json");
     public static StreamResolver Instance { get; } = new();
-    public string LastSource { get; private set; } = "";
+    internal string SourceFor(string id) { lock (_quality) return _quality.GetValueOrDefault(id).Source ?? "-"; }
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(3) };
     private readonly Dictionary<string, (string Url, DateTime At)> _cache = new();
@@ -34,6 +34,9 @@ public sealed class StreamResolver
         public readonly CancellationTokenSource Stop = new();
         public readonly TaskCompletionSource<ProgressiveBuffer?> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<AudioFile> Complete = null!;
+        // Don't discard a shared transfer. A completed fallback may serve the same
+        // track briefly, but must never disable high quality for another track.
+        public long RetryHighAt;
         public bool Pinned;
         public int Players;
     }
@@ -45,7 +48,8 @@ public sealed class StreamResolver
     private AudioJob Acquire(string id, bool fresh, bool full)
     {
         if (!fresh && _audio.TryGetValue(id, out var existing) &&
-            !existing.Complete.IsFaulted && !existing.Complete.IsCanceled)
+            !existing.Complete.IsFaulted && !existing.Complete.IsCanceled &&
+            (!existing.Complete.IsCompleted || !PremiumReady || Environment.TickCount64 < existing.RetryHighAt))
         {
             existing.Pinned |= full;
             if (_recent.Remove(id)) _recent.AddFirst(id);
@@ -200,14 +204,17 @@ public sealed class StreamResolver
         // 오프라인 저장한 곡이면 인터넷 없이
         if (!fresh && await Offline.Instance.Open(videoId) is { } saved)
         {
-            lock (_quality) _quality[videoId] = "오프라인 저장본 (저장할 때 받은 음질)";
+            job.RetryHighAt = long.MaxValue;
+            lock (_quality) _quality[videoId] = ("저장할 때 받은 음질", "오프라인 저장", null);
             return saved;
         }
         // 전에 들었던 곡이면 디스크 캐시에서 (yt-dlp · 인터넷 없이 바로)
-        if (!fresh && await AudioCache.Read(videoId, PremiumReady) is { } cached)
+        bool wantHigh = !fresh && PremiumReady;
+        if (!fresh && await AudioCache.Read(videoId, wantHigh) is { } cached)
         {
             Log.Info($"오디오 캐시에서 {videoId}: {cached.Bytes.Length / 1024} KB{(cached.Hq ? " (256k)" : "")}");
-            SetQuality(videoId, cached.Hq ? "141" : "140", "디스크 캐시");
+            job.RetryHighAt = cached.Hq ? long.MaxValue : 0;
+            SetQuality(videoId, cached.Hq ? "141" : "140", null);
             return cached.Bytes;
         }
         ct.ThrowIfCancellationRequested();
@@ -219,9 +226,13 @@ public sealed class StreamResolver
             job.Ready.TrySetResult(buffer);
             Log.Info($"성능: 주소 확보 → 재생 버퍼 준비 {sw.ElapsedMilliseconds} ms");
         }
-        Task<AudioFile> Fetch(string address) =>
-            AudioDownload.Receive(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null, ct,
+        Task<AudioFile> Fetch(string address)
+        {
+            // Record before Ready can release playback, including a retry with a new URL.
+            SetQuality(videoId, AudioTag(address), address);
+            return AudioDownload.Receive(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null, ct,
                 progressive ? Ready : null);
+        }
         AudioFile bytes;
         try { bytes = await Fetch(url); }
         catch (Exception e) when (!fresh && !ct.IsCancellationRequested && !job.Ready.Task.IsCompleted &&
@@ -235,9 +246,9 @@ public sealed class StreamResolver
         var fixedCount = job.Ready.Task.IsCompleted ? 0 : bytes.Fix();
         var client = System.Text.RegularExpressions.Regex.Match(url, @"[?&]c=([^&]+)").Groups[1].Value;
         Log.Info($"오디오 받음 {videoId}: {bytes.Length / 1024} KB / {sw.ElapsedMilliseconds} ms (클라이언트 {client}){(fixedCount > 0 ? " (편집 목록 정리)" : "")}");
-        var itag = System.Text.RegularExpressions.Regex.Match(url, @"[?&]itag=(\d+)").Groups[1].Value;
-        SetQuality(videoId, itag, null);
-        AudioCache.Write(videoId, bytes, itag == "141");
+        var itag = AudioTag(url);
+        job.RetryHighAt = itag == "141" ? long.MaxValue : wantHigh ? Environment.TickCount64 + 120_000 : 0;
+        if (itag is "140" or "141") AudioCache.Write(videoId, bytes, itag == "141");
         return bytes;
     }
 
@@ -255,11 +266,14 @@ public sealed class StreamResolver
     public List<(string, string)> Info(string videoId)
     {
         var list = new List<(string, string)>();
-        string? url = null;
-        lock (_cache) if (_cache.TryGetValue(videoId, out var c)) url = c.Url;
-        if (Offline.Instance.Has(videoId)) list.Add(("출처", "오프라인 저장"));
-        else list.Add(("출처", url != null ? LastSource switch { "innertube" => "YouTube (직접)", "premium" => "yt-dlp (YouTube Music 프리미엄)", _ => "yt-dlp (YouTube)" } : "-"));
-        lock (_quality) if (_quality.TryGetValue(videoId, out var qa)) list.Insert(0, ("음질", qa));
+        string? url;
+        lock (_quality)
+        {
+            if (!_quality.TryGetValue(videoId, out var info)) return list;
+            list.Add(("음질", info.Label));
+            list.Add(("출처", info.Source));
+            url = info.Url;
+        }
         if (url != null)
         {
             var q = System.Web.HttpUtility.ParseQueryString(new Uri(url).Query);
@@ -278,16 +292,17 @@ public sealed class StreamResolver
 
     public async Task<string> Resolve(string videoId, bool useFallback, CancellationToken ct)
     {
+        bool preferHigh = !useFallback && PremiumReady;
         lock (_cache)
         {
             // 스트림 주소는 몇 시간 유효 — 1시간 안이면 다시 쓴다
-            if (!useFallback && _cache.TryGetValue(videoId, out var c) && DateTime.UtcNow - c.At < TimeSpan.FromHours(1))
+            if (!useFallback && _cache.TryGetValue(videoId, out var c) && CanReuse(c.Url, DateTime.UtcNow - c.At, preferHigh))
                 return c.Url;
         }
         string url;
         // 1차: YouTube 내부 API 를 직접 (0.2~0.5초). yt-dlp 는 실행할 때마다 압축을 풀고 페이지를 받느라 2~3초 걸린다
         // ⚠️ 꺼 둠: 주소는 0.1초에 오지만 YouTube 가 그 주소의 첫 바이트를 3.8초쯤 붙잡고 있어서 결국 더 느렸다
-        if (!useFallback && UseDirectPlayerApi)
+        if (!useFallback && !preferHigh && UseDirectPlayerApi)
         {
             try
             {
@@ -295,7 +310,6 @@ public sealed class StreamResolver
                 if (fast != null)
                 {
                     Remember(videoId, fast);
-                    LastSource = "innertube";
                     return fast;
                 }
             }
@@ -313,7 +327,6 @@ public sealed class StreamResolver
             {
                 var hq = await ViaPremium(videoId, ct);
                 Remember(videoId, hq);
-                LastSource = "premium";
                 return hq;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -329,17 +342,21 @@ public sealed class StreamResolver
             url = await ViaYtDlp(videoId, ct);
         }
         Remember(videoId, url);
-        LastSource = "yt-dlp";
         return url;
     }
 
     private readonly HttpClient _player = new(Net.Handler()) { Timeout = TimeSpan.FromSeconds(6) };
 
     // ── 음질 ──
-    private readonly Dictionary<string, string> _quality = new();
+    private readonly Dictionary<string, (string Label, string Source, string? Url)> _quality = new();
+
+    private static string AudioTag(string url) => Regex.Match(url, @"[?&]itag=(\d+)(?:&|$)").Groups[1].Value;
+
+    internal static bool CanReuse(string url, TimeSpan age, bool preferHigh) =>
+        age < TimeSpan.FromHours(1) && (!preferHigh || AudioTag(url) == "141");
 
     /// <summary>전문 통계의 '음질' 줄 (itag 로 코덱 · 비트레이트)</summary>
-    private void SetQuality(string videoId, string itag, string? from)
+    private void SetQuality(string videoId, string itag, string? url)
     {
         var q = itag switch
         {
@@ -349,14 +366,19 @@ public sealed class StreamResolver
             "" => "알 수 없음",
             _ => $"itag {itag}",
         };
-        lock (_quality) _quality[videoId] = from != null ? $"{q} · {from}" : q;
+        var source = url == null ? "디스크 캐시" :
+            url.Contains("c=WEB_REMIX") ? "YouTube Music" : "YouTube";
+        lock (_quality)
+        {
+            _quality[videoId] = (q, source, url);
+            if (_quality.Count > 256)
+                _quality.Remove(_quality.Keys.First(id => id != videoId));
+        }
     }
 
-    /// <summary>높은 음질을 쓸 수 있나 — 설정 켜짐 + 로그인 + JS 실행기 (yt-dlp 가 web_music 서명을 풀 때 필요) + 이번 실행에서 막히지 않음</summary>
-    public bool PremiumReady => Settings.Current.HighQuality && Auth.IsLoggedIn && !_premiumOff && JsRuntime != null;
+    /// <summary>높은 음질을 쓸 수 있나 — 설정 켜짐 + 로그인 + JS 실행기 (yt-dlp 가 web_music 서명을 풀 때 필요)</summary>
+    public bool PremiumReady => Settings.Current.HighQuality && Auth.IsLoggedIn && JsRuntime != null;
 
-    private volatile bool _premiumOff;
-    private int _premiumMiss;
     private static readonly Lazy<string?> Js = new(FindJsRuntime);
 
     /// <summary>yt-dlp 가 쓸 JS 실행기 ("node:경로" / "deno:경로"), 없으면 null</summary>
@@ -384,18 +406,14 @@ public sealed class StreamResolver
 
     /// <summary>
     /// 프리미엄 256k 주소 — 로그인 쿠키를 잠깐 파일로 써서 yt-dlp web_music 클라이언트로 받는다 (쿠키 파일은 바로 지움).
-    /// 141 이 아닌 게 3번 연속 오면 프리미엄이 아닌 계정으로 보고 이번 실행 동안 끈다
+    /// 제공되는 형식은 곡마다 달라서 다른 곡의 결과로 계정 음질을 판단하지 않는다.
     /// </summary>
     private async Task<string> ViaPremium(string videoId, CancellationToken ct)
     {
         await EnsureYtDlp(ct);
         var url = await ViaWarm(videoId, ct) ?? await ViaColdPremium(videoId, ct);
-        if (url.Contains("itag=141")) Interlocked.Exchange(ref _premiumMiss, 0);
-        else if (Interlocked.Increment(ref _premiumMiss) >= 3)
-        {
-            _premiumOff = true;
-            Log.Warn("256k 가 3번 연속 안 나옴 → 프리미엄 아닌 계정으로 보고 이번 실행 동안 보통 길로");
-        }
+        ct.ThrowIfCancellationRequested();
+        Log.Info($"높은 음질 요청 결과: itag {AudioTag(url)}");
         return url;
     }
 
