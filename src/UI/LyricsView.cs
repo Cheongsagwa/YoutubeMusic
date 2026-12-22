@@ -103,7 +103,7 @@ public sealed class LyricsState
 ///  · 마우스를 올린 줄은 둥근 옅은 바탕, 누르면 그 위치로 이동. 위 · 아래 끝은 흐려진다
 ///  · 시간 없는 가사(YT Music 글자 가사 등)는 전부 밝게, 휠로 넘긴다
 /// </summary>
-public sealed class LyricsView : Grid
+public sealed partial class LyricsView : Grid
 {
     private const float FontSize = 22;
     private const float LineGap = 20;
@@ -168,12 +168,14 @@ public sealed class LyricsView : Grid
         _empty.VerticalAlignment = VerticalAlignment.Center;
         Children.Add(_empty);
         Children.Add(_resume);
+        Children.Add(_translate);
+        _translate.Click += ToggleTranslation;
         _resume.Click += (_, _) => Follow();
         LyricsState.Instance.Changed += OnLyricsChanged;
         PlayerService.Instance.StateChanged += Wake;
         _canvas.CreateResources += (_, _) => ClearText();
         Loaded += (_, _) => { _loaded = true; SyncLoop(); OnLyricsChanged(); };
-        Unloaded += (_, _) => { _loaded = false; SyncLoop(); };
+        Unloaded += (_, _) => { CancelTranslation(); _loaded = false; SyncLoop(); };
         Tapped += OnTapped;
         PointerMoved += (_, e) =>
         {
@@ -253,6 +255,7 @@ public sealed class LyricsView : Grid
     private void OnLyricsChanged()
     {
         var s = LyricsState.Instance;
+        ResetTranslation(s.Lines);
         _empty.Text = s.Loading ? "가사를 불러오는 중…" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못함") : "";
         _layoutLines = null;
         Follow();
@@ -276,8 +279,12 @@ public sealed class LyricsView : Grid
 
     private void EnsureLayout(CanvasControl sender, float width)
     {
-        var lines = LyricsState.Instance.Lines;
+        var lines = DisplayLines;
         if (lines == _layoutLines && sender.Dpi == _layoutDpi && Math.Abs(width - _layoutWidth) < 0.5f) return;
+        int anchor = -1;
+        if (_layoutLines != null && lines != _layoutLines && _layout.Count == lines?.Count)
+            anchor = _manual || !LyricsState.Instance.Synced ? LineAt((float)ActualHeight / 2) : _current;
+        float center = anchor >= 0 && anchor < _layout.Count ? _layout[anchor].Top + _layout[anchor].Height / 2 : 0;
         _layoutDpi = sender.Dpi;
         ClearText();
         _layoutLines = lines;
@@ -293,6 +300,7 @@ public sealed class LyricsView : Grid
             _text.Add((tl, null));
             y += h + LineGap;
         }
+        RestoreAnchor(anchor, center);
     }
 
     private void OnFrame(object? sender, object e)
@@ -380,7 +388,7 @@ public sealed class LyricsView : Grid
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        var lines = LyricsState.Instance.Lines;
+        var lines = DisplayLines;
         if (lines == null) return;
         var w = (float)ActualWidth - Inset * 2 - 8;
         var h = (float)ActualHeight;
@@ -486,7 +494,7 @@ public sealed class LyricsView : Grid
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
-        var lines = LyricsState.Instance.Lines;
+        var lines = DisplayLines;
         if (lines == null || !LyricsState.Instance.Synced) return;
         var i = LineAt((float)e.GetPosition(this).Y);
         if (i < 0) return;

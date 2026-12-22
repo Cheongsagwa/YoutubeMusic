@@ -146,6 +146,69 @@ public partial class App : Application
         return result;
     }
 
+    private static async Task<string> CheckTranslation()
+    {
+        var words = new[] { new LyricWord(100,0,3) };
+        var source = new List<LyricLine> {
+            new(100,"The sky is bright today.") { Words = words }, new(200,"♪"),
+            new(300,"The sky is bright today."), new(400,"한국어"), new(500,"Where is the train station?")
+        };
+        if (LyricsTranslation.CanTranslate([new(0,"오늘은 날씨가 좋아요"), new(20,"yeah")]) ||
+            LyricsTranslation.CanTranslate([new(0,"♪ 123")]) || !LyricsTranslation.CanTranslate(source) ||
+            !LyricsTranslation.CanTranslate([new(-1,"駅はどこですか")])) throw new Exception("translation visibility");
+        int calls = 0;
+        var result = await LyricsTranslation.TranslateAsync(source, default, (q,ct) =>
+        {
+            calls++;
+            if (q != "The sky is bright today.\nWhere is the train station?") throw new Exception("translation payload");
+            return Task.FromResult("오늘은 맑아요.\n역이 어디예요?");
+        });
+        if (calls != 1 || result[0].Words.Length != 0 || source[0].Words.Length != 1 ||
+            result[2].Text != result[0].Text || result[1] != source[1] || result[3] != source[3] ||
+            !source.Select(l=>l.TimeMs).SequenceEqual(result.Select(l=>l.TimeMs))) throw new Exception("translation mapping");
+        try {
+            await LyricsTranslation.TranslateAsync(source, default, (q,ct) => Task.FromResult("한 줄"));
+            throw new Exception("shifted lyrics");
+        } catch (InvalidDataException) {}
+        using var stop = new CancellationTokenSource();
+        try {
+            await LyricsTranslation.TranslateAsync(source, stop.Token, (q,ct) => {stop.Cancel(); return Task.FromResult(q);});
+            throw new Exception("stale lyrics");
+        } catch (OperationCanceledException) {}
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(PlayerService).GetProperty("Instance")!.SetValue(null,
+            System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PlayerService)));
+        var view = new LyricsView();
+        var lyricsWindow = new Window { Content = view };
+        var button = (IconButton)typeof(LyricsView).GetField("_translate",flags)!.GetValue(view)!;
+        void SetLines(List<LyricLine> lines)
+        {
+            typeof(LyricsState).GetProperty("Lines")!.SetValue(LyricsState.Instance,lines);
+            typeof(LyricsView).GetMethod("OnLyricsChanged",flags)!.Invoke(view,null);
+        }
+        SetLines(source);
+        view.Measure(new Size(426,540));
+        view.Arrange(new Rect(0,0,426,540));
+        view.UpdateLayout();
+        if (button.Visibility != Visibility.Visible || button.ActualWidth != 44 ||
+            button.HorizontalAlignment != HorizontalAlignment.Right || button.VerticalAlignment != VerticalAlignment.Bottom ||
+            button.Background is not BlurBrush) throw new Exception($"translation button {button.Visibility} {button.ActualWidth} {button.DesiredSize.Width} {button.Background?.GetType()}");
+        typeof(LyricsView).GetField("_korean",flags)!.SetValue(view,result);
+        var toggle = typeof(LyricsView).GetMethod("ToggleTranslation",flags)!;
+        var display = typeof(LyricsView).GetProperty("DisplayLines",flags)!;
+        toggle.Invoke(view,null);
+        if (display.GetValue(view)!=result) throw new Exception("translation toggle");
+        toggle.Invoke(view,null);
+        if (display.GetValue(view)!=source) throw new Exception("original toggle");
+        SetLines([new(0,"한국어 가사")]);
+        if (button.Visibility!=Visibility.Collapsed) throw new Exception("Korean button");
+        if (Environment.GetEnvironmentVariable("ONEMUSIC_TRANSLATION_PROBE") != "1") return "translation offline";
+        var live = await LyricsTranslation.TranslateAsync(source,default);
+        if (!live[0].Text.Any(c=>c is >= '가' and <= '힣') || !live[4].Text.Any(c=>c is >= '가' and <= '힣'))
+            throw new Exception("translation service");
+        return "translation live + offline";
+    }
+
     private static void CheckRepeat()
     {
         // Exercise the player without opening a media source or requesting recommendations.
@@ -369,12 +432,13 @@ public partial class App : Application
                 Anim.SmoothCurve[0] != 0 || Anim.SmoothCurve[^1] != 1)
                 throw new Exception("motion settling");
             CheckRepeat();
+            var translation = await CheckTranslation();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
             elapsedLabel.Text = "11:59:59 / 12:00:00";
             elapsedLabel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, 50));
             if (elapsedLabel.DesiredSize.Width <= 108) throw new Exception("long track duration clipped");
             var perf = "playlist repeat, autoplay exclusion, edits, wrap, removal, undo, restore, " + CheckRendering(rt.Device) + CheckWaveEdges(rt.Device);
-            File.WriteAllText(file,"PASS "+perf+", zero-volume restore, wrap prefetch reset, buffer redraw, tray pause, volume return, search reopen, seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
+            File.WriteAllText(file,"PASS "+translation+", "+perf+", zero-volume restore, wrap prefetch reset, buffer redraw, tray pause, volume return, search reopen, seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
             Environment.Exit(0);
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
     }
