@@ -514,6 +514,20 @@ public partial class App : Application
             menu.Close();
             await Task.Delay(300);
             if(OneMenu.IsOpen) throw new Exception("menu dismiss");
+            // 펼침 시작점: at 안을 누르면 그 자리, 놓을 자리(pos)가 at 밖이면 at 한가운데
+            var spot = art.TransformToVisual(null).TransformBounds(new Rect(0,0,art.ActualWidth,art.ActualHeight));
+            Vector2 Origin(Point pos)
+            {
+                menu.Show(art, pos);
+                var menuBox = (FrameworkElement)typeof(OneMenu).GetField("_box",flags)!.GetValue(menu)!;
+                var start = (Vector2)typeof(OneMenu).GetField("_anchor",flags)!.GetValue(menu)! + new Vector2((float)menuBox.Margin.Left,(float)menuBox.Margin.Top);
+                menu.Close();
+                return start;
+            }
+            var middle = new Vector2((float)(spot.X + spot.Width/2),(float)(spot.Y + spot.Height/2));
+            if (Vector2.Distance(Origin(new Point(spot.X + 3, spot.Y + 4)), new Vector2((float)spot.X + 3,(float)spot.Y + 4)) > 0.6f) throw new Exception("menu origin click");
+            if (Vector2.Distance(Origin(new Point(spot.X - 220, spot.Y + 60)), middle) > 0.6f) throw new Exception("menu origin button");
+            await Task.Delay(300);
             var search = new SearchDropdown(root);
             void Suggest(string text) => search.Show(art, new[] { new Suggestion(text) }, Array.Empty<SearchItem>());
             Suggest("first");

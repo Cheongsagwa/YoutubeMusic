@@ -248,7 +248,9 @@ public sealed class OneMenu
         layer.Children.Add(_shadow);
         layer.Children.Add(_box);
         Open.Add(this);
-        var anchor = pos ?? at.TransformToVisual(null).TransformPoint(new Point(at.ActualWidth / 2, at.ActualHeight / 2));
+        // 펼쳐지는 시작점은 누른 곳. ⋮ 버튼은 pos 로 메뉴를 놓을 자리(버튼 왼쪽 아래)를 주므로, pos 가 at 밖이면 at 한가운데에서 시작한다
+        var pressed = at.TransformToVisual(null).TransformBounds(new Rect(0, 0, at.ActualWidth, at.ActualHeight));
+        var anchor = pos is { } hit && pressed.Contains(hit) ? hit : new Point(pressed.X + pressed.Width / 2, pressed.Y + pressed.Height / 2);
         Reveal(new Vector2((float)w, (float)h), new Vector2((float)(anchor.X - x), (float)(anchor.Y - y)));
     }
 
