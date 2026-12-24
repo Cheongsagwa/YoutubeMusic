@@ -13,9 +13,9 @@ public sealed partial class LyricsView
 
     private static readonly Thickness PillInset = new(16, 0, 16, 0);
     private readonly IconButton _translate = Pill();
-    private Brush? _translateGlass, _translateWhite;
+    private readonly Border _translateWhite = new() { IsHitTestVisible = false };
     private readonly TextBlock _translateText = Theme.Text("번역", 14, FontWeights.SemiBold, Colors.White);
-    private readonly ProgressRing _translateBusy = new() { Width = 20, Height = 20, MinWidth = 20, MinHeight = 20, Foreground = Theme.B(Colors.White), Visibility = Visibility.Collapsed };
+    private readonly ProgressRing _translateBusy = new() { Width = 20, Height = 20, MinWidth = 20, MinHeight = 20, Foreground = Theme.B(Colors.White) };
     // 겹친 두 칸에 A · 文 (선 아이콘이라 어떤 배율에서도 깨지지 않는다)
     private const string TranslatePath =
         "M14.5 9.5V5A2.5 2.5 0 0 0 12 2.5H5A2.5 2.5 0 0 0 2.5 5V12A2.5 2.5 0 0 0 5 14.5H9.5 " +
@@ -39,8 +39,10 @@ public sealed partial class LyricsView
         row.Children.Add(mark);
         row.Children.Add(_translateText);
         _translate.Content = row;
-        _translateGlass = SmoothShape.Glass(_translate, 0.16, 24);
-        _translateWhite = SmoothShape.Paint(_translate, Colors.White);
+        _translate.Background = SmoothShape.Glass(_translate, 0.16, 24);
+        _translateWhite.Background = SmoothShape.Paint(_translateWhite, Colors.White);
+        _translate.Children.Insert(0, _translateWhite);
+        foreach (var el in new FrameworkElement[] { _translateWhite, _translatedIcon, _translateBusy }) Anim.V(el).Opacity = 0;
     }
 
     private void ResetTranslation(List<LyricLine>? lines)
@@ -68,15 +70,35 @@ public sealed partial class LyricsView
     private void UpdateTranslateButton()
     {
         bool busy = _translation != null;
-        _translate.Background = _translated ? _translateWhite : _translateGlass;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_translate,
             busy ? "번역 취소" : _translated ? "가사 원문 보기" : "한국어로 번역");
-        _translateText.Foreground = Theme.B(_translated ? Colors.Black : Colors.White);
-        _translateText.Text = busy ? "번역 중" : _translated ? "번역됨" : "번역";
-        _translateIcon.Visibility = !busy && !_translated ? Visibility.Visible : Visibility.Collapsed;
-        _translatedIcon.Visibility = !busy && _translated ? Visibility.Visible : Visibility.Collapsed;
-        _translateBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        var text = busy ? "번역 중" : _translated ? "번역됨" : "번역";
+        var from = _translate.ActualWidth;
+        var move = Anim.Enabled && _active && _translate.IsLoaded && _translate.Visibility == Visibility.Visible && from > 0 && text != _translateText.Text;
+        void Show(UIElement el, bool on)
+        {
+            if (move) { Anim.Opacity(el, on ? 1 : 0, 320); return; }
+            var v = Anim.V(el);
+            v.StopAnimation("Opacity");
+            v.Opacity = on ? 1 : 0;
+        }
+        Show(_translateWhite, _translated);
+        Show(_translateIcon, !busy && !_translated);
+        Show(_translatedIcon, !busy && _translated);
+        Show(_translateBusy, busy);
         _translateBusy.IsActive = busy;
+        _translateText.Foreground = Theme.B(_translated ? Colors.Black : Colors.White);
+        _translateText.Text = text;
+        Tween.Stop(_translate);
+        _translate.Width = double.NaN;
+        if (!move) return;
+        Anim.Appear(_translateText, 0, 0);
+        // 글자 길이가 달라지는 만큼 폭도 이어서 — 옆 버튼까지 툭 밀리지 않게
+        _translate.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var to = _translate.DesiredSize.Width;
+        if (to <= 0 || Math.Abs(to - from) < 1) return;
+        _translate.Width = from;
+        Tween.Run(_translate, 320, Tween.Out, k => _translate.Width = k >= 1 ? double.NaN : from + (to - from) * k);
     }
 
     private async void ToggleTranslation()

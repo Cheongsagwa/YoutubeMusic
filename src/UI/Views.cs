@@ -274,7 +274,7 @@ public sealed class ShelvesView : ScrollPage
                         try
                         {
                             var elements = rows.Select(row => BuildShelf(row)).ToArray();
-                            Body.Children.Remove(skel);
+                            Skeleton.Leave(Body, skel);
                             foreach (var element in elements) Body.Children.Add(element);
                             Log.Info($"홈 캐시 표시 {App.Startup.ElapsedMilliseconds} ms");
                         }
@@ -294,6 +294,7 @@ public sealed class ShelvesView : ScrollPage
             // 기다리는 사이 탭 · 칩을 바꿨으면 늦게 온 옛 응답이 새 화면을 덮지 않게
             if (gen != _gen) return;
             Me = name;
+            Skeleton.Leave(Body, skel);
             Body.Children.Clear();
             if (_libTabs != null) Body.Children.Add(_libTabs);
             if (chips.Count > 0)
@@ -330,7 +331,7 @@ public sealed class ShelvesView : ScrollPage
                         var back = await LoginWindow.Recover();
                         if (gen != _gen) return; // 그새 다른 화면을 불러왔다
                         if (back) return;
-                        Body.Children.Remove(wait);
+                        Skeleton.Leave(Body, wait);
                     }
                     var lc = LoginCard();
                     Body.Children.Add(lc);
@@ -350,7 +351,7 @@ public sealed class ShelvesView : ScrollPage
         {
             Log.Error("셸프 불러오기 실패", e);
             if (gen != _gen) return;
-            Body.Children.Remove(skel);
+            Skeleton.Leave(Body, skel);
             Body.Children.Remove(_status);
             Body.Children.Add(Notice.Retry(Notice.Say("불러오지 못함", e), Reload, new Thickness(Left, 32, 0, 0)));
             _loaded = false;
@@ -889,6 +890,7 @@ public sealed class SearchView : ScrollPage
                 if (cts.IsCancellationRequested) return;
                 if (back) { Run(); return; }
             }
+            Skeleton.Leave(_results);
             _results.Children.Clear();
             BuildChips(data.Chips);
             if (loggedOut)
@@ -957,6 +959,7 @@ public sealed class SearchView : ScrollPage
         {
             Log.Error("검색 실패", e);
             if (cts.IsCancellationRequested) return;
+            Skeleton.Leave(_results);
             _results.Children.Clear();
             _results.Children.Add(Notice.Retry(Notice.Say("검색 실패", e), Run, new Thickness(8, 8, 0, 0)));
         }

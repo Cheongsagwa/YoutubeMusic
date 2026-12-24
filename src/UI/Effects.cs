@@ -812,8 +812,63 @@ public static class Skeleton
     }
 
     /// <summary>숨 쉬듯 1 ↔ 0.45 (1.1초) — GPU 쪽 투명도라 가볍다</summary>
-    private static void Pulse(UIElement el)
+    /// <summary>
+    /// 스켈레톤을 치우되 같은 자리에 그림만 남겨 흐린다 — 새 내용이 떠오르는 동안 겹쳐서 빈 화면이 깜빡이지 않게.
+    /// 그림은 host 위에 GPU 로만 얹어서 새 내용의 자리를 밀지 않는다. skel 을 안 주면 host 안의 스켈레톤을 찾는다
+    /// </summary>
+    internal static void Leave(Panel host, FrameworkElement? skel = null)
     {
+        skel ??= host.Children.OfType<FrameworkElement>().FirstOrDefault(x => Equals(x.Tag, Mark));
+        if (skel == null || !host.Children.Contains(skel)) return;
+        try { if (Anim.Enabled && skel.IsLoaded && skel.ActualWidth > 0) Ghost(host, skel); }
+        catch (Exception e) { Log.Warn($"스켈레톤 전환 실패: {e.Message}"); }
+        host.Children.Remove(skel);
+    }
+
+    private const string Mark = "skeleton";
+
+    private static void Ghost(Panel host, FrameworkElement skel)
+    {
+        var c = Anim.V(host).Compositor;
+        var ghost = c.CreateShapeVisual();
+        ghost.Size = new Vector2((float)Math.Max(host.ActualWidth, skel.ActualWidth), (float)(host.ActualHeight + skel.ActualHeight));
+        void Walk(UIElement el)
+        {
+            if (el is Panel p) { foreach (var x in p.Children) Walk(x); return; }
+            if (el is not Border b) return;
+            if (b.Background is SolidColorBrush fill && b.ActualWidth > 0 && b.ActualHeight > 0)
+            {
+                var at = b.TransformToVisual(host).TransformPoint(new Point());
+                if (at.X < ghost.Size.X)
+                {
+                    var box = c.CreateRoundedRectangleGeometry();
+                    box.Size = new Vector2((float)b.ActualWidth, (float)b.ActualHeight);
+                    box.CornerRadius = new Vector2((float)b.CornerRadius.TopLeft);
+                    var shape = c.CreateSpriteShape(box);
+                    shape.Offset = new Vector2((float)at.X, (float)at.Y);
+                    shape.FillBrush = c.CreateColorBrush(fill.Color);
+                    ghost.Shapes.Add(shape);
+                }
+            }
+            if (b.Child != null) Walk(b.Child);
+        }
+        Walk(skel);
+        ghost.Opacity = 0.75f;
+        ElementCompositionPreview.SetElementChildVisual(host, ghost);
+        var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
+        Anim.PopupFade(ghost, 0, 260);
+        batch.End();
+        batch.Completed += (_, _) =>
+        {
+            // 그 사이 새 그림이 얹혔으면 그것은 두고 내 것만 치운다
+            if (ElementCompositionPreview.GetElementChildVisual(host) == ghost) ElementCompositionPreview.SetElementChildVisual(host, null);
+            ghost.Dispose();
+        };
+    }
+
+    private static void Pulse(FrameworkElement el)
+    {
+        el.Tag = Mark;
         if (!Anim.Enabled) return;
         var v = Anim.V(el);
         var a = v.Compositor.CreateScalarKeyFrameAnimation();

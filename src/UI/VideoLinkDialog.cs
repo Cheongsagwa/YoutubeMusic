@@ -38,6 +38,7 @@ public static class VideoLinkDialog
             {
                 var hits = await StreamResolver.Instance.SearchVideos(q);
                 if (my != gen) return;
+                Skeleton.Leave(list);
                 list.Children.Clear();
                 // 음원과 길이가 비슷한(±3초) 영상이 원본일 가능성이 높다 → 위로
                 var dur = t.DurationSec;
@@ -62,6 +63,7 @@ public static class VideoLinkDialog
             {
                 if (my != gen) return;
                 Log.Warn($"동영상 찾기 실패: {e.Message}");
+                Skeleton.Leave(list);
                 list.Children.Clear();
                 status.Text = "찾지 못함";
             }

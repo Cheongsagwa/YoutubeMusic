@@ -229,9 +229,10 @@ public partial class App : Application
         {
             var expected = translated ? Colors.Black : Colors.White;
             var icon = (FrameworkElement)typeof(LyricsView).GetField(translated ? "_translatedIcon" : "_translateIcon",flags)!.GetValue(view)!;
-            if (label.Text != (translated ? "번역됨" : "번역") || icon.Visibility != Visibility.Visible ||
+            if (label.Text != (translated ? "번역됨" : "번역") || Anim.V(icon).Opacity != 1 ||
                 label.Foreground is not SolidColorBrush ink || ink.Color != expected ||
-                (translated ? button.Background is not ImageBrush : button.Background is not BlurBrush))
+                button.Background is not BlurBrush ||
+                Anim.V((UIElement)typeof(LyricsView).GetField("_translateWhite",flags)!.GetValue(view)!).Opacity != (translated ? 1 : 0))
                 throw new Exception("translation icon state");
             for (int attempt = 0; attempt < 10; attempt++)
             {
@@ -407,6 +408,43 @@ public partial class App : Application
             if (!(bool)Notif("_progress")! || !"취소".Equals(((Button)Notif("_undo")!).Content)) throw new Exception("progress notice");
             Toast.Show("test", () => {});
             if ((bool)Notif("_progress")! || !"실행 취소".Equals(((Button)Notif("_undo")!).Content)) throw new Exception("progress notice end");
+            var zoomed = new Cover(null, 50, 50, 50, 8);
+            root.Children.Add(zoomed);
+            root.Measure(new Size(440,240)); root.Arrange(new Rect(0,0,440,240)); root.UpdateLayout();
+            var zoom = (ScaleTransform)typeof(Cover).GetField("_zoom", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(zoomed)!;
+            // 숨긴 창에서는 스토리보드가 저절로 흐르지 않아 위치를 직접 옮긴다
+            void SeekZoom(int ms) => ((Microsoft.UI.Xaml.Media.Animation.Storyboard)typeof(Cover).GetField("_zoomSb", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(zoomed)!).SeekAlignedToLastTick(TimeSpan.FromMilliseconds(ms));
+            zoomed.Zoom(1.04, 400);
+            SeekZoom(400);
+            if (zoom.ScaleX < 1.039) throw new Exception($"cover zoom in {zoom.ScaleX}");
+            zoomed.Zoom(1, 400);
+            SeekZoom(40);
+            if (zoom.ScaleX is < 1.02 or >= 1.04) throw new Exception($"cover zoom out snapped {zoom.ScaleX}");
+            SeekZoom(400);
+            if (zoom.ScaleX > 1.0001) throw new Exception($"cover zoom out {zoom.ScaleX}");
+            root.Children.Remove(zoomed);
+            var folds = new StackPanel();
+            root.Children.Add(folds);
+            var skel = Skeleton.Tracks(2);
+            var fold = new Border { Height = 40 };
+            folds.Children.Add(skel);
+            folds.Children.Add(fold);
+            root.Measure(new Size(440,240)); root.Arrange(new Rect(0,0,440,240)); root.UpdateLayout();
+            typeof(Skeleton).GetMethod("Ghost", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, [folds, skel]);
+            if (ElementCompositionPreview.GetElementChildVisual(folds) is not Microsoft.UI.Composition.ShapeVisual { Shapes.Count: >= 6 }) throw new Exception("skeleton ghost");
+            Skeleton.Leave(folds);
+            if (folds.Children.Count != 1) throw new Exception("skeleton leave");
+            var closed = false;
+            Fold.Remove(fold, () => closed = true);
+            if (Fold.IsOpen(fold)) throw new Exception("fold open state");
+            for (var i = 0; i < 40 && !closed; i++) await Task.Delay(25);
+            var foldNote = closed ? "fold finished" : "fold clock idle";
+            Fold.Open(fold);
+            if (!Fold.IsOpen(fold) || fold.Clip != null || !fold.IsHitTestVisible) throw new Exception("fold reopen");
+            root.Children.Remove(folds);
+            if (SmoothShape.Over(Theme.Chip, Theme.ChipHover).A != 16 || SmoothShape.Over(Colors.White, Colors.Gray) != Colors.Gray) throw new Exception("hover blend");
+            File.WriteAllText(IOPath.Combine(AppContext.BaseDirectory,"fold.txt"), foldNote + (skel.IsLoaded ? " loaded" : " unloaded"));
             var talk = new CommentsView();
             root.Children.Add(talk);
             root.Children.Add(Notice.Retry("test", () => {}));

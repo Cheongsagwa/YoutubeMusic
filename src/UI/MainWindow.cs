@@ -524,6 +524,7 @@ public sealed class MainWindow : Window
         addText.VerticalAlignment = VerticalAlignment.Center;
         addRow.Children.Add(addText);
         add.Children.Add(addRow);
+        Anim.FadeBg(add);
         add.PointerEntered += (_, _) => add.Background = Theme.B(Color.FromArgb(15, 255, 255, 255));
         add.PointerExited += (_, _) => add.Background = new SolidColorBrush(Colors.Transparent);
         Anim.Pressable(add);
@@ -583,6 +584,7 @@ public sealed class MainWindow : Window
                 Tip.Set(play, "재생");
                 play.Click += () => Play.Card(c with { PageType = "play" });
                 row.Children.Add(play);
+                Anim.FadeBg(row, Anim.Fast);
                 row.PointerEntered += (_, _) =>
                 {
                     row.Background = Theme.B(Color.FromArgb(15, 255, 255, 255));

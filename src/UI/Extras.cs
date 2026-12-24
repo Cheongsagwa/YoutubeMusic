@@ -549,6 +549,7 @@ public static class AboutDialog
             Grid.SetColumn(right, 1);
             g.Children.Add(left);
             g.Children.Add(right);
+            Anim.FadeBg(g);
             g.PointerEntered += (_, _) => g.Background = Theme.B(Theme.ChipHover);
             g.PointerExited += (_, _) => g.Background = Theme.B(Colors.Transparent);
             return g;

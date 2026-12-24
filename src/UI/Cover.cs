@@ -84,12 +84,16 @@ public sealed class Cover : Grid
     /// </summary>
     public void Zoom(double scale, int ms)
     {
+        // Stop 은 크기를 원래 값(1)으로 되돌린다 — 지금 크기를 붙잡아 거기서부터 이어 움직인다 (안 그러면 마우스를 뗄 때 툭 끊긴다)
+        var from = _zoom.ScaleX;
         _zoomSb?.Stop();
+        _zoom.ScaleX = _zoom.ScaleY = from;
         var sb = new Storyboard();
         foreach (var prop in new[] { "ScaleX", "ScaleY" })
         {
             var a = new DoubleAnimation
             {
+                From = from,
                 To = scale,
                 Duration = TimeSpan.FromMilliseconds(Anim.Enabled ? ms : 1),
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },

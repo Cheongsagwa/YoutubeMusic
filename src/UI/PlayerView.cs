@@ -858,6 +858,7 @@ public sealed class PlayerView : Grid
         {
             var shelves = await InnerTube.Instance.BrowseShelves(id);
             if (_relatedFor != id) return;
+            Skeleton.Leave(_relatedList);
             _relatedList.Children.Clear();
             // pear 관련 항목: 셸프 제목 + ‹ ›, 곡은 4줄 × 2칸씩 넘기는 격자, 나머지는 카드(플레이리스트는 동그라미)
             foreach (var s in shelves.Take(8))
@@ -895,6 +896,7 @@ public sealed class PlayerView : Grid
                 box.Children.Add(sv);
                 ShelvesView.RevealOnHover(box, arrows);
                 _relatedList.Children.Add(box);
+                Anim.Appear(box, Math.Min((_relatedList.Children.Count - 1) * 60, 240));
             }
             _relatedList.Children.Add(new Border { Height = 16 });
         }
@@ -903,6 +905,7 @@ public sealed class PlayerView : Grid
             Log.Warn($"관련 항목 실패: {e.Message}");
             if (_relatedFor != id) return;
             _relatedFor = null; // 탭을 다시 열면 다시 불러온다
+            Skeleton.Leave(_relatedList);
             _relatedList.Children.Clear();
             _relatedList.Children.Add(Notice.Retry(Notice.Say("관련 항목을 불러오지 못함", e), LoadRelated, new Thickness(8, 16, 8, 8)));
         }

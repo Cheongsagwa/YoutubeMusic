@@ -56,14 +56,12 @@ public sealed class CommentsView : Grid
         _composeActions = Actions(_input, () => _ = Send(), () =>
         {
             _input.Text = "";
-            _composeActions.Visibility = Visibility.Collapsed;
+            Fold.Close(_composeActions);
         });
         _composeActions.Visibility = Visibility.Collapsed;
         void Writing()
         {
-            if (_composeActions.Visibility == Visibility.Visible) return;
-            _composeActions.Visibility = Visibility.Visible;
-            Anim.Appear(_composeActions, 0, 6);
+            if (!Fold.IsOpen(_composeActions)) Fold.Open(_composeActions, 6);
         }
         _input.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => Writing()), true);
         _input.TextChanged += (_, _) => { if (_input.Text.Length > 0) Writing(); };
@@ -120,7 +118,7 @@ public sealed class CommentsView : Grid
         // 댓글 쓰기 주소(createParams)는 곡마다 다르다 — 새 곡 것이 올 때까지 입력칸을 닫아 이전 곡에 올라가지 않게
         _createParams = null;
         _compose.Visibility = Visibility.Collapsed;
-        _composeActions.Visibility = Visibility.Collapsed;
+        Fold.Hide(_composeActions);
         _input.Text = "";
         Reload(null);
     }
@@ -138,6 +136,7 @@ public sealed class CommentsView : Grid
         {
             var page = await InnerTube.Instance.Comments(videoId, token);
             if (gen != _gen) return;
+            Skeleton.Leave(_list);
             _list.Children.Clear();
             // 요즘은 개수 글자에 '댓글'이 이미 들어 있다 ('댓글 24개') — 두 번 붙지 않게
             if (token == null || page.Count != null) _header.Text = page.Count is { } cnt ? (cnt.StartsWith("댓글") ? cnt : $"댓글 {cnt}") : "댓글";
@@ -169,6 +168,7 @@ public sealed class CommentsView : Grid
         {
             Log.Warn($"댓글 실패: {e.Message}");
             if (gen != _gen) return;
+            Skeleton.Leave(_list);
             _list.Children.Clear();
             _list.Children.Add(Notice.Retry(Notice.Say("댓글을 불러오지 못함", e), () => Reload(token)));
         }
@@ -202,7 +202,7 @@ public sealed class CommentsView : Grid
             else if (ok)
             {
                 _input.Text = "";
-                _composeActions.Visibility = Visibility.Collapsed;
+                Fold.Close(_composeActions);
                 var mine = Row(new Comment("나", _myAvatarUrl, text, "방금 전", "", ""), reply: false);
                 _list.Children.Insert(0, mine);
                 Anim.Appear(mine);
@@ -228,7 +228,7 @@ public sealed class CommentsView : Grid
         try
         {
             var page = await InnerTube.Instance.Comments(_for, _next);
-            _list.Children.Remove(wait);
+            Skeleton.Leave(_list, wait);
             if (gen == _gen) Add(page, _list);
         }
         catch (Exception e)
@@ -505,9 +505,9 @@ public sealed class CommentsView : Grid
             FrameworkElement? failed = null;
             toggle.Tapped += (_, _) =>
             {
-                var open = thread.Visibility != Visibility.Visible;
-                thread.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                if (open) Anim.Appear(thread, 0, 8);
+                var open = !Fold.IsOpen(thread);
+                if (open) Fold.Open(thread);
+                else Fold.Close(thread);
                 var rot = (RotateTransform)chevron.RenderTransform;
                 Tween.Run(rot, Anim.Medium, Tween.Out, k => rot.Angle = open ? 180 * k : 180 * (1 - k));
                 if (open) LoadReplies();
@@ -522,7 +522,7 @@ public sealed class CommentsView : Grid
                 try
                 {
                     var page = await InnerTube.Instance.Comments(_for, c.RepliesToken, replies: true);
-                    replies.Children.Remove(wait);
+                    Skeleton.Leave(replies, wait);
                     var delay = 0;
                     foreach (var rc in page.Items)
                     {
@@ -535,7 +535,7 @@ public sealed class CommentsView : Grid
                 catch (Exception e)
                 {
                     Log.Warn($"답글 실패: {e.Message}");
-                    replies.Children.Remove(wait);
+                    Skeleton.Leave(replies, wait);
                     loaded = false;
                     replies.Children.Add(failed = Notice.Retry("답글을 불러오지 못함", LoadReplies));
                 }
@@ -551,7 +551,7 @@ public sealed class CommentsView : Grid
             var box = ReplyBox(async t =>
             {
                 if (!await InnerTube.Instance.PostReply(t, replyParams)) return false;
-                thread.Visibility = Visibility.Visible;
+                if (!Fold.IsOpen(thread)) Fold.Open(thread);
                 var mine = Row(new Comment("나", _myAvatarUrl, t, "방금 전", "", ""), reply: true);
                 replies.Children.Insert(0, mine);
                 Anim.Appear(mine, 0, 8);
@@ -562,10 +562,8 @@ public sealed class CommentsView : Grid
             replyClicked = () =>
             {
                 if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
-                var open = box.Visibility != Visibility.Visible;
-                box.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                if (!open) return;
-                Anim.Appear(box, 0, 6);
+                if (Fold.IsOpen(box)) { Fold.Close(box); return; }
+                Fold.Open(box, 6);
                 (box.Children.OfType<StackPanel>().FirstOrDefault()?.Children.OfType<TextBox>().FirstOrDefault())?.Focus(FocusState.Programmatic);
             };
             SetReply(body, replyClicked);
@@ -730,7 +728,7 @@ public sealed class CommentsView : Grid
                 if (await send(t))
                 {
                     input.Text = "";
-                    g.Visibility = Visibility.Collapsed;
+                    Fold.Close(g);
                 }
                 else Toast.Show("답글을 등록하지 못함");
             }
@@ -743,7 +741,7 @@ public sealed class CommentsView : Grid
         }
         var write = new StackPanel();
         write.Children.Add(input);
-        write.Children.Add(Actions(input, Submit, () => { input.Text = ""; g.Visibility = Visibility.Collapsed; }));
+        write.Children.Add(Actions(input, Submit, () => { input.Text = ""; Fold.Close(g); }));
         g.Children.Add(write);
         return g;
     }

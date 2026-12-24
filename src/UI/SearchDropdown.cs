@@ -146,11 +146,7 @@ public sealed class SearchDropdown
             if (_sel == i) _sel = -1;
             else if (_sel > i) _sel--;
             g.IsHitTestVisible = false;
-            Anim.Opacity(g, 0, Anim.Fast);
-            await Task.Delay(Anim.D(Anim.Fast));
-            if (g.Parent != _list) return;
-            _list.Children.Remove(g);
-            if (_rows.Count == 0) Hide();
+            Fold.Remove(g, () => { if (_rows.Count == 0) Hide(); });
         };
         g.Children.Add(x);
         return g;

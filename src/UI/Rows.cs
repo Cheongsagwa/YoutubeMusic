@@ -390,11 +390,12 @@ public sealed class CardView : StackPanel
         };
         PointerExited += (_, _) =>
         {
+            // 감속 곡선은 앞쪽에서 거의 다 사라진다 — 나갈 때는 길게 잡아야 아트가 줄어드는 것과 같이 스르르 빠진다
             img.Zoom(1, Anim.Morph);
-            Anim.Opacity(shade, 0, Anim.Medium);
-            Anim.Opacity(more, 0, Anim.Fast);
+            Anim.Opacity(shade, 0, 800);
+            Anim.Opacity(more, 0, Anim.Morph);
             more.IsHitTestVisible = false;
-            if (play != null) { Anim.Opacity(play, 0, Anim.Fast); play.IsHitTestVisible = false; }
+            if (play != null) { Anim.Opacity(play, 0, Anim.Morph); play.IsHitTestVisible = false; }
         };
         Anim.Pressable(art);
         Tapped += (_, _) => Click?.Invoke(c);

@@ -75,7 +75,7 @@ public sealed class DetailView : ScrollPage
     /// <summary>스켈레톤을 치우고 상태 글자를 다시 쓸 수 있게</summary>
     private void Unskel()
     {
-        if (_skel != null) Body.Children.Remove(_skel);
+        if (_skel != null) Skeleton.Leave(Body, _skel);
         _skel = null;
         _status.Visibility = Visibility.Visible;
     }
@@ -644,7 +644,7 @@ public sealed class DetailView : ScrollPage
         _page?.AudioPlaylistId == playlistId || _browseId == "VL" + playlistId;
 
     /// <summary>이 재생목록에서 곡을 뺐으면 그 줄을 접으며 지운다</summary>
-    private async void OnPlaylistEdited(string playlistId, string? removedVideoId)
+    private void OnPlaylistEdited(string playlistId, string? removedVideoId)
     {
         if (removedVideoId == null || !Shows(playlistId) || _page is not { } page) return;
         var row = _rows.FirstOrDefault(r => r.Track.VideoId == removedVideoId);
@@ -652,9 +652,7 @@ public sealed class DetailView : ScrollPage
         _rows.Remove(row);
         page.Tracks.RemoveAll(t => t.VideoId == removedVideoId);
         _known.Remove(removedVideoId);
-        Anim.Opacity(row, 0, Anim.Fast);
-        await Task.Delay(Anim.Fast);
-        (row.Parent as Panel)?.Children.Remove(row);
+        Fold.Remove(row);
         if (_rows.Count > 0) _rows[^1].Divider = false;
     }
 

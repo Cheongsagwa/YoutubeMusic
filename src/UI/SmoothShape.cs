@@ -89,10 +89,25 @@ internal static class SmoothShape
         var normal = Paint(pill, color);
         pill.Background = normal;
         if (hover is not { } over) return;
-        var hot = Paint(pill, over);
-        pill.PointerEntered += (_, _) => pill.Background = hot;
-        pill.PointerExited += (_, _) => pill.Background = normal;
+        // 그림 붓은 색이 서서히 바뀌지 않는다 → 호버 색 판을 배경과 내용 사이에 깔고 투명도로 섞는다
+        var content = pill.Child;
+        pill.Child = null;
+        var pad = pill.Padding;
+        var hot = new Border { IsHitTestVisible = false, Margin = new Thickness(-pad.Left, -pad.Top, -pad.Right, -pad.Bottom) };
+        hot.Background = Paint(hot, Over(color, over));
+        Anim.V(hot).Opacity = 0;
+        var layers = new Grid();
+        layers.Children.Add(hot);
+        if (content != null) layers.Children.Add(content);
+        pill.Child = layers;
+        pill.PointerEntered += (_, _) => Anim.Opacity(hot, 1, 180);
+        pill.PointerExited += (_, _) => Anim.Opacity(hot, 0, 320);
     }
+
+    /// <summary>under 위에 얹었을 때 want 로 보이는 색 (둘 다 반투명한 같은 색이면 모자란 만큼만)</summary>
+    internal static Color Over(Color under, Color want) =>
+        want.A == 255 || want.A <= under.A ? want
+            : Color.FromArgb((byte)Math.Round(255.0 * (want.A - under.A) / (255 - under.A)), want.R, want.G, want.B);
 
     internal static void ButtonFill(Button button)
     {

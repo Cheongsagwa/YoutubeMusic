@@ -271,7 +271,7 @@ public sealed partial class LyricsView : Grid
         if (s.Loading && _loadingLines == null) Children.Add(_loadingLines = Skeleton.Lyrics(Inset));
         else if (!s.Loading && _loadingLines != null)
         {
-            Children.Remove(_loadingLines);
+            Skeleton.Leave(this, _loadingLines);
             _loadingLines = null;
         }
         _empty.Text = s.Loading ? "" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못함") : "";
