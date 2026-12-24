@@ -191,7 +191,13 @@ public sealed class TrackRow : Grid
             _eq = new Equalizer { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 4, 4) };
             _artBox.Children.Add(_eq);
             _hover.Background = Theme.B(Theme.Selected);
-            Anim.V(_hover).Opacity = 1;
+            if (IsLoaded)
+            {
+                Anim.V(_eq).Opacity = 0;
+                Anim.Opacity(_eq, 1, 320);
+                Anim.Opacity(_hover, 1, 320);
+            }
+            else Anim.V(_hover).Opacity = 1;
         }
         else if (!current && _eq != null)
         {
@@ -199,7 +205,8 @@ public sealed class TrackRow : Grid
             _eq.Stop();
             _eq = null;
             _hover.Background = Theme.B(Theme.ChipHover);
-            Anim.V(_hover).Opacity = 0;
+            if (IsLoaded) Anim.Opacity(_hover, 0, 240);
+            else Anim.V(_hover).Opacity = 0;
         }
     }
 }

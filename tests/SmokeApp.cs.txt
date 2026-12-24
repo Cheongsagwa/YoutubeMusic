@@ -208,6 +208,7 @@ public partial class App : Application
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         typeof(PlayerService).GetProperty("Instance")!.SetValue(null,
             System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PlayerService)));
+        typeof(PlayerService).GetProperty("Queue")!.SetValue(PlayerService.Instance, new List<Track>());
         var view = new LyricsView();
         var lyricsWindow = new Window { Content = view };
         var button = (IconButton)typeof(LyricsView).GetField("_translate",flags)!.GetValue(view)!;
@@ -604,6 +605,7 @@ public partial class App : Application
                 Anim.SmoothCurve[0] != 0 || Anim.SmoothCurve[^1] != 1)
                 throw new Exception("motion settling");
             CheckRepeat();
+            await CheckPlayingMark();
             var translation = await CheckTranslation();
             // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
             CheckQuickRows();
@@ -662,6 +664,21 @@ public partial class App : Application
         var button = new Border();
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
+    }
+    // 재생 중 표시: 곡이 바뀌면 막대가 사라지고, 흐려지는 사이 다시 재생되면 남는다
+    static async Task CheckPlayingMark()
+    {
+        var art = new Cover(null, 48, 48, 86, 6);
+        int plain = art.Children.Count;
+        int Bars() => art.Children.OfType<Equalizer>().Count();
+        art.SetPlaying(true); art.SetPlaying(true);
+        if (Bars() != 1 || !art.Playing) throw new Exception("playing mark");
+        art.SetPlaying(false); art.SetPlaying(true);
+        await Task.Delay(400);
+        if (Bars() != 1) throw new Exception("playing mark lost");
+        art.SetPlaying(false);
+        await Task.Delay(400);
+        if (Bars() != 0 || art.Children.Count != plain) throw new Exception("playing mark left");
     }
     // 재생목록 추천 칩: 불러오기에 실패하거나 빈 목록이 오면 곡을 그대로 두고 칩을 되돌린다
     static async Task CheckQueueChips()

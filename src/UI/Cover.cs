@@ -2,6 +2,7 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Composition;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.Graphics.DirectX;
+using OneMusic.Core;
 
 namespace OneMusic.UI;
 
@@ -58,7 +59,7 @@ public sealed class Cover : Grid
         _brush.ImageOpened += (_, _) =>
         {
             done();
-            Anim.Opacity(_image, _dim ? DimLevel : 1, 360);
+            Anim.Opacity(_image, Level, 360);
             // 그림이 오면 회색 칸은 치운다 — 둥근 칸 두 장의 가장자리가 겹쳐 모서리에 옅은 테두리가 생겼다
             _placeholder.Visibility = Visibility.Collapsed;
             Opened?.Invoke();
@@ -68,6 +69,7 @@ public sealed class Cover : Grid
     }
 
     private const float DimLevel = 0.6f;
+    private float Level => _dim || Playing ? DimLevel : 1;
 
     /// <summary>
     /// 그림 자체를 어둡게 (마우스를 올린 곡 줄) — 위에 둥근 검은 덮개를 따로 얹으면
@@ -76,7 +78,54 @@ public sealed class Cover : Grid
     public void Dim(bool on)
     {
         _dim = on;
-        if (_placeholder.Visibility == Visibility.Collapsed) Anim.Opacity(_image, on ? DimLevel : 1, Anim.Fast);
+        if (_placeholder.Visibility == Visibility.Collapsed) Anim.Opacity(_image, Level, Anim.Fast);
+    }
+
+    private Equalizer? _bars;
+    /// <summary>이 그림의 곡이 지금 재생 중인지 (FollowPlaying 을 건 그림만)</summary>
+    internal bool Playing { get; private set; }
+
+    /// <summary>
+    /// 이 곡이 재생 중이면 그림을 어둡게 하고 오른쪽 아래에 이퀄라이저 (곡 줄 TrackRow 와 같은 표시).
+    /// 화면에 붙어 있는 동안만 재생기를 듣는다
+    /// </summary>
+    internal void FollowPlaying(string? videoId)
+    {
+        if (string.IsNullOrEmpty(videoId)) return;
+        void Update() => SetPlaying(PlayerService.Instance.Current?.VideoId == videoId);
+        Loaded += (_, _) =>
+        {
+            PlayerService.Instance.TrackChanged -= Update;
+            PlayerService.Instance.TrackChanged += Update;
+            Update();
+        };
+        Unloaded += (_, _) => PlayerService.Instance.TrackChanged -= Update;
+    }
+
+    internal async void SetPlaying(bool on)
+    {
+        if (Playing == on) return;
+        Playing = on;
+        if (_placeholder.Visibility == Visibility.Collapsed) Anim.Opacity(_image, Level, 320);
+        if (on)
+        {
+            if (_bars == null)
+            {
+                _bars = new Equalizer { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 5, 5) };
+                Anim.V(_bars).Opacity = 0;
+                Children.Add(_bars);
+            }
+            Anim.Opacity(_bars, 1, 320);
+            return;
+        }
+        if (_bars is not { } bars) return;
+        Anim.Opacity(bars, 0, 240);
+        await Task.Delay(Anim.D(240));
+        // 흐려지는 사이 다시 재생됐으면 그대로 둔다
+        if (Playing || _bars != bars) return;
+        bars.Stop();
+        Children.Remove(bars);
+        _bars = null;
     }
 
     /// <summary>

@@ -554,13 +554,17 @@ public sealed class PlayerView : Grid
             _rows.Count > 0 && _dragSibs.Count == 0 && _gesture == 0 && _queueScroll.ViewportHeight > 0;
         int first = Math.Max(0, (int)(_queueScroll.VerticalOffset / 70) - 4);
         int last = first + (int)(_queueScroll.ViewportHeight / 70) + 9;
+        bool stale = _queueDirty;
         _queueDirty = false;
         _source.Text = _p.QueueTitle ?? (_p.Current != null ? $"{_p.Current.Title} 믹스" : "");
         bool repeating = _p.Repeat != RepeatMode.Off;
         _autoRow.IsHitTestVisible = !repeating;
         _autoRow.Opacity = repeating ? 0.55 : 1;
         _autoplay.Set(_p.Autoplay, false);
-        foreach (var r in _rows) (r.Parent as Panel)?.Children.Remove(r);
+        if (!stale && FoldAutoplay(repeating)) return;
+        // 접히는 중인 자동재생 구간에 든 줄까지 모두 떼어 놓는다 (다시 쓰는 줄이라 다른 칸에 붙어 있으면 못 넣는다)
+        foreach (var r in _rowCache.Values.Concat(_rows)) (r.Parent as Panel)?.Children.Remove(r);
+        _autoSection = null;
         _queue.Children.Clear();
         _rows.Clear();
         var q = _p.Queue;
@@ -642,6 +646,23 @@ public sealed class PlayerView : Grid
         AddWait(autoRows);
         section.Children.Add(autoRows);
         _queue.Children.Add(section);
+        _autoSection = section;
+        _autoSectionQueue = q;
+    }
+
+    private StackPanel? _autoSection;
+    private List<Track>? _autoSectionQueue;
+
+    /// <summary>자동재생만 껐으면 목록을 다시 그리지 않고 그 구간만 흐려지며 접는다 (켤 때 떠오르는 것과 짝)</summary>
+    private bool FoldAutoplay(bool repeating)
+    {
+        if (_autoSection is not { } section || repeating || _p.Autoplay || !_p.ShowAutoplayToggle || _shownAutoplay != true ||
+            !Anim.Enabled || !section.IsLoaded || !ReferenceEquals(_autoSectionQueue, _p.Queue)) return false;
+        _autoSection = null;
+        _shownAutoplay = false;
+        _rows.RemoveAll(r => section.Children.OfType<Panel>().Any(p => p.Children.Contains(r)));
+        Fold.Remove(section);
+        return true;
     }
 
     private ScrollViewer? _chipScroll;

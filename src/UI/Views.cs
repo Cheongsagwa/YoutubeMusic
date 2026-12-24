@@ -817,15 +817,22 @@ public sealed class ShelvesView : ScrollPage
         var next = Arrow(Icons.ChevronRight, 1);
         panel.Children.Add(prev);
         panel.Children.Add(next);
+        // 끝에 닿으면 서서히 흐려진다 (처음 자리를 잡을 때는 바로)
+        void Fade(IconButton b, bool can)
+        {
+            if (b.Tag is bool was && was == can) return;
+            if (b.Tag is bool && b.IsLoaded) Anim.Opacity(b, can ? 1 : 0.35f, 220);
+            else Anim.V(b).Opacity = can ? 1 : 0.35f;
+            b.Tag = can;
+            b.IsHitTestVisible = can;
+        }
         void Update()
         {
             var canPrev = sv.HorizontalOffset > 1;
             var canNext = sv.HorizontalOffset < sv.ScrollableWidth - 1;
             prev.Visibility = next.Visibility = sv.ScrollableWidth > 1 ? Visibility.Visible : Visibility.Collapsed;
-            prev.Opacity = canPrev ? 1 : 0.35;
-            next.Opacity = canNext ? 1 : 0.35;
-            prev.IsHitTestVisible = canPrev;
-            next.IsHitTestVisible = canNext;
+            Fade(prev, canPrev);
+            Fade(next, canNext);
         }
         sv.ViewChanged += (_, _) => Update();
         sv.SizeChanged += (_, _) => Update();
@@ -853,6 +860,7 @@ public sealed class ShelvesView : ScrollPage
         var art = new Cover(t.Thumb, 48, 48, 86, Theme.RadiusThumb)
             { HorizontalAlignment = HorizontalAlignment.Left, CanDrag = true, Background = Theme.B(Colors.Transparent) };
         ArtDrop.Attach(art, () => t);
+        art.FollowPlaying(t.VideoId);
         g.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2, Margin = new Thickness(8, 0, 0, 0) };
         if (t.Rank != null)
@@ -1074,6 +1082,7 @@ public sealed class SearchView : ScrollPage
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var art = new Cover(it.Thumb, 100, 100, 178, it.Round ? 50 : 10);
+        art.FollowPlaying(it.Track?.VideoId);
         g.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
         text.Children.Add(Theme.Text(it.Title, 24, FontWeights.ExtraBold, Theme.OnSurface));
@@ -1192,6 +1201,7 @@ public sealed class SearchView : ScrollPage
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var art = new Cover(it.Thumb, 56, 56, 100, it.Round ? 28 : 6) { VerticalAlignment = VerticalAlignment.Center };
+        art.FollowPlaying(it.Track?.VideoId);
         inner.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
         text.Children.Add(Theme.Text(it.Title, 15, FontWeights.Bold, Theme.OnSurface));

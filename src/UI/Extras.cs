@@ -549,14 +549,18 @@ public static class AboutDialog
             list.Children.Add(row);
         }
         var chevron = Theme.Icon(Icons.ChevronDown, 16, Theme.Secondary, stroke: true);
+        var turn = new RotateTransform();
+        chevron.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        chevron.RenderTransform = turn;
         var header = Row(Theme.Text("오픈소스 라이선스", 14, FontWeights.SemiBold, Colors.White), chevron);
         Anim.Hand(header);
         header.Tapped += (_, _) =>
         {
-            var open = list.Visibility == Visibility.Collapsed;
-            list.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            chevron.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-            chevron.RenderTransform = new RotateTransform { Angle = open ? 180 : 0 };
+            var open = !Fold.IsOpen(list);
+            if (open) Fold.Open(list);
+            else Fold.Close(list);
+            var from = turn.Angle;
+            Tween.Run(turn, Anim.Medium, Tween.Out, k => turn.Angle = from + ((open ? 180 : 0) - from) * k);
         };
         var box = new StackPanel { Margin = new Thickness(-12, 0, -12, 0) };
         box.Children.Add(header);

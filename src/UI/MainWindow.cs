@@ -800,7 +800,8 @@ public sealed class MainWindow : Window
             kept.ScrollTo(kept.RestoreOffset);
             kept.RestoreOffset = 0;
         }
-        Anim.Appear(prev, 0, 12);
+        // 들어갈 때(아래에서 위로)와 반대로 위에서 내려온다
+        Anim.Appear(prev, 0, -12);
         SyncNavGlass();
         SyncPageBg();
     }
