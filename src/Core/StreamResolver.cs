@@ -485,9 +485,126 @@ public sealed class StreamResolver
     // 곡마다 yt-dlp 를 새로 켜면 시작에만 1초 넘게 들어서, 플러그인으로 한 번 켜 두고 곡 ID 만 넘긴다 (주소 약 4.4초 → 1.8초).
     // 쿠키는 메모리로 읽은 뒤 바로 지운다. 앱을 켤 때 미리 켜 두고, 쿠키가 낡기 전에(9분) 또는 계정이 바뀌면 뒤에서 다시 켠다.
     // 다시 켜는 걸 기다리면 새로 켜는 것보다 느려서, 준비 안 됐으면 기다리지 않고 ViaColdPremium
-    private const string WarmPlugin = """
-        import os, sys, threading
+    // 곡마다 되풀이하던 일도 한 번만 한다 (아래 speed_up): 유튜브 플레이어 코드 분석은 켜 둔 Node.js 에 남기고, 설정 페이지는 기억해 둔다.
+    // 어느 쪽이든 안 되면 yt-dlp 가 원래 하던 방식으로 넘어간다
+    private const string WarmPlugin = """"
+        import json, os, subprocess, sys, threading, time
         from yt_dlp.extractor.common import InfoExtractor
+
+        out_lock = threading.Lock()
+
+        def send(text):
+            with out_lock:
+                sys.stdout.write(text.replace('\n', ' ') + '\n'); sys.stdout.flush()
+
+        # yt-dlp 의 풀이 코드(yt_dlp_ejs)를 그대로 쓰고, 분석한 플레이어만 메모리에 남긴다
+        NODE = r"""
+        const rl = require('readline').createInterface({ input: process.stdin, crlfDelay: Infinity });
+        let jsc, url, prep;
+        rl.on('line', line => {
+          let o;
+          try {
+            const m = JSON.parse(line);
+            if (m.lib) {
+              jsc = new Function(m.lib + ';\nconst L = (lib && lib.lib) || lib; const require = n => L[n];\n' + m.core + ';\nreturn jsc;')().default;
+              o = { type: 'ready' };
+            } else if (m.player) {
+              o = jsc({ type: 'player', player: m.player, requests: m.requests, output_preprocessed: true });
+              if (o.preprocessed_player) { url = m.url; prep = o.preprocessed_player; delete o.preprocessed_player; }
+            } else if (prep && url === m.url) o = jsc({ type: 'preprocessed', preprocessed_player: prep, requests: m.requests });
+            else o = { type: 'miss' };
+          } catch (e) { o = { type: 'error', error: String(e) }; }
+          process.stdout.write(JSON.stringify(o) + '\n');
+        });
+        """
+
+        class Solver:
+            def __init__(self):
+                self.lock, self.node, self.fails = threading.Lock(), None, 0
+
+            def ask(self, msg):
+                # 답이 없으면 끝내서 읽기가 풀리게 한다
+                stop = threading.Timer(6, self.node.kill)
+                stop.start()
+                try:
+                    self.node.stdin.write(json.dumps(msg) + '\n'); self.node.stdin.flush()
+                    return json.loads(self.node.stdout.readline())
+                finally:
+                    stop.cancel()
+
+            def solve(self, provider, player, url, requests):
+                with self.lock:
+                    if self.fails >= 3:
+                        raise RuntimeError('off')
+                    try:
+                        if self.node is None or self.node.poll() is not None:
+                            info = provider.runtime_info
+                            allow = ['--permission'] if info.version_tuple >= (23, 5, 0) else ['--experimental-permission', '--no-warnings=ExperimentalWarning']
+                            self.node = subprocess.Popen([info.path, *allow, '-e', NODE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                         stderr=subprocess.DEVNULL, text=True, encoding='utf-8', creationflags=0x08000000)
+                            if self.ask({'lib': provider._lib_script.code, 'core': provider._core_script.code})['type'] != 'ready':
+                                raise RuntimeError('not ready')
+                        reply = self.ask({'url': url, 'requests': requests})
+                        if reply['type'] == 'miss':
+                            reply = self.ask({'url': url, 'player': player, 'requests': requests})
+                        if reply['type'] != 'result' or any(x['type'] != 'result' for x in reply['responses']):
+                            raise RuntimeError('no result')
+                        self.fails = 0
+                        return json.dumps(reply)
+                    except BaseException:
+                        self.fails += 1
+                        if self.node is not None:
+                            self.node.kill()
+                            self.node = None
+                        raise
+
+        def speed_up():
+            from yt_dlp.extractor.youtube import YoutubeIE
+            from yt_dlp.extractor.youtube.jsc._builtin.node import NodeJCP
+
+            solver, job = Solver(), threading.local()
+            construct, run, download = NodeJCP._construct_stdin, NodeJCP._run_js_runtime, YoutubeIE._download_ytcfg
+
+            def new_construct(self, player, preprocessed, requests):
+                job.args = (player, preprocessed, requests)
+                return ''
+
+            def new_run(self, stdin):
+                player, preprocessed, requests = job.args
+                job.args = None
+                try:
+                    if preprocessed:
+                        raise RuntimeError('preprocessed')
+                    return solver.solve(self, player, requests[0].input.player_url,
+                                        [{'type': r.type.value, 'challenges': r.input.challenges} for r in requests])
+                except Exception as e:
+                    send('LOG solver ' + repr(e)[:150])
+                    return run(self, construct(self, player, preprocessed, requests))
+
+            configs, config_lock = {}, threading.Lock()
+
+            def new_download(self, client, video_id):
+                with config_lock:
+                    if not configs.get(client):
+                        configs[client] = download(self, client, video_id)
+                    return configs[client]
+
+            NodeJCP._construct_stdin, NodeJCP._run_js_runtime = new_construct, new_run
+            YoutubeIE._download_ytcfg = new_download
+
+        def prepare(ydl):
+            """첫 곡도 빠르게 — 설정과 플레이어 코드를 미리 받아 분석해 둔다 (곡은 묻지 않는다)"""
+            try:
+                from yt_dlp.extractor.youtube.jsc.provider import JsChallengeRequest, JsChallengeType, NChallengeInput
+                t = time.time()
+                ie = ydl.get_info_extractor('Youtube')
+                ie.initialize()
+                client = ie._configuration_arg('player_client')[0]
+                url = ie._extract_player_url(ie._download_ytcfg(client, None))
+                ie._jsc_director.bulk_solve([JsChallengeRequest(JsChallengeType.N, NChallengeInput(url, ['AbCdEfGhIjKlMnOp']))])
+                send(f'LOG prepared {(time.time() - t) * 1000:.0f} ms')
+            except BaseException as e:
+                send('LOG prepare ' + repr(e)[:150])
 
         class OneMusicDaemonIE(InfoExtractor):
             IE_NAME = 'onemusic'
@@ -497,12 +614,10 @@ public sealed class StreamResolver
                 ydl = self._downloader
                 ydl.cookiejar  # 쿠키 파일이 지워지기 전에 읽어 둔다
                 ydl.params['ignoreerrors'] = False  # 기본값이면 실패해도 None 만 와서 이유를 알 수 없다
-                out = sys.stdout
-                lock = threading.Lock()
-
-                def send(text):
-                    with lock:
-                        out.write(text + '\n'); out.flush()
+                try:
+                    speed_up()
+                except Exception as e:
+                    send('LOG speed_up ' + repr(e)[:150])
 
                 def work(vid):
                     try:
@@ -512,12 +627,13 @@ public sealed class StreamResolver
                         send('ERR ' + vid + ' ' + str(e).replace('\n', ' ')[:200])
 
                 send('READY')
+                threading.Thread(target=prepare, args=(ydl,), daemon=True).start()
                 for line in sys.stdin:
                     vid = line.strip()
                     if vid:
                         threading.Thread(target=work, args=(vid,), daemon=True).start()
                 os._exit(0)  # 정상 종료하면 yt-dlp 가 쿠키를 파일로 다시 쓴다
-        """;
+        """";
 
     private readonly SemaphoreSlim _warmGate = new(1, 1);
     /// <summary>켜 둔 yt-dlp 하나 — 여러 곡을 동시에 물어보고, 답은 곡 ID 로 짝을 맞춘다</summary>
@@ -534,7 +650,8 @@ public sealed class StreamResolver
             try
             {
                 while (await Process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
-                    if (line.Split(' ', 3) is { Length: 3 } parts && Waiting.TryRemove(parts[1], out var reply)) reply.TrySetResult(line);
+                    if (line.StartsWith("LOG ")) Log.Info($"켜 둔 yt-dlp: {line[4..]}");
+                    else if (line.Split(' ', 3) is { Length: 3 } parts && Waiting.TryRemove(parts[1], out var reply)) reply.TrySetResult(line);
             }
             catch { /* 끝난 프로세스 */ }
             Dead = true;
@@ -685,7 +802,7 @@ public sealed class StreamResolver
     private Task<string?>? _accountArgs;
     private CookieContainer? _accountJar;
 
-    /// <summary>yt-dlp 가 웹페이지를 건너뛰게 넘길 계정 식별값 (configs 까지 건너뛰면 YouTube 가 음원 주소를 안 준다, 2026-12). 뒤에서 받고, 준비되기 전이면 빈 값 → 원래 방식</summary>
+    /// <summary>yt-dlp 가 웹페이지를 건너뛰게 넘길 계정 식별값 (configs 까지 건너뛰면 YouTube 가 음원 주소를 안 준다, 2026-12. initial_data 는 재생에 안 쓰는 곡 정보라 뺀다 — 곡마다 0.7초). 뒤에서 받고, 준비되기 전이면 빈 값 → 원래 방식</summary>
     private string PremiumFastArgs()
     {
         if (_accountJar != Auth.Cookies)
@@ -708,7 +825,7 @@ public sealed class StreamResolver
             var html = await http.GetStringAsync("https://music.youtube.com/");
             var sync = Regex.Match(html, "\"DATASYNC_ID\":\"([^\"]+)\"").Groups[1].Value;
             var visitor = Regex.Match(html, "\"VISITOR_DATA\":\"([^\"]+)\"").Groups[1].Value;
-            return sync.Length > 0 && visitor.Length > 0 ? $";player_skip=webpage;visitor_data={visitor};data_sync_id={sync}" : null;
+            return sync.Length > 0 && visitor.Length > 0 ? $";player_skip=webpage,initial_data;visitor_data={visitor};data_sync_id={sync}" : null;
         }
         catch (Exception e)
         {
