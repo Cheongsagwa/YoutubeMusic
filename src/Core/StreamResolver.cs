@@ -558,11 +558,18 @@ public sealed class StreamResolver
                             self.node = None
                         raise
 
+        job = threading.local()  # plain 이면 이 스레드는 yt-dlp 원래 방식 그대로
+        state = {'premium': False, 'off': False, 'fails': 0}
+
+        def plain():
+            return state['off'] or getattr(job, 'plain', False)
+
         def speed_up():
             from yt_dlp.extractor.youtube import YoutubeIE
             from yt_dlp.extractor.youtube.jsc._builtin.node import NodeJCP
 
-            solver, job = Solver(), threading.local()
+            solver = Solver()
+            download_data, is_premium = YoutubeIE._download_initial_data, YoutubeIE._is_premium_subscriber
             construct, run, download = NodeJCP._construct_stdin, NodeJCP._run_js_runtime, YoutubeIE._download_ytcfg
 
             def new_construct(self, player, preprocessed, requests):
@@ -572,6 +579,8 @@ public sealed class StreamResolver
             def new_run(self, stdin):
                 player, preprocessed, requests = job.args
                 job.args = None
+                if plain():
+                    return run(self, construct(self, player, preprocessed, requests))
                 try:
                     if preprocessed:
                         raise RuntimeError('preprocessed')
@@ -584,6 +593,8 @@ public sealed class StreamResolver
             configs, config_lock = {}, threading.Lock()
 
             def new_download(self, client, video_id):
+                if plain():
+                    return download(self, client, video_id)
                 with config_lock:
                     if not configs.get(client):
                         configs[client] = download(self, client, video_id)
@@ -592,16 +603,42 @@ public sealed class StreamResolver
             NodeJCP._construct_stdin, NodeJCP._run_js_runtime = new_construct, new_run
             YoutubeIE._download_ytcfg = new_download
 
+            # 곡 정보(next)는 재생에 안 쓰지만 yt-dlp 가 여기서 프리미엄 계정인지 읽는다 — 아니라고 보면 web_music 주소를 버린다.
+            # 진짜 응답에서 프리미엄으로 확인되면 기억하고, 그 뒤로는 받지 않는다 (계정이 바뀌면 프로세스도 새로 켠다)
+            def new_download_data(self, *args, **kwargs):
+                return {} if state['premium'] and not plain() else download_data(self, *args, **kwargs)
+
+            def new_is_premium(self, initial_data):
+                if state['premium'] and not plain():
+                    return True
+                found = bool(is_premium(self, initial_data))
+                if found:
+                    state['premium'] = True
+                return found
+
+            YoutubeIE._download_initial_data, YoutubeIE._is_premium_subscriber = new_download_data, new_is_premium
+
         def prepare(ydl):
-            """첫 곡도 빠르게 — 설정과 플레이어 코드를 미리 받아 분석해 둔다 (곡은 묻지 않는다)"""
+            """첫 곡도 빠르게 — 프리미엄 확인, 설정 · 플레이어 코드 분석을 미리 해 둔다"""
+            def premium(ie):
+                try:
+                    # 계정 정보는 어느 곡의 응답에나 똑같이 들어 있어 공개 곡 하나로 묻는다 (정보만 — 재생 기록에 안 남는다)
+                    data = ie._download_initial_data('dQw4w9WgXcQ', None, 'web', ie._get_default_ytcfg('web'))
+                    send(f'LOG premium {bool(ie._is_premium_subscriber(data))}')
+                except BaseException as e:
+                    send('LOG premium ' + repr(e)[:150])
+
             try:
                 from yt_dlp.extractor.youtube.jsc.provider import JsChallengeRequest, JsChallengeType, NChallengeInput
                 t = time.time()
                 ie = ydl.get_info_extractor('Youtube')
                 ie.initialize()
+                asking = threading.Thread(target=premium, args=(ie,), daemon=True)
+                asking.start()
                 client = ie._configuration_arg('player_client')[0]
                 url = ie._extract_player_url(ie._download_ytcfg(client, None))
                 ie._jsc_director.bulk_solve([JsChallengeRequest(JsChallengeType.N, NChallengeInput(url, ['AbCdEfGhIjKlMnOp']))])
+                asking.join(10)
                 send(f'LOG prepared {(time.time() - t) * 1000:.0f} ms')
             except BaseException as e:
                 send('LOG prepare ' + repr(e)[:150])
@@ -619,10 +656,23 @@ public sealed class StreamResolver
                 except Exception as e:
                     send('LOG speed_up ' + repr(e)[:150])
 
+                def get(vid):
+                    return ydl.extract_info('https://music.youtube.com/watch?v=' + vid, download=False)['url']
+
                 def work(vid):
                     try:
-                        info = ydl.extract_info('https://music.youtube.com/watch?v=' + vid, download=False)
-                        send('OK ' + vid + ' ' + info['url'])
+                        try:
+                            found = get(vid)
+                        except Exception:
+                            if state['off']:
+                                raise
+                            # 줄인 방식 탓일 수 있다 — 같은 프로세스에서 원래 방식으로 한 번 더. 두 번 그러면 계속 원래 방식
+                            job.plain = True
+                            found = get(vid)
+                            state['fails'] += 1
+                            state['off'] = state['fails'] >= 2
+                            send(f"LOG plain worked, off={state['off']}")
+                        send('OK ' + vid + ' ' + found)
                     except BaseException as e:
                         send('ERR ' + vid + ' ' + str(e).replace('\n', ' ')[:200])
 
@@ -802,7 +852,7 @@ public sealed class StreamResolver
     private Task<string?>? _accountArgs;
     private CookieContainer? _accountJar;
 
-    /// <summary>yt-dlp 가 웹페이지를 건너뛰게 넘길 계정 식별값 (configs 까지 건너뛰면 YouTube 가 음원 주소를 안 준다, 2026-12. initial_data 는 재생에 안 쓰는 곡 정보라 뺀다 — 곡마다 0.7초). 뒤에서 받고, 준비되기 전이면 빈 값 → 원래 방식</summary>
+    /// <summary>yt-dlp 가 웹페이지를 건너뛰게 넘길 계정 식별값 (configs 까지 건너뛰면 YouTube 가 음원 주소를 안 준다, 2026-12. initial_data 를 여기서 빼면 프리미엄 계정인지 몰라 774 주소를 버린다 — WarmPlugin 이 한 번만 받는다). 뒤에서 받고, 준비되기 전이면 빈 값 → 원래 방식</summary>
     private string PremiumFastArgs()
     {
         if (_accountJar != Auth.Cookies)
@@ -825,7 +875,7 @@ public sealed class StreamResolver
             var html = await http.GetStringAsync("https://music.youtube.com/");
             var sync = Regex.Match(html, "\"DATASYNC_ID\":\"([^\"]+)\"").Groups[1].Value;
             var visitor = Regex.Match(html, "\"VISITOR_DATA\":\"([^\"]+)\"").Groups[1].Value;
-            return sync.Length > 0 && visitor.Length > 0 ? $";player_skip=webpage,initial_data;visitor_data={visitor};data_sync_id={sync}" : null;
+            return sync.Length > 0 && visitor.Length > 0 ? $";player_skip=webpage;visitor_data={visitor};data_sync_id={sync}" : null;
         }
         catch (Exception e)
         {
