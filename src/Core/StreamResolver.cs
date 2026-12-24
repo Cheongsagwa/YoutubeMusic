@@ -205,21 +205,37 @@ public sealed class StreamResolver
         if (!fresh && await Offline.Instance.Open(videoId) is { } saved)
         {
             job.RetryHighAt = long.MaxValue;
-            lock (_quality) _quality[videoId] = ("저장할 때 받은 음질", "오프라인 저장", null);
+            var head = new byte[4];
+            using (var file = saved.Stream()) await file.ReadExactlyAsync(head, ct);
+            lock (_quality) _quality[videoId] = ("저장할 때 받은 음질", WebM.Is(head) ? "Opus · WebM" : "AAC · M4A", "오프라인 저장", null);
             return saved;
         }
         // 전에 들었던 곡이면 디스크 캐시에서 (yt-dlp · 인터넷 없이 바로)
         bool wantHigh = !fresh && PremiumReady;
         if (!fresh && await AudioCache.Read(videoId, wantHigh) is { } cached)
         {
-            Log.Info($"오디오 캐시에서 {videoId}: {cached.Bytes.Length / 1024} KB{(cached.Hq ? " (256k)" : "")}");
-            job.RetryHighAt = cached.Hq ? long.MaxValue : 0;
-            SetQuality(videoId, cached.Hq ? "141" : "140", null);
-            return cached.Bytes;
+            return Cached(cached, IsHigh(cached.Tag) ? long.MaxValue : 0);
+        }
+        AudioFile Cached((AudioFile Bytes, string Tag) c, long retryAt)
+        {
+            Log.Info($"오디오 캐시에서 {videoId}: {c.Bytes.Length / 1024} KB (itag {c.Tag})");
+            job.RetryHighAt = retryAt;
+            SetQuality(videoId, c.Tag, null);
+            return c.Bytes;
         }
         ct.ThrowIfCancellationRequested();
-        var url = await Resolve(videoId, fresh, ct);
+        string? url = null;
+        try { url = await Resolve(videoId, fresh, ct); }
+        catch (Exception) when (wantHigh && !ct.IsCancellationRequested)
+        {
+            // 인터넷이 없거나 막혔으면 어떤 음질이든 캐시로
+            if (await AudioCache.Read(videoId, false) is { } any) return Cached(any, Environment.TickCount64 + 120_000);
+            throw;
+        }
         ct.ThrowIfCancellationRequested();
+        // 이번엔 높은 음질을 못 받았는데 예전에 받아 둔 256k 가 있으면 그게 낫다
+        if (wantHigh && !IsHigh(AudioTag(url)) && await AudioCache.ReadAac(videoId) is { } old)
+            return Cached(old, Environment.TickCount64 + 120_000);
         var sw = Stopwatch.StartNew();
         void Ready(ProgressiveBuffer buffer)
         {
@@ -247,9 +263,39 @@ public sealed class StreamResolver
         var client = System.Text.RegularExpressions.Regex.Match(url, @"[?&]c=([^&]+)").Groups[1].Value;
         Log.Info($"오디오 받음 {videoId}: {bytes.Length / 1024} KB / {sw.ElapsedMilliseconds} ms (클라이언트 {client}){(fixedCount > 0 ? " (편집 목록 정리)" : "")}");
         var itag = AudioTag(url);
-        job.RetryHighAt = itag == "141" ? long.MaxValue : wantHigh ? Environment.TickCount64 + 120_000 : 0;
-        if (itag is "140" or "141") AudioCache.Write(videoId, bytes, itag == "141");
+        job.RetryHighAt = IsHigh(itag) ? long.MaxValue : wantHigh ? Environment.TickCount64 + 120_000 : 0;
+        if (itag == "140" || IsHigh(itag)) AudioCache.Write(videoId, bytes, itag);
         return bytes;
+    }
+
+    /// <summary>
+    /// 파일로 내려받을 AAC(m4a). 재생은 Opus(webm)를 먼저 쓰지만, webm 은 탐색기 · 다른 음악 앱에서 앨범아트와 곡 정보가 잘 안 보인다.
+    /// m4a 가 아예 없는 곡이면 webm 이 올 수도 있다
+    /// </summary>
+    internal async Task<byte[]> M4a(string videoId, CancellationToken ct = default)
+    {
+        async Task<byte[]> Fetch(string address)
+        {
+            var bytes = await AudioDownload.Read(_media, address, address.Contains("c=ANDROID_VR") ? VrAgent : null, ct);
+            if (!WebM.Is(bytes)) Mp4Fix.NeutralizeEditLists(bytes);
+            return bytes;
+        }
+        if (!PremiumReady)
+        {
+            var bytes = await Audio(videoId, false, ct);
+            return WebM.Is(bytes) ? await Fetch(await Resolve(videoId, true, ct)) : bytes;
+        }
+        if (await AudioCache.ReadAac(videoId) is { } cached) return await cached.Bytes.Bytes();
+        if (!InnerTube.Instance.LoggedOut)
+        {
+            try
+            {
+                await EnsureYtDlp(ct);
+                return await Fetch(await ViaColdPremium(videoId, ct, AacFormat));
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested) { Log.Warn($"AAC 256k 받기 실패 ({videoId}): {e.Message} → 보통 음질"); }
+        }
+        return await Fetch(await Resolve(videoId, true, ct));
     }
 
     private async Task<byte[]> VideoHeader(string url)
@@ -262,7 +308,7 @@ public sealed class StreamResolver
         return await res.Content.ReadAsByteArrayAsync();
     }
 
-    /// <summary>전문 통계용 — 받은 주소의 형식(itag · mime) · 크기 · 출처</summary>
+    /// <summary>전문 통계용 — 음질 · 포맷 · 크기 · 출처</summary>
     public List<(string, string)> Info(string videoId)
     {
         var list = new List<(string, string)>();
@@ -271,14 +317,13 @@ public sealed class StreamResolver
         {
             if (!_quality.TryGetValue(videoId, out var info)) return list;
             list.Add(("음질", info.Label));
+            list.Add(("포맷", info.Format));
             list.Add(("출처", info.Source));
             url = info.Url;
         }
         if (url != null)
         {
             var q = System.Web.HttpUtility.ParseQueryString(new Uri(url).Query);
-            if (q["itag"] is { } itag) list.Add(("itag", itag));
-            if (q["mime"] is { } mime) list.Add(("형식", mime));
             if (q["clen"] is { } clen && long.TryParse(clen, out var n)) list.Add(("크기", $"{n / 1024.0 / 1024.0:0.0} MB"));
             if (q["dur"] is { } dur) list.Add(("길이", $"{dur} 초"));
             if (q["expire"] is { } exp && long.TryParse(exp, out var e))
@@ -320,7 +365,7 @@ public sealed class StreamResolver
         // 복구 중이면 잠깐(2초까지) 기다리고, 그래도 로그아웃 상태면 프리미엄은 건너뛴다
         if (!useFallback && PremiumReady && Auth.Recovering is { IsCompleted: false } rec)
             await Task.WhenAny(rec, Task.Delay(2000, ct));
-        // 프리미엄: 로그인 쿠키 + web_music 클라이언트로 AAC 256k(141). 안 되면 아래 보통 길(128k)
+        // 프리미엄: 로그인 쿠키 + web_music 클라이언트로 Opus 256k(774) · AAC 256k(141). 안 되면 아래 보통 길(128k)
         if (!useFallback && PremiumReady && !InnerTube.Instance.LoggedOut && Auth.Recovering is not { IsCompleted: false })
         {
             try
@@ -348,29 +393,37 @@ public sealed class StreamResolver
     private readonly HttpClient _player = new(Net.Handler()) { Timeout = TimeSpan.FromSeconds(6) };
 
     // ── 음질 ──
-    private readonly Dictionary<string, (string Label, string Source, string? Url)> _quality = new();
+    private readonly Dictionary<string, (string Label, string Format, string Source, string? Url)> _quality = new();
 
     private static string AudioTag(string url) => Regex.Match(url, @"[?&]itag=(\d+)(?:&|$)").Groups[1].Value;
 
-    internal static bool CanReuse(string url, TimeSpan age, bool preferHigh) =>
-        age < TimeSpan.FromHours(1) && (!preferHigh || AudioTag(url) == "141");
+    private static bool IsHigh(string tag) => tag is "774" or "141";
 
-    /// <summary>전문 통계의 '음질' 줄 (itag 로 코덱 · 비트레이트)</summary>
+    // 높은 음질은 Opus 먼저, 없는 곡은 AAC
+    private const string AacFormat = "141/bestaudio[ext=m4a]";
+    private const string HighFormat = "774/" + AacFormat;
+
+    internal static bool CanReuse(string url, TimeSpan age, bool preferHigh) =>
+        age < TimeSpan.FromHours(1) && (!preferHigh || IsHigh(AudioTag(url)));
+
+    /// <summary>전문 통계의 '음질' · '포맷' 줄 (itag 로 비트레이트 · 코덱)</summary>
     private void SetQuality(string videoId, string itag, string? url)
     {
-        var q = itag switch
+        var (q, format) = itag switch
         {
-            "141" => "높음 · AAC 256kbps 44.1kHz (프리미엄)",
-            "140" => "보통 · AAC 128kbps 44.1kHz",
-            "139" => "낮음 · HE-AAC 48kbps",
-            "" => "알 수 없음",
-            _ => $"itag {itag}",
+            "774" => ("높음 · 256kbps 48kHz (프리미엄)", "Opus · WebM (itag 774)"),
+            "141" => ("높음 · 256kbps 44.1kHz (프리미엄)", "AAC · M4A (itag 141)"),
+            "140" => ("보통 · 128kbps 44.1kHz", "AAC · M4A (itag 140)"),
+            "251" => ("보통 · 128kbps 48kHz", "Opus · WebM (itag 251)"),
+            "139" => ("낮음 · 48kbps", "HE-AAC · M4A (itag 139)"),
+            "" => ("알 수 없음", "알 수 없음"),
+            _ => ("알 수 없음", $"itag {itag}"),
         };
         var source = url == null ? "디스크 캐시" :
             url.Contains("c=WEB_REMIX") ? "YouTube Music" : "YouTube";
         lock (_quality)
         {
-            _quality[videoId] = (q, source, url);
+            _quality[videoId] = (q, format, source, url);
             if (_quality.Count > 256)
                 _quality.Remove(_quality.Keys.First(id => id != videoId));
         }
@@ -417,13 +470,13 @@ public sealed class StreamResolver
         return url;
     }
 
-    private async Task<string> ViaColdPremium(string videoId, CancellationToken ct)
+    private async Task<string> ViaColdPremium(string videoId, CancellationToken ct, string format = HighFormat)
     {
         var cookies = IOPath.Combine(Log.AppDataDir, $"yt-cookies-{Guid.NewGuid():N}.txt");
         try { Auth.WriteNetscape(cookies); }
         catch { try { File.Delete(cookies); } catch { } throw; }
         return await RunYtDlp(videoId,
-                $"-f \"141/bestaudio[ext=m4a]\" -g --no-warnings --no-playlist --js-runtimes \"{JsRuntime}\" --cookies \"{cookies}\" " +
+                $"-f \"{format}\" -g --no-warnings --no-playlist --js-runtimes \"{JsRuntime}\" --cookies \"{cookies}\" " +
                 $"--extractor-args \"youtube:player_client=web_music\" \"https://music.youtube.com/watch?v={videoId}\"", ct, cookies);
     }
 
@@ -526,7 +579,7 @@ public sealed class StreamResolver
             var jar = Auth.Cookies;
             Auth.WriteNetscape(cookies);
             p = Process.Start(new ProcessStartInfo(YtDlpPath,
-                $"--ignore-config --plugin-dirs \"{plugins}\" -q -f \"141/bestaudio[ext=m4a]\" --no-warnings --no-playlist --js-runtimes \"{JsRuntime}\" --cookies \"{cookies}\" " +
+                $"--ignore-config --plugin-dirs \"{plugins}\" -q -f \"{HighFormat}\" --no-warnings --no-playlist --js-runtimes \"{JsRuntime}\" --cookies \"{cookies}\" " +
                 $"--extractor-args \"youtube:player_client=web_music{PremiumFastArgs()}\" onemusic:daemon")
             {
                 RedirectStandardInput = true,

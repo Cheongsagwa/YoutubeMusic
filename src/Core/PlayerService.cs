@@ -948,6 +948,15 @@ public sealed class PlayerService
         _prepared = null;
     }
 
+    /// <summary>AAC(mp4) · Opus(webm) 중 무엇인지 앞부분을 보고 연다</summary>
+    private static async Task<MediaSource> SourceOf(Stream input)
+    {
+        var head = new byte[4];
+        await input.ReadExactlyAsync(head);
+        input.Position = 0;
+        return MediaSource.CreateFromStream(input.AsRandomAccessStream(), WebM.Is(head) ? "audio/webm" : "audio/mp4");
+    }
+
     private async void PrepareNext(string id)
     {
         if (VideoMode || _nextId == id) return;
@@ -959,7 +968,7 @@ public sealed class PlayerService
         {
             var input = await StreamResolver.Instance.PrepareNext(id);
             if (generation != _nextGeneration) { input.Dispose(); return; }
-            source = MediaSource.CreateFromStream(input.AsRandomAccessStream(), "audio/mp4");
+            source = await SourceOf(input);
             await source.OpenAsync();
             if (generation != _nextGeneration) return;
             _prepared = source;
@@ -1025,8 +1034,9 @@ public sealed class PlayerService
                 var input = await (audio ?? StreamResolver.Instance.OpenAudio(t.VideoId, fallback, ct));
                 if (ct.IsCancellationRequested) { input.Dispose(); return; }
                 buffer = input as IBufferedAudio;
-                var ras = input.AsRandomAccessStream();
-                item = new MediaPlaybackItem(MediaSource.CreateFromStream(ras, "audio/mp4"));
+                var source = await SourceOf(input);
+                if (ct.IsCancellationRequested) { source.Dispose(); return; }
+                item = new MediaPlaybackItem(source);
             }
             if (PlayingVideo != (vid != null))
             {

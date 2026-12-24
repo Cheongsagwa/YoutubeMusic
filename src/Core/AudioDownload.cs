@@ -60,7 +60,7 @@ internal static class AudioDownload
                 using var stop = token.Register(firstTimeout.Cancel);
                 var prefix = bytes.Memory ?? new byte[firstSize];
                 await Fill(first, new AudioFile(prefix), 0, firstSize, firstTimeout.Token);
-                bool ready = buffer != null && Mp4Fix.PreparePrefix(prefix, firstSize);
+                bool ready = buffer != null && (Mp4Fix.PreparePrefix(prefix, firstSize) || WebM.PrefixReady(prefix, firstSize));
                 if (bytes.Handle != null) await RandomAccess.WriteAsync(bytes.Handle, prefix, 0, token);
                 if (ready && buffer != null)
                 {

@@ -10,8 +10,16 @@ public sealed partial class LyricsView
         VerticalAlignment = VerticalAlignment.Bottom,
         Margin = new Thickness(0, 0, 4, 0),
         CornerRadius = new CornerRadius(22),
-        Background = Theme.GlassLight(0.16, 24),
         Visibility = Visibility.Collapsed
+    };
+    private readonly Brush _translateGlass = Theme.GlassLight(0.16, 24);
+    private readonly BitmapIcon _translateIcon = new()
+    {
+        UriSource = new Uri(IOPath.Combine(AppContext.BaseDirectory, "Assets", "translate.png")),
+        ShowAsMonochrome = true,
+        Width = 24, Height = 24,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center
     };
     private List<LyricLine>? _original, _korean;
     private bool _translated, _consented;
@@ -43,16 +51,15 @@ public sealed partial class LyricsView
     private void UpdateTranslateButton()
     {
         bool busy = _translation != null;
+        _translate.Background = _translated ? Theme.B(Colors.White) : _translateGlass;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_translate,
             busy ? "번역 취소" : _translated ? "가사 원문 보기" : "한국어로 번역");
         if (busy)
             _translate.Content = new ProgressRing { Width = 20, Height = 20, IsActive = true, Foreground = Theme.B(Colors.White) };
         else
         {
-            var label = Theme.Text(_translated ? "원문" : "번역", 13, FontWeights.Bold, Colors.White);
-            label.HorizontalAlignment = HorizontalAlignment.Center;
-            label.VerticalAlignment = VerticalAlignment.Center;
-            _translate.Content = label;
+            _translateIcon.Foreground = Theme.B(_translated ? Colors.Black : Colors.White);
+            if (_translate.Content != _translateIcon) _translate.Content = _translateIcon;
         }
     }
 

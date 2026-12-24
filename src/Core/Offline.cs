@@ -5,7 +5,7 @@ namespace OneMusic.Core;
 /// <summary>
 /// 다운로드 · 오프라인 저장 (pear 의 downloader 플러그인 · YT Music 오프라인 저장).
 /// - 다운로드: 음악 폴더\YouTube Music\가수 - 제목.m4a 로 파일을 남긴다
-/// - 오프라인 저장: %LocalAppData%\OneMusic\offline\곡ID.m4a + 목록(index.json). 재생할 때 인터넷 대신 이 파일을 쓴다
+/// - 오프라인 저장: %LocalAppData%\OneMusic\offline\곡ID.m4a(Opus 는 .webm) + 목록(index.json). 재생할 때 인터넷 대신 이 파일을 쓴다
 /// </summary>
 public sealed class Offline
 {
@@ -67,7 +67,14 @@ public sealed class Offline
     public bool Has(string videoId) { lock (_tracks) return _ids.Contains(videoId); }
     public bool IsBusy(string videoId) { lock (_busy) return _busy.Contains(videoId); }
 
-    private static string PathOf(string videoId) => IOPath.Combine(Dir, videoId + ".m4a");
+    private static string PathOf(string videoId, bool webm) => IOPath.Combine(Dir, videoId + (webm ? ".webm" : ".m4a"));
+
+    /// <summary>저장된 파일 (Opus 로 저장한 곡은 .webm)</summary>
+    private static string PathOf(string videoId)
+    {
+        var webm = PathOf(videoId, true);
+        return File.Exists(webm) ? webm : PathOf(videoId, false);
+    }
 
     /// <summary>저장된 오디오 (없으면 null)</summary>
     internal async Task<AudioFile?> Open(string id)
@@ -91,7 +98,7 @@ public sealed class Offline
         try
         {
             var bytes = await StreamResolver.Instance.Audio(t.VideoId, false, CancellationToken.None);
-            await File.WriteAllBytesAsync(PathOf(t.VideoId), bytes);
+            await File.WriteAllBytesAsync(PathOf(t.VideoId, WebM.Is(bytes)), bytes);
             lock (_tracks)
             {
                 _tracks.RemoveAll(x => x.VideoId == t.VideoId);
@@ -135,12 +142,18 @@ public sealed class Offline
     /// <summary>음악 폴더에 파일로 내려받는다. 저장한 파일 경로를 돌려준다</summary>
     public static async Task<string> Download(Track t)
     {
-        var bytes = await Instance.Read(t.VideoId) ?? await StreamResolver.Instance.Audio(t.VideoId, false, CancellationToken.None);
+        var bytes = await Instance.Read(t.VideoId);
+        if (bytes == null || WebM.Is(bytes))
+        {
+            try { bytes = await StreamResolver.Instance.M4a(t.VideoId); }
+            catch (Exception e) when (bytes != null) { Log.Warn($"m4a 받기 실패 → 오프라인 저장본으로: {e.Message}"); }
+        }
+        var webm = WebM.Is(bytes);
         Directory.CreateDirectory(DownloadDir);
         var name = $"{t.Artist} - {t.Title}";
         foreach (var c in IOPath.GetInvalidFileNameChars()) name = name.Replace(c, '_');
         if (name.Length > 150) name = name[..150];
-        var path = IOPath.Combine(DownloadDir, name + ".m4a");
+        var path = IOPath.Combine(DownloadDir, name + (webm ? ".webm" : ".m4a"));
         await File.WriteAllBytesAsync(path, bytes);
         // 탐색기 · 다른 음악 앱에서 보이게 곡 정보(제목 · 가수 · 앨범 · 앨범아트)를 파일에 적는다 (pear downloader 처럼)
         byte[]? cover = null;
@@ -152,7 +165,7 @@ public sealed class Offline
         catch (Exception e) { Log.Warn($"앨범아트 받기 실패: {e.Message}"); }
         try
         {
-            using var f = TagLib.File.Create(path, "audio/mp4", TagLib.ReadStyle.Average);
+            using var f = TagLib.File.Create(path, webm ? "taglib/webm" : "audio/mp4", TagLib.ReadStyle.Average);
             f.Tag.Title = t.Title;
             f.Tag.Performers = new[] { t.Artist };
             f.Tag.AlbumArtists = new[] { t.Artist };

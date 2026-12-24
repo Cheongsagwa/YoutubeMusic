@@ -9,6 +9,8 @@ try {
         if ($LASTEXITCODE) { throw 'Long sample generation failed' }
         ffmpeg -nostdin -y -loglevel error -i .\obj\sample.m4a -c copy -movflags +dash+global_sidx -frag_duration 4000000 .\obj\dash.m4a
         if ($LASTEXITCODE) { throw '분할 MP4 테스트 파일 생성 실패' }
+        ffmpeg -nostdin -y -loglevel error -f lavfi -i 'anoisesrc=duration=120:sample_rate=48000:seed=7' -ac 2 -c:a libopus -b:a 256k -dash 1 -reserve_index_space 8192 -f webm .\obj\opus.webm
+        if ($LASTEXITCODE) { throw 'WebM Opus 테스트 파일 생성 실패' }
     }
     else { Write-Warning 'ffmpeg가 없어 새 시험 음원을 만들지 않음' }
     dotnet build ..\src\OneMusic.csproj -c Debug -p:Optimize=true -p:Platform=x64 -r win-x64 --self-contained true -o .\obj\after

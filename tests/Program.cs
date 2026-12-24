@@ -156,7 +156,7 @@ if (variant == "after")
     bool Reuse(string tag, int minutes, bool high) => (bool)canReuse.Invoke(null,
         ["https://test.invalid/?itag=" + tag, TimeSpan.FromMinutes(minutes), high])!;
     Check(Reuse("140", 1, false) && !Reuse("140", 1, true) && !Reuse("1410", 1, true)
-        && Reuse("141", 59, true) && !Reuse("141", 60, true), "quality URL policy");
+        && Reuse("141", 59, true) && !Reuse("141", 60, true) && Reuse("774", 59, true) && !Reuse("774", 60, true), "quality URL policy");
     var preference = Core("Settings").GetProperty("HighQuality")!;
     preference.SetValue(settings, false);
     await Audio("upgrade");
@@ -169,10 +169,10 @@ if (variant == "after")
         int startRequests = media.Requests;
         await (Task<byte[]>)audio.Invoke(resolver, ["upgrade", false, CancellationToken.None])!;
         var stats = (List<(string,string)>)type.GetMethod("Info")!.Invoke(resolver, ["upgrade"])!;
-        Check(media.Requests > startRequests && stats.Contains(("itag","141")) &&
+        Check(media.Requests > startRequests && stats.Contains(("포맷","AAC · M4A (itag 141)")) &&
             stats.Any(x=>x.Item2.Contains("256kbps")), "ordinary memory cache blocked high quality");
         var other = (List<(string,string)>)type.GetMethod("Info")!.Invoke(resolver, ["normal3"])!;
-        Check(other.Contains(("itag","140")) && other.Contains(("출처","YouTube")) &&
+        Check(other.Contains(("포맷","AAC · M4A (itag 140)")) && other.Contains(("출처","YouTube")) &&
             stats.Contains(("출처","YouTube Music")), "cross-track stats");
         Console.WriteLine("PASS | 128 to 256 cache upgrade, independent playback stats");
     }
@@ -339,11 +339,14 @@ if (variant == "after")
     Console.WriteLine($"20 MiB late moov managed allocations = {allocatedLarge / 1024} KiB");
     Check(allocatedLarge < (8 << 20), "unexpected whole-file allocation");
     Console.WriteLine("PASS | 20 MiB prefix before completion, edit list, seek priority, EOF, shared save, skip, late moov");
-    foreach (var name in new[] { "sample", "dash", "long" })
+    foreach (var name in new[] { "sample", "dash", "long", "opus" })
     {
-        if (!File.Exists($"obj/{name}.m4a")) continue;
+        var webm = name == "opus";
+        var fixture = $"obj/{name}.{(webm ? "webm" : "m4a")}";
+        if (!File.Exists(fixture)) continue;
+        var mime = webm ? "audio/webm" : "audio/mp4";
         gate.Sample = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        gate.Data = File.ReadAllBytes($"obj/{name}.m4a");
+        gate.Data = File.ReadAllBytes(fixture);
         if (name == "long")
         {
             Core("Settings").GetProperty("CacheLimitMB")!.SetValue(settings, 512);
@@ -356,7 +359,7 @@ if (variant == "after")
         sample.Position = 0;
         var clock = Stopwatch.StartNew();
         using var sourceStream = sample.AsRandomAccessStream();
-        using var winSource = Windows.Media.Core.MediaSource.CreateFromStream(sourceStream, "audio/mp4");
+        using var winSource = Windows.Media.Core.MediaSource.CreateFromStream(sourceStream, mime);
         var opening = winSource.OpenAsync().AsTask();
         var early = await Task.WhenAny(opening, Task.Delay(2500)) == opening;
         gate.Sample.TrySetResult();
@@ -371,7 +374,7 @@ if (variant == "after")
         Check(file.Length == gate.Data.Length, "sample size");
         completed.Position = 0;
         using var fullStream = completed.AsRandomAccessStream();
-        using var fullSource = Windows.Media.Core.MediaSource.CreateFromStream(fullStream, "audio/mp4");
+        using var fullSource = Windows.Media.Core.MediaSource.CreateFromStream(fullStream, mime);
         await fullSource.OpenAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(6));
         var item = new Windows.Media.Playback.MediaPlaybackItem(fullSource);
         Check(item.Source.Duration == fullSource.Duration, "prepared item duration");
@@ -390,6 +393,42 @@ if (variant == "after")
             Check(replay.ReadByte() == gate.Data[^1], "cache clear interrupted reader");
             Console.WriteLine("PASS | large pre-open, cache replay, clear during playback");
         }
+    }
+    {
+        // 음질별 캐시: 774 → 새 141 → (높은 음질만 볼 땐 제외) 예전 141 → 140
+        var cache = Core("AudioCache");
+        await (Task)cache.GetMethod("ClearAsync")!.Invoke(null, null)!;
+        Core("Settings").GetProperty("CacheLimitMB")!.SetValue(settings, 512);
+        var folder = Directory.CreateDirectory(Path.Combine(data, "cache", "audio")).FullName;
+        var readCache = cache.GetMethods(Hidden | BindingFlags.Static).Single(m => m.Name == "Read" && m.GetParameters()[1].ParameterType == typeof(bool));
+        async Task<string?> Tag(bool high)
+        {
+            var task = (Task)readCache.Invoke(null, ["tier", high])!;
+            await task;
+            var hit = task.GetType().GetProperty("Result")!.GetValue(task);
+            return (string?)hit?.GetType().GetField("Item2")!.GetValue(hit);
+        }
+        void Put(string ext) => File.WriteAllBytes(Path.Combine(folder, "tier" + ext), known);
+        Put(".m4a");
+        Check(await Tag(true) == null && await Tag(false) == "140", "128k cache tier");
+        Put(".hq.m4a");
+        Check(await Tag(true) == null && await Tag(false) == "141", "old 256k cache tier");
+        Put(".aac.m4a");
+        Check(await Tag(true) == "141", "aac cache tier");
+        cache.GetMethod("Write", Hidden | BindingFlags.Static)!.Invoke(null, ["tier", backing, "774"]);
+        for (var i = 0; i < 100 && File.Exists(Path.Combine(folder, "tier.hq.m4a")); i++) await Task.Delay(30);
+        Check(await Tag(true) == "774" && !File.Exists(Path.Combine(folder, "tier.hq.m4a")), "opus cache tier");
+        Check((long)cache.GetMethod("Size")!.Invoke(null, null)! == known.Length * 3, "cache size includes webm");
+        await (Task)cache.GetMethod("ClearAsync")!.Invoke(null, null)!;
+        Console.WriteLine("PASS | opus, aac, old aac, 128k cache tiers");
+        // 주소가 없는 디스크 캐시에서도 포맷이 보인다
+        foreach (var (tag, format) in new[] { ("774", "Opus · WebM (itag 774)"), ("140", "AAC · M4A (itag 140)") })
+        {
+            type.GetMethod("SetQuality", Hidden)!.Invoke(resolver, ["fmt" + tag, tag, null]);
+            var shown = (List<(string, string)>)type.GetMethod("Info")!.Invoke(resolver, ["fmt" + tag])!;
+            Check(shown.Contains(("포맷", format)) && shown.Contains(("출처", "디스크 캐시")), "format row " + tag);
+        }
+        Console.WriteLine("PASS | format row for cached tracks");
     }
 }
 
@@ -440,7 +479,7 @@ sealed class GatedAudio : HttpMessageHandler
                 "/skip" => Task.Delay(Timeout.Infinite, ct),
                 "/late" => Finish.Task,
                 "/dash" when end == Data.Length - 1 => Task.CompletedTask,
-                "/sample" or "/long" or "/dash" => Sample.Task,
+                "/sample" or "/long" or "/dash" or "/opus" => Sample.Task,
                 "/seek" when start <= (17 << 20) && end >= (17 << 20) => Task.CompletedTask,
                 _ when start == 262144 => Next.Task,
                 _ when end == Data.Length - 1 => Task.CompletedTask,

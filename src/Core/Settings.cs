@@ -26,7 +26,7 @@ public sealed class Settings
     public bool ExponentialVolume { get; set; }
     /// <summary>음량 표준화 — 곡마다 다른 소리 크기를 맞춘다 (YT loudnessDb 로 볼륨 배율만 바꿈, 압축 · 리미터 없음)</summary>
     public bool Normalize { get; set; } = true;
-    /// <summary>높은 음질 — 프리미엄 계정으로 AAC 256k(itag 141) 를 받는다 (로그인 + Node.js/Deno 필요, 없으면 128k)</summary>
+    /// <summary>높은 음질 — 프리미엄 계정으로 Opus 256k(itag 774), 없으면 AAC 256k(141) 를 받는다 (로그인 + Node.js/Deno 필요, 없으면 128k)</summary>
     public bool HighQuality { get; set; } = true;
     /// <summary>앱을 켜면 마지막으로 듣던 곡을 바로 이어서 재생 (이어 듣기가 켜져 있을 때)</summary>
     public bool PlayOnStart { get; set; } = true;

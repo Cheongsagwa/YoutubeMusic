@@ -117,7 +117,7 @@ public sealed class DevBridge
         {
             var id = cmd[5..];
             var bytes = await StreamResolver.Instance.Audio(id, false, CancellationToken.None);
-            await File.WriteAllBytesAsync(IOPath.Combine(Log.DevRoot!, ".dev", id + ".m4a"), bytes);
+            await File.WriteAllBytesAsync(IOPath.Combine(Log.DevRoot!, ".dev", id + (WebM.Is(bytes) ? ".webm" : ".m4a")), bytes);
             return $"dumped {bytes.Length}";
         }
         if (cmd.StartsWith("ptab:")) { _w.OpenPlayer(); _w.PlayerPage.SelectTab(int.Parse(cmd[5..])); return "ok"; }

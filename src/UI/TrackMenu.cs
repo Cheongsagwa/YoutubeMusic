@@ -550,7 +550,7 @@ public static class TrackMenu
         });
     }
 
-    /// <summary>전문 통계 (YT '전문 통계') — 곡 ID · 형식 · 크기 · 출처 · 재생 상태</summary>
+    /// <summary>전문 통계 (YT '전문 통계') — 곡 ID · 음질 · 포맷 · 크기 · 출처 · 재생 상태</summary>
     private static void ShowStats(FrameworkElement at, Track t)
     {
         OneMenu.CloseAll();

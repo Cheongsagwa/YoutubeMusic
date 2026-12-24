@@ -38,6 +38,7 @@
   <ItemGroup>
     <!-- 앱 아이콘(앱아이콘.svg → 16~256 ico) · 상단 바 로고(내부 아이콘.svg, 'Music' 글자 흰색으로) -->
     <Content Include="Assets\app.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\translate.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\logo.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\home-bg.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
