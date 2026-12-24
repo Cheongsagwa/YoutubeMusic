@@ -42,6 +42,7 @@ public sealed class MainWindow : Window
     /// <summary>뒤로 간 상세 화면들 (앞으로 가기용)</summary>
     private readonly List<(string Id, string? Params, double Offset)> _forward = new();
     private readonly Grid _content = new();
+    private readonly ArtFlight _flight = new();
     private Grid _nav = null!;
     private NavRail _rail = null!;
     private AutoSuggestBox _search = null!;
@@ -256,6 +257,11 @@ public sealed class MainWindow : Window
         Grid.SetColumn(_content, 1);
         Canvas.SetZIndex(_content, 0);
         layout.Children.Add(_content);
+        // 날아가는 앨범아트 — 화면 위, 상단 바 · 재생 바 아래
+        Grid.SetRowSpan((FrameworkElement)_flight.Layer, 3);
+        Grid.SetColumnSpan((FrameworkElement)_flight.Layer, 2);
+        layout.Children.Add(_flight.Layer);
+        layout.SizeChanged += (_, _) => _flight.Cancel();
         // 상단 바 유리 — 내용이 스크롤되면 나타난다 (YT: nav-bar-background, opacity medium ease)
         _navGlass = new Border { Background = Theme.BarGlass(), IsHitTestVisible = false };
         Grid.SetRowSpan(_navGlass, 2);
@@ -608,6 +614,7 @@ public sealed class MainWindow : Window
 
     public void ToggleGuide()
     {
+        _flight.Cancel();
         _guideOpen = !_guideOpen;
         Settings.Current.GuideOpen = _guideOpen;
         var from = _content.Margin.Left;
@@ -698,6 +705,9 @@ public sealed class MainWindow : Window
 
     private void OpenBrowse(string browseId, string? @params, bool fromForward, double offset = 0)
     {
+        _flight.Cancel();
+        // 누른 카드의 그림 자리는 화면을 숨기기 전에 재 둔다
+        var from = @params == null && !fromForward && DetailView.HasBigArt(browseId) ? _flight.Capture(ArtFlight.Offered, _content) : null;
         ClosePlayer();
         if (!fromForward) _forward.Clear();
         var current = _content.Children.OfType<FrameworkElement>().LastOrDefault(v => v.Visibility == Visibility.Visible);
@@ -724,6 +734,12 @@ public sealed class MainWindow : Window
         _content.Children.Add(d);
         Anim.Appear(d, 0, 12);
         d.Load();
+        if (from != null)
+        {
+            d.Origin = new(from.Cover);
+            _content.UpdateLayout();
+            _flight.Open(d, d.ArtBox, from);
+        }
         SetNavGlass(false);
         SyncPageBg();
     }
@@ -733,6 +749,7 @@ public sealed class MainWindow : Window
         var d = new DetailView(browseId, @params);
         d.BackRequested += Back;
         d.ArtReady += SyncPageBg;
+        d.ArtPlaced += art => _flight.Arrive(d, art);
         return d;
     }
 
@@ -782,6 +799,10 @@ public sealed class MainWindow : Window
     public void Back()
     {
         if (_details.Count == 0) return;
+        _flight.Cancel();
+        Cover? card = null;
+        _details[^1].Origin?.TryGetTarget(out card);
+        var from = card != null ? _flight.Capture(_details[^1].ArtCover, _content) : null;
         _forward.Add((_details[^1].BrowseId, _details[^1].Params, _details[^1].SavedOffset));
         _content.Children.Remove(_details[^1]);
         _details.RemoveAt(_details.Count - 1);
@@ -797,17 +818,30 @@ public sealed class MainWindow : Window
         prev.Visibility = Visibility.Visible;
         if (!reload && prev is DetailView kept && kept.RestoreOffset > 0 && kept.IsLoaded)
         {
-            kept.ScrollTo(kept.RestoreOffset);
+            var want = kept.RestoreOffset;
+            kept.ScrollTo(want);
             kept.RestoreOffset = 0;
+            // 스크롤이 아직 제자리가 아니면 카드 자리를 믿을 수 없다
+            kept.UpdateLayout();
+            if (Math.Abs(kept.SavedOffset - want) > 1) card = null;
         }
         // 들어갈 때(아래에서 위로)와 반대로 위에서 내려온다
         Anim.Appear(prev, 0, -12);
+        if (from != null && card != null && !reload)
+        {
+            _content.UpdateLayout();
+            var area = _content.TransformToVisual(_flight.Layer).TransformBounds(new Rect(0, 0, _content.ActualWidth, _content.ActualHeight));
+            double top = ScrollPage.TopInset - 40, bottom = Theme.BarHeight + Theme.FloatGap;
+            if (area.Height > top + bottom)
+                _flight.Return(from, card, new Rect(area.X, area.Y + top, area.Width, area.Height - top - bottom));
+        }
         SyncNavGlass();
         SyncPageBg();
     }
 
     private void ClearDetails()
     {
+        _flight.Cancel();
         foreach (var d in _details) _content.Children.Remove(d);
         _details.Clear();
         _underDetails = null;

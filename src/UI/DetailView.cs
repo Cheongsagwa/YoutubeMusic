@@ -71,6 +71,14 @@ public sealed class DetailView : ScrollPage
     }
 
     private FrameworkElement? _skel;
+    /// <summary>스켈레톤의 큰 그림 자리 · 다 받은 뒤의 큰 그림 (앨범 · 재생목록) · 눌러서 들어온 카드의 그림</summary>
+    internal Border? ArtBox { get; private set; }
+    internal Cover? ArtCover { get; private set; }
+    internal WeakReference<Cover>? Origin { get; set; }
+    /// <summary>큰 그림이 놓임 (그림이 없는 화면이거나 실패하면 null)</summary>
+    internal event Action<Cover?>? ArtPlaced;
+    /// <summary>앨범 · 재생목록 화면이 될 주소인지 (아티스트는 그림 자리와 모양이 달라 뺀다)</summary>
+    internal static bool HasBigArt(string browseId) => browseId.StartsWith("MPRE") || browseId.StartsWith("VL");
 
     /// <summary>스켈레톤을 치우고 상태 글자를 다시 쓸 수 있게</summary>
     private void Unskel()
@@ -82,6 +90,7 @@ public sealed class DetailView : ScrollPage
 
     private void Failed(Exception e)
     {
+        ArtPlaced?.Invoke(null);
         Unskel();
         Body.Children.Remove(_status);
         Body.Children.Add(Notice.Retry(Notice.Say("불러오지 못함", e), () =>
@@ -119,7 +128,9 @@ public sealed class DetailView : ScrollPage
     {
         // 회색 자리 (스켈레톤)
         _status.Visibility = Visibility.Collapsed;
-        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right);
+        Border? box = null;
+        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right, out box);
+        ArtBox = box;
         Body.Children.Add(_skel);
         if (Generic)
         {
@@ -147,6 +158,7 @@ public sealed class DetailView : ScrollPage
             {
                 _status.Text = "표시할 내용 없음";
                 Body.Children.Add(_status);
+                ArtPlaced?.Invoke(null);
                 return;
             }
             if (page.Kind != PageKind.Artist)
@@ -155,9 +167,11 @@ public sealed class DetailView : ScrollPage
                 var two = BuildTwoColumn(page);
                 Body.Children.Add(two);
                 Anim.Appear(two);
+                ArtPlaced?.Invoke(ArtCover);
             }
             else
             {
+                ArtPlaced?.Invoke(null);
                 var head = BuildHeader(page);
                 Body.Children.Add(head);
                 Anim.Appear(head);
@@ -313,6 +327,7 @@ public sealed class DetailView : ScrollPage
         // 동영상 썸네일(ytimg)로 된 플레이리스트 표지는 16:9, 나머지는 정사각
         var wide = page.Thumb?.Contains("ytimg.com") == true;
         var art = new Cover(page.Thumb, 264, wide ? 148 : 264, 264, Theme.RadiusArt) { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) };
+        ArtCover = art;
         left.Children.Add(art);
         var title = Theme.Text(page.Title, 32, FontWeights.ExtraBold, Theme.OnSurface, 2);
         title.TextAlignment = TextAlignment.Center;

@@ -1119,7 +1119,7 @@ public sealed class SearchView : ScrollPage
             Margin = new Thickness(0, 0, 0, 24),
         };
         if (it.Track is { } track) StreamResolver.HoverPrefetch(box, () => track.VideoId);
-        box.Tapped += (_, _) => Open(it, new());
+        box.Tapped += (_, _) => ArtFlight.Offer(art, () => Open(it, new()));
         box.RightTapped += (_, e) => { e.Handled = true; ShowMenu(box, it, e.GetPosition(null)); };
         return box;
     }
@@ -1243,7 +1243,7 @@ public sealed class SearchView : ScrollPage
             if (overlay != null) { Anim.Opacity(overlay, 0, 200); art.Dim(false); }
         };
         Anim.Pressable(art);
-        g.Tapped += (_, _) => Open(it, siblings);
+        g.Tapped += (_, _) => ArtFlight.Offer(art, () => Open(it, siblings));
         g.RightTapped += (_, e) =>
         {
             e.Handled = true;

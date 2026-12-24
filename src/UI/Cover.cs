@@ -16,7 +16,12 @@ public sealed class Cover : Grid
 {
     private readonly Border _image;
     private readonly Border _placeholder;
-    private bool _dim;
+    private bool _dim, _opened;
+    private readonly Action _done;
+    private Border? _seed;
+    internal double Radius { get; }
+    /// <summary>화면에 떠 있는 그림 (아직 없으면 null)</summary>
+    internal ImageSource? Source => _opened ? _brush.ImageSource : (_seed?.Background as ImageBrush)?.ImageSource;
     private readonly ImageBrush _brush;
     private readonly ScaleTransform _zoom = new() { CenterX = 0.5, CenterY = 0.5 };
     private Storyboard? _zoomSb;
@@ -28,6 +33,7 @@ public sealed class Cover : Grid
     {
         Width = width;
         Height = height;
+        Radius = radius;
         var corner = new CornerRadius(radius);
         _placeholder = new Border { CornerRadius = corner, Background = Theme.B(placeholder ?? Theme.Chip), IsHitTestVisible = false };
         Children.Add(_placeholder);
@@ -38,6 +44,7 @@ public sealed class Cover : Grid
             Children.Add(host);
             done = d;
         }
+        _done = done;
         _brush = new ImageBrush
         {
             Stretch = Stretch.UniformToFill,
@@ -59,13 +66,34 @@ public sealed class Cover : Grid
         _brush.ImageOpened += (_, _) =>
         {
             done();
+            _opened = true;
             Anim.Opacity(_image, Level, 360);
+            Unseed();
             // 그림이 오면 회색 칸은 치운다 — 둥근 칸 두 장의 가장자리가 겹쳐 모서리에 옅은 테두리가 생겼다
             _placeholder.Visibility = Visibility.Collapsed;
             Opened?.Invoke();
         };
         _brush.ImageFailed += (_, _) => done();
         Children.Add(_image);
+    }
+
+    /// <summary>진짜 그림이 올 때까지 이미 받아 둔 작은 그림을 깔아 둔다 (회색 칸 대신)</summary>
+    internal void Seed(ImageSource image)
+    {
+        if (_opened || _seed != null) return;
+        _done();
+        _placeholder.Visibility = Visibility.Collapsed;
+        _seed = new Border { CornerRadius = _image.CornerRadius, IsHitTestVisible = false, Background = new ImageBrush { ImageSource = image, Stretch = Stretch.UniformToFill } };
+        Children.Insert(Children.IndexOf(_image), _seed);
+    }
+
+    /// <summary>진짜 그림이 다 떠오르면 밑그림을 치운다 — 둥근 칸 두 장이 겹치면 모서리에 테두리가 보인다</summary>
+    private async void Unseed()
+    {
+        if (_seed == null) return;
+        await Task.Delay(Anim.D(360) + 40);
+        Children.Remove(_seed);
+        _seed = null;
     }
 
     private const float DimLevel = 0.6f;
@@ -78,7 +106,7 @@ public sealed class Cover : Grid
     public void Dim(bool on)
     {
         _dim = on;
-        if (_placeholder.Visibility == Visibility.Collapsed) Anim.Opacity(_image, Level, Anim.Fast);
+        if (_opened) Anim.Opacity(_image, Level, Anim.Fast);
     }
 
     private Equalizer? _bars;
@@ -106,7 +134,7 @@ public sealed class Cover : Grid
     {
         if (Playing == on) return;
         Playing = on;
-        if (_placeholder.Visibility == Visibility.Collapsed) Anim.Opacity(_image, Level, 320);
+        if (_opened) Anim.Opacity(_image, Level, 320);
         if (on)
         {
             if (_bars == null)

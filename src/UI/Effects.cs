@@ -701,13 +701,16 @@ public static class Skeleton
     /// 앨범 · 재생목록 화면 모양 — DetailView.BuildTwoColumn 과 같은 치수(왼쪽 360 칸 · 간격 48 · 아트 264 · 버튼 40/64 ·
     /// 오른쪽 카드 최대 760 · 줄 68)라서 내용이 와도 자리가 움직이지 않는다
     /// </summary>
-    public static FrameworkElement Detail(double left, double right, int rows = 10)
+    public static FrameworkElement Detail(double left, double right, int rows = 10) => Detail(left, right, out _, rows);
+
+    /// <param name="art">큰 그림 자리</param>
+    internal static FrameworkElement Detail(double left, double right, out Border art, int rows = 10)
     {
         var root = new Grid { IsHitTestVisible = false, Margin = new Thickness(left, 8, right, 0), ColumnSpacing = 48 };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 760 });
         var head = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 40, 0, 0) };
-        var art = Box(264, 264, Theme.RadiusArt); art.HorizontalAlignment = HorizontalAlignment.Center; art.Margin = new Thickness(0, 0, 0, 8);
+        art = Box(264, 264, Theme.RadiusArt); art.HorizontalAlignment = HorizontalAlignment.Center; art.Margin = new Thickness(0, 0, 0, 8);
         head.Children.Add(art);
         var title = Box(190, 34, 10); title.HorizontalAlignment = HorizontalAlignment.Center; title.Margin = new Thickness(0, 4, 0, 4);
         head.Children.Add(title);

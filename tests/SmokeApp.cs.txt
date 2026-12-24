@@ -610,6 +610,7 @@ public partial class App : Application
             // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
             CheckQuickRows();
             CheckChips();
+            CheckArtFlight();
             await CheckQueueChips();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
             elapsedLabel.Text = "11:59:59 / 12:00:00";
@@ -664,6 +665,46 @@ public partial class App : Application
         var button = new Border();
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
+    }
+    // 앨범아트 전환: 카드 자리에서 출발해 큰 그림 자리에 놓이고, 치우면 가려 둔 것이 모두 돌아온다
+    static void CheckArtFlight()
+    {
+        var flight = new ArtFlight();
+        var card = new Cover(null, 164, 164, 164, 18) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(300, 400, 0, 0) };
+        var skeleton = (Grid)Skeleton.Detail(48, 48, out var box);
+        var host = new Grid { Width = 1200, Height = 900, Children = { skeleton, card, flight.Layer } };
+        var window = new Window { Content = host };
+        host.Measure(new Size(1200, 900)); host.Arrange(new Rect(0, 0, 1200, 900)); host.UpdateLayout();
+        Rect Of(FrameworkElement el) => el.TransformToVisual(host).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+        var image = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+        if (card.Source != null) throw new Exception("art source before load");
+        card.Seed(image);
+        if (card.Source != image) throw new Exception("art seed");
+        var page = new DetailView("MPREtest");
+        var fill = box.Background;
+        var layer = (Canvas)flight.Layer;
+        ArtFlight.Start From() => new(card, Of(card), image, 18);
+        flight.Open(page, box, From());
+        var flyer = (Border)layer.Children.Single();
+        var spot = Of(box);
+        if (box.Background != null || !flight.Flying || Math.Abs(Canvas.GetLeft(flyer) - spot.X) > 0.1 || Math.Abs(Canvas.GetTop(flyer) - spot.Y) > 0.1 || flyer.Width != 264)
+            throw new Exception("art flight target");
+        // 처음에는 카드와 같은 둥글기로 보여야 한다
+        if (Math.Abs(flyer.CornerRadius.TopLeft * 164 / 264 - 18) > 0.1) throw new Exception("art flight corner");
+        var big = new Cover(null, 264, 264, 264, Theme.RadiusArt);
+        flight.Arrive(new DetailView("MPREother"), big);
+        if (big.Source != null) throw new Exception("art flight wrong page");
+        flight.Arrive(page, big);
+        if (big.Source != image || Anim.V(big).Opacity != 0 || !flight.Flying) throw new Exception("art flight arrival");
+        flight.Cancel();
+        if (flight.Flying || layer.Children.Count != 0 || Anim.V(big).Opacity != 1) throw new Exception("art flight cancel");
+        box.Background = fill;
+        flight.Open(page, box, From());
+        flight.Arrive(page, new Cover(null, 264, 148, 264, Theme.RadiusArt));
+        if (flight.Flying || box.Background != fill) throw new Exception("art flight wide");
+        var view = new Rect(72, 80, 1100, 700);
+        if (!ArtFlight.Lands(new Rect(100, 300, 164, 164), view) || ArtFlight.Lands(new Rect(1100, 300, 164, 164), view) || ArtFlight.Lands(new Rect(100, 750, 164, 164), view))
+            throw new Exception("art flight view");
     }
     // 재생 중 표시: 곡이 바뀌면 막대가 사라지고, 흐려지는 사이 다시 재생되면 남는다
     static async Task CheckPlayingMark()

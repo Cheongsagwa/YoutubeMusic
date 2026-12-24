@@ -405,7 +405,7 @@ public sealed class CardView : StackPanel
             if (play != null) { Anim.Opacity(play, 0, Anim.Morph); play.IsHitTestVisible = false; }
         };
         Anim.Pressable(art);
-        Tapped += (_, _) => Click?.Invoke(c);
+        Tapped += (_, _) => ArtFlight.Offer(img, () => Click?.Invoke(c));
         RightTapped += (_, e) =>
         {
             e.Handled = true;
