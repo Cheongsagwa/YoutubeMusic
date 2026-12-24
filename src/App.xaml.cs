@@ -11,6 +11,7 @@ public partial class App : Application
     public App()
     {
         Startup.Start();
+        if (!SingleInstance.Acquire(Log.AppDataDir)) Environment.Exit(0);
         // 작업 표시줄 미디어 창 · 알림에 '알 수 없는 앱' 대신 YouTube Music + 아이콘 (창을 만들기 전에)
         AppIdentity.Apply();
         InitializeComponent();
@@ -42,6 +43,8 @@ public partial class App : Application
 #endif
         if (Auth.IsLoggedIn) _ = Task.Run(() => StreamResolver.Instance.WarmUp());
         MainWin = new MainWindow(session, home);
+        var ui = MainWin.DispatcherQueue;
+        SingleInstance.Listen(() => ui.TryEnqueue(TaskbarButtons.ShowMain));
         CompositionTarget.Rendering += FirstRender;
         MainWin.Activate();
     }

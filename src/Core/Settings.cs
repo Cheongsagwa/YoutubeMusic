@@ -70,7 +70,7 @@ public sealed class Settings
 
     private void SaveCore()
     {
-        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(this)); }
+        try { SafeFile.Write(FilePath, JsonSerializer.Serialize(this)); }
         catch (Exception e) { Log.Warn($"설정 저장 실패: {e.Message}"); }
     }
 }

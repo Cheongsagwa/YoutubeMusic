@@ -98,7 +98,7 @@ public sealed class Offline
         try
         {
             var bytes = await StreamResolver.Instance.Audio(t.VideoId, false, CancellationToken.None);
-            await File.WriteAllBytesAsync(PathOf(t.VideoId, WebM.Is(bytes)), bytes);
+            await Task.Run(() => SafeFile.Write(PathOf(t.VideoId, WebM.Is(bytes)), bytes));
             lock (_tracks)
             {
                 _tracks.RemoveAll(x => x.VideoId == t.VideoId);
@@ -135,7 +135,7 @@ public sealed class Offline
 
     private void WriteIndex()
     {
-        try { lock (_tracks) File.WriteAllText(IndexPath, JsonSerializer.Serialize(_tracks)); }
+        try { lock (_tracks) SafeFile.Write(IndexPath, JsonSerializer.Serialize(_tracks)); }
         catch (Exception e) { Log.Warn($"오프라인 목록 저장 실패: {e.Message}"); }
     }
 

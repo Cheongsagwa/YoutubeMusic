@@ -378,7 +378,7 @@ public sealed class PlayerService
             StateChanged?.Invoke();
         });
         _mp.MediaEnded += (_, _) => ForCurrentSource(OnEnded);
-        _mp.MediaFailed += (_, e) => ForCurrentSource(() => OnFailed(e.ErrorMessage));
+        _mp.MediaFailed += (_, e) => ForCurrentSource(() => OnFailed(e.Error, e.ErrorMessage));
         _mp.MediaOpened += (_, _) => ForCurrentSource(() =>
         {
             _openedAt = DateTime.UtcNow;
@@ -949,6 +949,11 @@ public sealed class PlayerService
     }
 
     /// <summary>AAC(mp4) · Opus(webm) 중 무엇인지 앞부분을 보고 연다</summary>
+    private static void DropBadCache(string id)
+    {
+        if (StreamResolver.Instance.SourceFor(id) == StreamResolver.FromCache) _ = AudioCache.Remove(id);
+    }
+
     private static async Task<MediaSource> SourceOf(Stream input)
     {
         var head = new byte[4];
@@ -1078,6 +1083,7 @@ public sealed class PlayerService
         catch (Exception e)
         {
             Log.Error($"스트림 열기 실패: {t.Title}", e);
+            if (vid == null && e is EndOfStreamException) DropBadCache(t.VideoId);
             if (vid != null && !ct.IsCancellationRequested) UI.Toast.Show("뮤직비디오를 불러오지 못해 노래로 재생");
             if (!fallback && !ct.IsCancellationRequested)
             {
@@ -1092,10 +1098,12 @@ public sealed class PlayerService
         }
     }
 
-    private void OnFailed(string message)
+    private void OnFailed(MediaPlayerError error, string message)
     {
-        Log.Warn($"재생 실패: {message}");
+        Log.Warn($"재생 실패: {error} {message}");
         var t = Current;
+        if (t != null && !PlayingVideo && error is MediaPlayerError.DecodingError or MediaPlayerError.SourceNotSupported)
+            DropBadCache(t.VideoId);
         if (t != null && !_triedFallback && _loadCts != null)
         {
             _triedFallback = true;

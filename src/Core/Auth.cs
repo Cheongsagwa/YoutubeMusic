@@ -137,7 +137,7 @@ public static class Auth
             var provider = new DataProtectionProvider("LOCAL=user");
             var buf = await provider.ProtectAsync(CryptographicBuffer.ConvertStringToBinary(json, BinaryStringEncoding.Utf8));
             CryptographicBuffer.CopyToByteArray(buf, out var bytes);
-            await File.WriteAllBytesAsync(FilePath, bytes);
+            await Task.Run(() => SafeFile.Write(FilePath, bytes));
         }
         catch (Exception e) { Log.Warn($"로그인 정보 저장 실패: {e.Message}"); }
     }

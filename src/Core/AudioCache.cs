@@ -106,6 +106,20 @@ public static class AudioCache
         }
     }
 
+    /// <summary>재생기가 못 여는(깨진) 캐시를 지운다 — 남겨 두면 그 곡은 틀 때마다 한 번 실패하고 시작한다</summary>
+    internal static async Task Remove(string videoId)
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            _total = -1;
+            foreach (var (_, ext) in All) File.Delete(PathOf(videoId, ext));
+            Log.Info($"깨진 캐시 지움 {videoId}");
+        }
+        catch (Exception e) { Log.Warn($"깨진 캐시 지우기 실패 {videoId}: {e.Message}"); }
+        finally { Gate.Release(); }
+    }
+
     /// <summary>지금 캐시 크기 (바이트)</summary>
     public static long Size()
     {

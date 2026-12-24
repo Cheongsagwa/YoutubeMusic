@@ -9,11 +9,22 @@ namespace OneMusic.UI;
 /// </summary>
 public sealed class BlurBrush : XamlCompositionBrushBase
 {
-    private static CompositionEffectFactory? _factory;
+    private static CompositionEffectFactory? _factory, _maskedFactory;
     private static Compositor? _factoryOwner;
 
     public float Blur { get; init; } = 30;
     public Color Tint { get; init; } = Theme.GlassTint;
+    /// <summary>모양을 그림(Shape)으로 오려 낸다 — CornerRadius 로 자르면 작은 버튼의 가장자리가 계단져 보인다</summary>
+    public bool Masked { get; init; }
+    private CompositionSurfaceBrush? _shape;
+
+    internal void Shape(CompositionSurfaceBrush shape)
+    {
+        var old = _shape;
+        _shape = shape;
+        if (Masked && CompositionBrush is CompositionEffectBrush brush) brush.SetSourceParameter("shape", shape);
+        old?.Dispose();
+    }
 
     /// <summary>CSS saturate(1.4) 행렬 (밝기 가중치 0.213 · 0.715 · 0.072)</summary>
     private static Matrix5x4 Saturate(float s) => new()
@@ -28,7 +39,12 @@ public sealed class BlurBrush : XamlCompositionBrushBase
     {
         if (CompositionBrush != null) return;
         var c = CompositionTarget.GetCompositorForCurrentThread();
-        if (_factory == null || _factoryOwner != c)
+        if (_factoryOwner != c)
+        {
+            _factory = _maskedFactory = null;
+            _factoryOwner = c;
+        }
+        if ((Masked ? _maskedFactory : _factory) == null)
         {
             var graph = new CompositeEffect
             {
@@ -51,10 +67,17 @@ public sealed class BlurBrush : XamlCompositionBrushBase
                     new ColorSourceEffect { Name = "Tint", Color = Theme.GlassTint },
                 },
             };
-            _factory = c.CreateEffectFactory(graph, new[] { "Blur.BlurAmount", "Tint.Color" });
-            _factoryOwner = c;
+            string[] animated = ["Blur.BlurAmount", "Tint.Color"];
+            if (Masked)
+                _maskedFactory = c.CreateEffectFactory(new CompositeEffect
+                {
+                    Mode = Microsoft.Graphics.Canvas.CanvasComposite.DestinationIn,
+                    Sources = { graph, new CompositionEffectSourceParameter("shape") },
+                }, animated);
+            else _factory = c.CreateEffectFactory(graph, animated);
         }
-        var brush = _factory.CreateBrush();
+        var brush = (Masked ? _maskedFactory : _factory)!.CreateBrush();
+        if (_shape != null) brush.SetSourceParameter("shape", _shape);
         brush.SetSourceParameter("backdrop", c.CreateBackdropBrush());
         brush.Properties.InsertScalar("Blur.BlurAmount", Blur);
         brush.Properties.InsertColor("Tint.Color", Tint);

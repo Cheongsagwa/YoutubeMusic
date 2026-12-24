@@ -247,8 +247,9 @@ public static class EdgeMask
 
         var source = Anim.V(sv);
         var c = source.Compositor;
-        var clip = c.CreateInsetClip();
-        Anim.V(center).Clip = clip;
+        // InsetClip 은 잘린 띠의 클릭까지 막아서 (맨 위 칩 · 첫 줄 · 끝 줄이 안 눌렸다) 도형 클립을 쓴다. 보이는 모습은 같다
+        var middle = c.CreateRectangleGeometry();
+        Anim.V(center).Clip = c.CreateGeometricClip(middle);
         var edges = c.CreateContainerVisual();
         ElementCompositionPreview.SetElementChildVisual(overlay, edges);
 
@@ -312,8 +313,8 @@ public static class EdgeMask
                 MathF.Floor(Math.Min(dip, h * 0.45f) * scale) / scale;
             var top = Band(44);
             var bottom = Band(56);
-            clip.TopInset = top;
-            clip.BottomInset = bottom;
+            middle.Offset = new Vector2(0, top);
+            middle.Size = new Vector2(w, Math.Max(0, h - top - bottom));
             upper(w, 0, top, a);
             lower(w, h - bottom, bottom, b);
         }

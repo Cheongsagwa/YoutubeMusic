@@ -121,12 +121,7 @@ public sealed partial class LyricsView : Grid
     private long _tweenAt;
     private float _userOffset; // 휠로 직접 굴린 양 (몇 초 뒤 제자리로)
     private bool _manual;
-    private readonly Button _resume = new()
-    {
-        Content = "현재 가사로", CornerRadius = new CornerRadius(18), Visibility = Visibility.Collapsed,
-        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-        Margin = new Thickness(0,0,0,12), Background = Theme.Glass(0.8)
-    };
+    private readonly IconButton _resume = Pill();
     private int _wordLine = -1, _wordIndex = -1;
     private Rect[] _wordBounds = [];
     private void Follow()
@@ -143,11 +138,14 @@ public sealed partial class LyricsView : Grid
     }
     private readonly List<(float Top, float Height)> _layout = new();
     /// <summary>줄마다 글자 배치를 한 번만 만들어 둔다 (지금 줄 굵게 · 나머지) — 매 프레임 새로 만들지 않게</summary>
-    private readonly List<(CanvasTextLayout On, CanvasTextLayout? Off)> _text = new();
+    private readonly List<(CanvasTextLayout On, CanvasTextLayout? Off, CanvasTextLayout? Sub, float SubY)> _text = new();
     private CanvasRenderTarget? _glowBmp;
     private CanvasTextLayout? _glowFor;
     private Color _glowColor;
-    private static readonly CanvasTextFormat FmtOn = Format(true), FmtOff = Format(false);
+    private static readonly CanvasTextFormat FmtOn = Format(FontSize, FontWeights.ExtraBold), FmtOff = Format(FontSize, FontWeights.Bold);
+    // 번역을 켜면: 원문은 작게, 그 아래 한국어 (YouTube Music 앱과 같은 비율)
+    private static readonly CanvasTextFormat SplitOn = Format(16, FontWeights.ExtraBold), SplitOff = Format(16, FontWeights.Bold), FmtSub = Format(15, FontWeights.SemiBold);
+    private const float SplitGap = 24, SubGap = 2;
     private bool _loaded, _looping, _sleeping;
     private float _layoutWidth = -1, _layoutDpi;
     private List<LyricLine>? _layoutLines;
@@ -167,10 +165,22 @@ public sealed partial class LyricsView : Grid
         _empty.HorizontalAlignment = HorizontalAlignment.Center;
         _empty.VerticalAlignment = VerticalAlignment.Center;
         Children.Add(_empty);
-        Children.Add(_resume);
-        Children.Add(_translate);
+        var resume = Theme.Text("현재 가사로", 14, FontWeights.SemiBold, Colors.White);
+        resume.Margin = PillInset;
+        resume.VerticalAlignment = VerticalAlignment.Center;
+        _resume.Content = resume;
+        _resume.Background = SmoothShape.Glass(_resume, 0.16, 24);
+        BuildTranslateButton();
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 8),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        actions.Children.Add(_resume);
+        actions.Children.Add(_translate);
+        Children.Add(actions);
         _translate.Click += ToggleTranslation;
-        _resume.Click += (_, _) => Follow();
+        _resume.Click += Follow;
         LyricsState.Instance.Changed += OnLyricsChanged;
         PlayerService.Instance.StateChanged += Wake;
         _canvas.CreateResources += (_, _) => ClearText();
@@ -238,10 +248,11 @@ public sealed partial class LyricsView : Grid
 
     private void ClearText()
     {
-        foreach (var (on, off) in _text)
+        foreach (var (on, off, sub, _) in _text)
         {
             on.Dispose();
             off?.Dispose();
+            sub?.Dispose();
         }
         _text.Clear();
         _wordLine = _wordIndex = -1;
@@ -267,40 +278,60 @@ public sealed partial class LyricsView : Grid
         _canvas.Invalidate();
     }
 
-    private static CanvasTextFormat Format(bool active) => new()
+    private static CanvasTextFormat Format(float size, Windows.UI.Text.FontWeight weight) => new()
     {
         FontFamily = Win2DFont.Family,
-        FontSize = FontSize,
-        FontWeight = active ? FontWeights.ExtraBold : FontWeights.Bold,
+        FontSize = size,
+        FontWeight = weight,
         WordWrapping = CanvasWordWrapping.WholeWord,
         LineSpacingMode = CanvasLineSpacingMode.Proportional,
         LineSpacing = 1.3f,
     };
 
-    private void EnsureLayout(CanvasControl sender, float width)
+    private void EnsureLayout(ICanvasResourceCreatorWithDpi sender, float width)
     {
-        var lines = DisplayLines;
-        if (lines == _layoutLines && sender.Dpi == _layoutDpi && Math.Abs(width - _layoutWidth) < 0.5f) return;
+        var lines = LyricsState.Instance.Lines;
+        if (lines == _layoutLines && _translated == _layoutSplit && sender.Dpi == _layoutDpi && Math.Abs(width - _layoutWidth) < 0.5f) return;
+        // 번역을 켜고 끌 때: 보던 줄은 제자리에 두고, 나머지 줄은 지금 보이는 자리에서 새 자리로 미끄러진다
         int anchor = -1;
-        if (_layoutLines != null && lines != _layoutLines && _layout.Count == lines?.Count)
-            anchor = _manual || !LyricsState.Instance.Synced ? LineAt((float)ActualHeight / 2) : _current;
+        float[] before = [];
+        if (lines != null && lines == _layoutLines && _translated != _layoutSplit && _layout.Count == lines.Count)
+        {
+            anchor = _manual || !LyricsState.Instance.Synced ? Nearest((float)ActualHeight / 2) : _current;
+            before = _layout.Select((row, i) => row.Top - _scroll + Shift(i)).ToArray();
+        }
         float center = anchor >= 0 && anchor < _layout.Count ? _layout[anchor].Top + _layout[anchor].Height / 2 : 0;
         _layoutDpi = sender.Dpi;
         ClearText();
         _layoutLines = lines;
         _layoutWidth = width;
+        _layoutSplit = _translated;
+        _shift = [];
         _layout.Clear();
         if (lines == null) return;
         var y = 0f;
-        foreach (var l in lines)
+        for (var i = 0; i < lines.Count; i++)
         {
-            var tl = new CanvasTextLayout(sender, string.IsNullOrEmpty(l.Text) ? "♪" : l.Text, FmtOn, width, 9999);
+            var text = lines[i].Text;
+            var tl = new CanvasTextLayout(sender, string.IsNullOrEmpty(text) ? "♪" : text, _layoutSplit ? SplitOn : FmtOn, width, 9999);
             var h = (float)tl.LayoutBounds.Height;
+            CanvasTextLayout? sub = null;
+            var subY = h + SubGap;
+            // 원래 한국어인 줄 · 간주(♪)는 번역이 원문과 같다 → 한 번만
+            if (_layoutSplit && _korean![i].Text.Trim() is { Length: > 0 } korean && korean != text.Trim())
+            {
+                sub = new CanvasTextLayout(sender, korean, FmtSub, width, 9999);
+                h = subY + (float)sub.LayoutBounds.Height;
+            }
             _layout.Add((y, h));
-            _text.Add((tl, null));
-            y += h + LineGap;
+            _text.Add((tl, null, sub, subY));
+            y += h + (_layoutSplit ? SplitGap : LineGap);
         }
         RestoreAnchor(anchor, center);
+        if (before.Length == 0 || !Anim.Enabled) return;
+        _shift = before.Select((from, i) => from - (_layout[i].Top - _scroll)).ToArray();
+        _shiftAt = Anim.Now;
+        Wake();
     }
 
     private void OnFrame(object? sender, object e)
@@ -349,7 +380,7 @@ public sealed partial class LyricsView : Grid
         if (MathF.Abs(_userOffset - _wheel) < 0.1f) _wheel = _userOffset;
         _scroll = _lineScroll + _wheel;
         // 줄 상태 전환 440ms (ease) ≈ 시간 상수 0.11초
-        var settled = tt >= 1 && _wheel == _userOffset && (_manual || !synced || MathF.Abs(_userOffset) < 0.3f);
+        var settled = now - _shiftAt >= ShiftMs && tt >= 1 && _wheel == _userOffset && (_manual || !synced || MathF.Abs(_userOffset) < 0.3f);
         for (var i = 0; i < _layout.Count && i < _glow.Length; i++)
         {
             var want = i == idx || !synced ? 1f : 0f;
@@ -365,9 +396,30 @@ public sealed partial class LyricsView : Grid
         }
     }
 
+    private const int ShiftMs = 400;
+    private bool _layoutSplit;
+    private float[] _shift = []; // 번역을 켜고 끈 순간 줄마다 옛 자리까지의 거리
+    private long _shiftAt;
+
+    // 쉬다가 막 깨면 _last 가 0 이다 — 그대로 쓰면 끝난 전환이 처음 자리로 되돌아가 보인다
+    private float Shift(int index) => index >= _shift.Length ? 0
+        : _shift[index] * (float)(1 - Tween.Out(Math.Clamp(((_last == 0 ? Anim.Now : _last) - _shiftAt) / (double)ShiftMs, 0, 1)));
+
+    private int Nearest(float y)
+    {
+        var best = -1;
+        var distance = float.MaxValue;
+        for (var i = 0; i < _layout.Count; i++)
+        {
+            var d = MathF.Abs(RowY(_layout[i].Top, i) + _layout[i].Height / 2 - y);
+            if (d < distance) (best, distance) = (i, d);
+        }
+        return best;
+    }
+
     private float RowY(float top, int index)
     {
-        float y = top - _scroll;
+        float y = top - _scroll + Shift(index);
         if (_manual || !Anim.Enabled || _current < 0) return y;
         var delta = _tweenTo - _tweenFrom;
         if (Math.Abs(delta) > 180) return y;
@@ -388,7 +440,7 @@ public sealed partial class LyricsView : Grid
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        var lines = DisplayLines;
+        var lines = LyricsState.Instance.Lines;
         if (lines == null) return;
         var w = (float)ActualWidth - Inset * 2 - 8;
         var h = (float)ActualHeight;
@@ -426,11 +478,11 @@ public sealed partial class LyricsView : Grid
                 var t = (now - _currentAt) / (float)dur;
                 glowAmt = Math.Clamp(1 - t, 0, 1);
             }
-            var (on, off) = _text[i];
+            var (on, off, sub, subY) = _text[i];
             if (!(isCurrent || !synced) && off == null)
             {
-                off = new CanvasTextLayout(sender, text, FmtOff, w, 9999);
-                _text[i] = (on, off);
+                off = new CanvasTextLayout(sender, text, _layoutSplit ? SplitOff : FmtOff, w, 9999);
+                _text[i] = (on, off, sub, subY);
             }
             var tl = isCurrent || !synced ? on : off!;
             // 글자 크기를 변환 행렬로 축소하지 않고 굵기와 밝기로 현재 줄을 표시한다.
@@ -444,6 +496,12 @@ public sealed partial class LyricsView : Grid
                 ds.DrawImage(bmp, x - GlowPad, y - GlowPad, bmp.Bounds, glowAmt * edge);
             }
             var highlight = isCurrent ? AlbumColor.Mix(Colors.White, Glow, 0.36) : Colors.White;
+            if (sub != null)
+            {
+                // 번역은 원문보다 한 단계 옅게. 지금 줄은 같은 강조색으로
+                var subAlpha = (dim * 0.6f + (0.74f - dim * 0.6f) * g) * edge;
+                ds.DrawTextLayout(sub, x, MathF.Round((y + subY) * pixels) / pixels, highlight.WithAlpha(subAlpha));
+            }
             var words = lines[i].Words;
             if (isCurrent && words.Length > 0)
             {
@@ -494,7 +552,7 @@ public sealed partial class LyricsView : Grid
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
-        var lines = DisplayLines;
+        var lines = LyricsState.Instance.Lines;
         if (lines == null || !LyricsState.Instance.Synced) return;
         var i = LineAt((float)e.GetPosition(this).Y);
         if (i < 0) return;

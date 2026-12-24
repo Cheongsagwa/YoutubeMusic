@@ -912,6 +912,7 @@ public sealed class PlayerView : Grid
         {
             Log.Warn($"관련 항목 실패: {e.Message}");
             loading.Text = "불러오지 못함";
+            if (_relatedFor == id) _relatedFor = null; // 탭을 다시 열면 다시 불러온다
         }
     }
 

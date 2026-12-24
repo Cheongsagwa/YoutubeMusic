@@ -89,6 +89,7 @@ public sealed class MainWindow : Window
         AppWindow.TitleBar.ButtonHoverBackgroundColor = Color.FromArgb(30, 255, 255, 255);
         AppWindow.Closing += (_, _) =>
         {
+            SingleInstance.Stop();
             Tween.Stop(_resizeKey);
             var size = IsMini ? _normalSize : AppWindow.Size;
             // 최소화한 채로 닫으면 창 크기가 손톱만 하게 저장돼서 다음에 그렇게 열렸다 → 그럴 땐 저장하지 않는다
@@ -762,12 +763,16 @@ public sealed class MainWindow : Window
     /// <summary>계정 버튼을 프로필 사진으로 (로그인했을 때)</summary>
     private async void LoadAvatar()
     {
-        if (!Auth.IsLoggedIn) return;
+        if (!Auth.IsLoggedIn)
+        {
+            _account.Content = Theme.Icon(24, Colors.White, Icons.Settings);
+            return;
+        }
         try
         {
             var url = await InnerTube.Instance.AccountPhoto();
             if (url == null) return;
-            _account.Content = new Cover(url, 32, 32, 32, 16, shimmer: false);
+            if (Auth.IsLoggedIn) _account.Content = new Cover(url, 32, 32, 32, 16, shimmer: false);
         }
         catch (Exception e) { Log.Warn($"프로필 사진 실패: {e.Message}"); }
     }

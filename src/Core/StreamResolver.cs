@@ -15,6 +15,7 @@ public sealed class StreamResolver
     // Instance의 필드 초기화에서 읽으므로 경로를 먼저 정해야 한다.
     private static readonly string LoudnessFile = IOPath.Combine(Log.AppDataDir, "loudness.json");
     public static StreamResolver Instance { get; } = new();
+    internal const string FromCache = "디스크 캐시";
     internal string SourceFor(string id) { lock (_quality) return _quality.GetValueOrDefault(id).Source ?? "-"; }
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(3) };
@@ -419,7 +420,7 @@ public sealed class StreamResolver
             "" => ("알 수 없음", "알 수 없음"),
             _ => ("알 수 없음", $"itag {itag}"),
         };
-        var source = url == null ? "디스크 캐시" :
+        var source = url == null ? FromCache :
             url.Contains("c=WEB_REMIX") ? "YouTube Music" : "YouTube";
         lock (_quality)
         {
@@ -485,7 +486,7 @@ public sealed class StreamResolver
     // 쿠키는 메모리로 읽은 뒤 바로 지운다. 앱을 켤 때 미리 켜 두고, 쿠키가 낡기 전에(9분) 또는 계정이 바뀌면 뒤에서 다시 켠다.
     // 다시 켜는 걸 기다리면 새로 켜는 것보다 느려서, 준비 안 됐으면 기다리지 않고 ViaColdPremium
     private const string WarmPlugin = """
-        import os, sys
+        import os, sys, threading
         from yt_dlp.extractor.common import InfoExtractor
 
         class OneMusicDaemonIE(InfoExtractor):
@@ -495,26 +496,56 @@ public sealed class StreamResolver
             def _real_extract(self, url):
                 ydl = self._downloader
                 ydl.cookiejar  # 쿠키 파일이 지워지기 전에 읽어 둔다
+                ydl.params['ignoreerrors'] = False  # 기본값이면 실패해도 None 만 와서 이유를 알 수 없다
                 out = sys.stdout
-                out.write('READY\n'); out.flush()
-                for line in sys.stdin:
-                    vid = line.strip()
-                    if not vid:
-                        continue
+                lock = threading.Lock()
+
+                def send(text):
+                    with lock:
+                        out.write(text + '\n'); out.flush()
+
+                def work(vid):
                     try:
                         info = ydl.extract_info('https://music.youtube.com/watch?v=' + vid, download=False)
-                        out.write('OK ' + vid + ' ' + info['url'] + '\n')
+                        send('OK ' + vid + ' ' + info['url'])
                     except BaseException as e:
-                        out.write('ERR ' + vid + ' ' + str(e).replace('\n', ' ')[:200] + '\n')
-                    out.flush()
+                        send('ERR ' + vid + ' ' + str(e).replace('\n', ' ')[:200])
+
+                send('READY')
+                for line in sys.stdin:
+                    vid = line.strip()
+                    if vid:
+                        threading.Thread(target=work, args=(vid,), daemon=True).start()
                 os._exit(0)  # 정상 종료하면 yt-dlp 가 쿠키를 파일로 다시 쓴다
         """;
 
     private readonly SemaphoreSlim _warmGate = new(1, 1);
-    private Process? _warm;
-    private CookieContainer? _warmJar;
-    private long _warmAt;
+    /// <summary>켜 둔 yt-dlp 하나 — 여러 곡을 동시에 물어보고, 답은 곡 ID 로 짝을 맞춘다</summary>
+    private sealed class WarmProcess(Process process, CookieContainer jar)
+    {
+        public readonly Process Process = process;
+        public readonly CookieContainer Jar = jar;
+        public readonly long At = Environment.TickCount64;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<string?>> Waiting = new();
+        public volatile bool Dead;
+
+        public async Task Read()
+        {
+            try
+            {
+                while (await Process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                    if (line.Split(' ', 3) is { Length: 3 } parts && Waiting.TryRemove(parts[1], out var reply)) reply.TrySetResult(line);
+            }
+            catch { /* 끝난 프로세스 */ }
+            Dead = true;
+            foreach (var id in Waiting.Keys)
+                if (Waiting.TryRemove(id, out var reply)) reply.TrySetResult(null);
+        }
+    }
+
+    private WarmProcess? _warm;
     private int _warmFails;
+    private long _warmFailedAt;
     private Task? _warmStart;
 
     /// <summary>앱을 켤 때 미리 켜 둔다 (첫 곡도 빠르게)</summary>
@@ -527,26 +558,42 @@ public sealed class StreamResolver
 
     private void KeepWarm()
     {
-        if (_warmFails >= 3 || _warmStart is { IsCompleted: false }) return;
-        if (_warm is { HasExited: false } && _warmJar == Auth.Cookies && Environment.TickCount64 - _warmAt < 9 * 60_000) return;
+        // 세 번 이어 실패하면 쉬었다가 다시 — 인터넷이 잠깐 끊긴 것 때문에 앱을 끌 때까지 느려지지 않게
+        if (_warmFails >= 3 && Environment.TickCount64 - Interlocked.Read(ref _warmFailedAt) < 10 * 60_000) return;
+        if (_warmStart is { IsCompleted: false }) return;
+        if (_warm is { Dead: false } w && w.Jar == Auth.Cookies && Environment.TickCount64 - w.At < 9 * 60_000) return;
         _warmStart = StartWarm();
     }
 
-    /// <summary>켜 둔 yt-dlp 로 주소를 받는다 — 못 받으면 null (이어서 새로 켜는 길로)</summary>
+    /// <summary>
+    /// 켜 둔 yt-dlp 로 주소를 받는다 — 못 받으면 null (이어서 새로 켜는 길로).
+    /// 다음 곡을 미리 받는 중이어도 기다리지 않고 바로 물어본다 (예전엔 한 번에 한 곡이라, 곡을 빨리 넘기면 새로 켜느라 4~6초 걸렸다)
+    /// </summary>
     private async Task<string?> ViaWarm(string videoId, CancellationToken ct)
     {
-        bool foreground;
-        lock (_audio) foreground = _audio.TryGetValue(videoId, out var job) && job.Players > 0;
-        if (!await _warmGate.WaitAsync(foreground ? 150 : Timeout.Infinite, ct)) return null;
+        WarmProcess? w = null;
         try
         {
-            KeepWarm();
             var sw = Stopwatch.StartNew();
-            if (_warm is not { HasExited: false } p || _warmJar != Auth.Cookies) return null;
-            await p.StandardInput.WriteLineAsync(videoId);
-            await p.StandardInput.FlushAsync();
-            // 취소해도 응답은 끝까지 읽는다 — 남겨 두면 다음 곡이 이 곡의 주소를 받는다
-            var line = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(12));
+            Task<string?> reply;
+            await _warmGate.WaitAsync(ct);
+            try
+            {
+                KeepWarm();
+                if (_warm is not { Dead: false } current || current.Jar != Auth.Cookies) return null;
+                w = current;
+                var mine = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var shared = w.Waiting.GetOrAdd(videoId, mine);
+                reply = shared.Task;
+                if (shared == mine)
+                {
+                    await w.Process.StandardInput.WriteLineAsync(videoId);
+                    await w.Process.StandardInput.FlushAsync();
+                }
+                if (w.Dead) mine.TrySetResult(null);
+            }
+            finally { _warmGate.Release(); }
+            var line = await reply.WaitAsync(TimeSpan.FromSeconds(12), ct);
             var ok = $"OK {videoId} ";
             if (line == null || !line.StartsWith(ok)) throw new InvalidOperationException(line ?? "응답 없음");
             Interlocked.Exchange(ref _warmFails, 0);
@@ -556,11 +603,12 @@ public sealed class StreamResolver
         catch (Exception e) when (e is not OperationCanceledException)
         {
             Interlocked.Increment(ref _warmFails);
+            Interlocked.Exchange(ref _warmFailedAt, Environment.TickCount64);
             Log.Warn($"켜 둔 yt-dlp 실패 ({videoId}): {e.Message}");
-            StopWarm();
+            // 다음 곡은 새로 켠 것으로
+            if (w != null && Interlocked.CompareExchange(ref _warm, null, w) == w) _ = Retire(w);
             return null;
         }
-        finally { _warmGate.Release(); }
     }
 
     private async Task StartWarm()
@@ -591,17 +639,19 @@ public sealed class StreamResolver
             p.BeginErrorReadLine();
             var ready = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15));
             if (ready != "READY") throw new InvalidOperationException("준비 안 됨");
-            await _warmGate.WaitAsync();
-            StopWarm();
-            _warm = p;
-            _warmJar = jar;
-            _warmAt = Environment.TickCount64;
-            _warmGate.Release();
+            var next = new WarmProcess(p, jar);
             p = null;
+            _ = next.Read();
+            await _warmGate.WaitAsync();
+            var old = _warm;
+            _warm = next;
+            _warmGate.Release();
+            _ = Retire(old);
         }
         catch (Exception e)
         {
             Interlocked.Increment(ref _warmFails);
+            Interlocked.Exchange(ref _warmFailedAt, Environment.TickCount64);
             Log.Warn($"yt-dlp 켜 두기 실패: {e.Message}");
         }
         finally
@@ -611,10 +661,13 @@ public sealed class StreamResolver
         }
     }
 
-    private void StopWarm()
+    /// <summary>더 쓰지 않을 yt-dlp 를 끈다 — 받는 중인 다른 곡이 끊기지 않게 답을 다 받은 뒤에 (최대 15초)</summary>
+    private static async Task Retire(WarmProcess? w)
     {
-        Kill(_warm);
-        _warm = null;
+        if (w == null) return;
+        var until = Environment.TickCount64 + 15_000;
+        while (!w.Dead && !w.Waiting.IsEmpty && Environment.TickCount64 < until) await Task.Delay(200).ConfigureAwait(false);
+        await Task.Run(() => Kill(w.Process)).ConfigureAwait(false);
     }
 
     private static void Kill(Process? p)
@@ -632,7 +685,7 @@ public sealed class StreamResolver
     private Task<string?>? _accountArgs;
     private CookieContainer? _accountJar;
 
-    /// <summary>yt-dlp 가 웹페이지 · 설정을 건너뛰게 넘길 계정 식별값. 뒤에서 받고, 준비되기 전이면 빈 값 → 원래 방식</summary>
+    /// <summary>yt-dlp 가 웹페이지를 건너뛰게 넘길 계정 식별값 (configs 까지 건너뛰면 YouTube 가 음원 주소를 안 준다, 2026-12). 뒤에서 받고, 준비되기 전이면 빈 값 → 원래 방식</summary>
     private string PremiumFastArgs()
     {
         if (_accountJar != Auth.Cookies)
@@ -655,7 +708,7 @@ public sealed class StreamResolver
             var html = await http.GetStringAsync("https://music.youtube.com/");
             var sync = Regex.Match(html, "\"DATASYNC_ID\":\"([^\"]+)\"").Groups[1].Value;
             var visitor = Regex.Match(html, "\"VISITOR_DATA\":\"([^\"]+)\"").Groups[1].Value;
-            return sync.Length > 0 && visitor.Length > 0 ? $";player_skip=webpage,configs;visitor_data={visitor};data_sync_id={sync}" : null;
+            return sync.Length > 0 && visitor.Length > 0 ? $";player_skip=webpage;visitor_data={visitor};data_sync_id={sync}" : null;
         }
         catch (Exception e)
         {
@@ -865,8 +918,10 @@ public sealed class StreamResolver
     private async Task UpdateYtDlp()
     {
         await _warmGate.WaitAsync();
-        try { StopWarm(); } // 주소 요청 중에 프로세스를 끊지 않는다.
-        finally { _warmGate.Release(); }
+        var warm = _warm;
+        _warm = null;
+        _warmGate.Release();
+        await Retire(warm);
         await _ytdlpGate.WaitAsync();
         try
         {

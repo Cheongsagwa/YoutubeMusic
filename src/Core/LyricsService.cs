@@ -50,7 +50,12 @@ public sealed class LyricsService
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception e) { Log.Warn($"가사({source}) 실패: {e.Message}"); }
+        catch (Exception e)
+        {
+            // 인터넷이 끊겼거나 서버 오류 — '없음' 으로 기억하지 않고 다음에 다시 찾는다
+            Log.Warn($"가사({source}) 실패: {e.Message}");
+            return null;
+        }
         Log.Info($"가사 {source}: {(r == null ? "없음" : $"{r.Lines.Count}줄 {(r.Synced ? "시간 있음" : "글자만")}")} — {t.Artist} - {t.Title}");
         lock (_bySource)
         {
@@ -104,18 +109,23 @@ public sealed class LyricsService
         var title = Clean(full);
         var artists = ArtistNames(t.Artist);
         var all = new Dictionary<long, JsonNode>();
+        string? failed = null;
 
         async Task Search(string query)
         {
             try
             {
                 using var res = await _http.GetAsync($"https://lrclib.net/api/search?{query}", ct);
-                if (!res.IsSuccessStatusCode) return;
+                if (!res.IsSuccessStatusCode)
+                {
+                    if (res.StatusCode != HttpStatusCode.NotFound) failed = $"HTTP {(int)res.StatusCode}";
+                    return;
+                }
                 if (JsonNode.Parse(await res.Content.ReadAsStringAsync(ct)) is JsonArray arr)
                     foreach (var x in arr)
                         if (x?["id"] is { } id) all.TryAdd(id.GetValue<long>(), x);
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { } // 요청 시간 초과
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { failed = "시간 초과"; }
         }
         string Q(params (string K, string? V)[] kv) =>
             string.Join("&", kv.Where(x => !string.IsNullOrEmpty(x.V)).Select(x => $"{x.K}={Uri.EscapeDataString(x.V!)}"));
@@ -141,6 +151,7 @@ public sealed class LyricsService
             return Synced(Parse(best.P("syncedLyrics").Str()));
         if (Pick(t, all.Values, artists, synced: false) is { } plain)
             return Plain(plain.P("plainLyrics").Str());
+        if (failed != null) throw new HttpRequestException(failed);
         return null;
     }
 

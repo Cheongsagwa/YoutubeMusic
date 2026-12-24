@@ -4,27 +4,44 @@ namespace OneMusic.UI;
 
 public sealed partial class LyricsView
 {
-    private readonly IconButton _translate = new(44)
+    /// <summary>가사 아래 가운데에 놓는 알약 버튼 (현재 가사로 · 번역). 좌우 여백은 내용에 준다 — 버튼에 주면 마우스를 올렸을 때 밝아지는 자리까지 줄어든다</summary>
+    private static IconButton Pill() => new(40)
     {
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Bottom,
-        Margin = new Thickness(0, 0, 4, 0),
-        CornerRadius = new CornerRadius(22),
-        Visibility = Visibility.Collapsed
+        Width = double.NaN,
+        Visibility = Visibility.Collapsed,
     };
-    private readonly Brush _translateGlass = Theme.GlassLight(0.16, 24);
-    private readonly BitmapIcon _translateIcon = new()
-    {
-        UriSource = new Uri(IOPath.Combine(AppContext.BaseDirectory, "Assets", "translate.png")),
-        ShowAsMonochrome = true,
-        Width = 24, Height = 24,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center
-    };
+
+    private static readonly Thickness PillInset = new(16, 0, 16, 0);
+    private readonly IconButton _translate = Pill();
+    private Brush? _translateGlass, _translateWhite;
+    private readonly TextBlock _translateText = Theme.Text("번역", 14, FontWeights.SemiBold, Colors.White);
+    private readonly ProgressRing _translateBusy = new() { Width = 20, Height = 20, MinWidth = 20, MinHeight = 20, Foreground = Theme.B(Colors.White), Visibility = Visibility.Collapsed };
+    // 겹친 두 칸에 A · 文 (선 아이콘이라 어떤 배율에서도 깨지지 않는다)
+    private const string TranslatePath =
+        "M14.5 9.5V5A2.5 2.5 0 0 0 12 2.5H5A2.5 2.5 0 0 0 2.5 5V12A2.5 2.5 0 0 0 5 14.5H9.5 " +
+        "M12 9.5H19A2.5 2.5 0 0 1 21.5 12V19A2.5 2.5 0 0 1 19 21.5H12A2.5 2.5 0 0 1 9.5 19V12A2.5 2.5 0 0 1 12 9.5Z " +
+        "M5.6 11.6L8 5.6L9.6 9.5 M6.5 9.5H9.5 " +
+        "M15.5 11.8V13.4 M12.6 13.4H18.4 M17.3 13.4C16.9 15.9 15.4 17.8 12.9 18.9 M13.7 15.2L17.9 18.9";
+    private readonly FrameworkElement _translateIcon = Theme.Icon(TranslatePath, 24, Colors.White, stroke: true, strokeWidth: 1.4);
+    private readonly FrameworkElement _translatedIcon = Theme.Icon(TranslatePath, 24, Colors.Black, stroke: true, strokeWidth: 1.4);
     private List<LyricLine>? _original, _korean;
     private bool _translated, _consented;
     private CancellationTokenSource? _translation;
-    private List<LyricLine>? DisplayLines => _translated ? _korean : LyricsState.Instance.Lines;
+
+    private void BuildTranslateButton()
+    {
+        var mark = new Grid { Width = 24, Height = 24 };
+        mark.Children.Add(_translateIcon);
+        mark.Children.Add(_translatedIcon);
+        mark.Children.Add(_translateBusy);
+        _translateText.VerticalAlignment = VerticalAlignment.Center;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = PillInset, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(mark);
+        row.Children.Add(_translateText);
+        _translate.Content = row;
+        _translateGlass = SmoothShape.Glass(_translate, 0.16, 24);
+        _translateWhite = SmoothShape.Paint(_translate, Colors.White);
+    }
 
     private void ResetTranslation(List<LyricLine>? lines)
     {
@@ -51,16 +68,15 @@ public sealed partial class LyricsView
     private void UpdateTranslateButton()
     {
         bool busy = _translation != null;
-        _translate.Background = _translated ? Theme.B(Colors.White) : _translateGlass;
+        _translate.Background = _translated ? _translateWhite : _translateGlass;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_translate,
             busy ? "번역 취소" : _translated ? "가사 원문 보기" : "한국어로 번역");
-        if (busy)
-            _translate.Content = new ProgressRing { Width = 20, Height = 20, IsActive = true, Foreground = Theme.B(Colors.White) };
-        else
-        {
-            _translateIcon.Foreground = Theme.B(_translated ? Colors.Black : Colors.White);
-            if (_translate.Content != _translateIcon) _translate.Content = _translateIcon;
-        }
+        _translateText.Foreground = Theme.B(_translated ? Colors.Black : Colors.White);
+        _translateText.Text = busy ? "번역 중" : _translated ? "번역됨" : "번역";
+        _translateIcon.Visibility = !busy && !_translated ? Visibility.Visible : Visibility.Collapsed;
+        _translatedIcon.Visibility = !busy && _translated ? Visibility.Visible : Visibility.Collapsed;
+        _translateBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        _translateBusy.IsActive = busy;
     }
 
     private async void ToggleTranslation()
@@ -75,9 +91,9 @@ public sealed partial class LyricsView
             {
                 if (!_consented)
                 {
-                    var prompt = Theme.Text("번역을 누른 곡의 가사 텍스트가 Google 번역으로 전송돼요. 앱을 종료할 때까지 다시 묻지 않아요.",
+                    var prompt = Theme.Text("번역할 가사 텍스트만 Google 번역으로 전송. 앱을 끌 때까지 다시 묻지 않음",
                         15, FontWeights.Normal, Theme.OnSurface, 6);
-                    if (!await OneDialog.Show("한국어로 번역할까요?", prompt, "번역") || pending.IsCancellationRequested) return;
+                    if (!await OneDialog.Show("한국어로 번역", prompt, "번역") || pending.IsCancellationRequested) return;
                     _consented = true;
                 }
                 UpdateTranslateButton();
@@ -89,8 +105,8 @@ public sealed partial class LyricsView
             {
                 if (!pending.IsCancellationRequested)
                 {
-                    Log.Warn($"가사 번역 실패 ({ex.GetType().Name})");
-                    Toast.Show("가사를 번역하지 못했어요. 잠시 후 다시 시도해 주세요.");
+                    Log.Warn($"가사 번역 실패 ({ex.GetType().Name} {(ex as HttpRequestException)?.StatusCode})");
+                    Toast.Show("가사 번역 실패");
                 }
                 return;
             }

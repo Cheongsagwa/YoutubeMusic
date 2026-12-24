@@ -160,16 +160,31 @@ public partial class App : Application
         var result = await LyricsTranslation.TranslateAsync(source, default, (q,ct) =>
         {
             calls++;
-            if (q != "The sky is bright today.\nWhere is the train station?") throw new Exception("translation payload");
-            return Task.FromResult("오늘은 맑아요.\n역이 어디예요?");
+            if (!q.SequenceEqual(["The sky is bright today.", "Where is the train station?"])) throw new Exception("translation payload");
+            return Task.FromResult<IReadOnlyList<string>>(["오늘은 맑아요.", "역이 어디예요?"]);
         });
         if (calls != 1 || result[0].Words.Length != 0 || source[0].Words.Length != 1 ||
             result[2].Text != result[0].Text || result[1] != source[1] || result[3] != source[3] ||
             !source.Select(l=>l.TimeMs).SequenceEqual(result.Select(l=>l.TimeMs))) throw new Exception("translation mapping");
         try {
-            await LyricsTranslation.TranslateAsync(source, default, (q,ct) => Task.FromResult("한 줄"));
+            await LyricsTranslation.TranslateAsync(source, default, (q,ct) => Task.FromResult<IReadOnlyList<string>>(["한 줄"]));
             throw new Exception("shifted lyrics");
         } catch (InvalidDataException) {}
+        // 여러 줄로 나뉜 문장: 묶어서 보내고, 순서가 바뀌거나 꼬리가 넘어온 번역도 제 줄로 되돌린다
+        var split = new List<LyricLine> {
+            new(0,"I was walking home"), new(2000,"From the empty station"), new(4000,"Take my hand"),
+            new(6000,"Tom & Jerry said"), new(20000,"From far away"), new(22000,"From far away")
+        };
+        if (string.Join('|', LyricsTranslation.Sentences(split).Select(g => string.Join(',', g))) != "0,1|2|3|4|5") throw new Exception("sentences");
+        int asked = 0;
+        var joined = await LyricsTranslation.TranslateAsync(split, default, (q,ct) =>
+        {
+            asked++;
+            if (q[0] != "<a i=0>I was walking home</a> <a i=1>From the empty station</a>" || q[2] != "Tom &amp; Jerry said" || q.Count != 4) throw new Exception("sentence payload");
+            return Task.FromResult<IReadOnlyList<string>>(["<a i=1>빈 역에서</a> <a i=0>집으로 걸어갔</a> 습니다 .", "내 손을 잡아", "톰 &amp; 제리", "멀리서"]);
+        });
+        if (asked != 1 || !joined.Select(l => l.Text).SequenceEqual(["집으로 걸어갔습니다", "빈 역에서", "내 손을 잡아", "톰 & 제리", "멀리서", "멀리서"])) throw new Exception("sentence mapping");
+        if (!LyricsTranslation.Restore("<a i=0>아프지</a> <a i=1>만 계속 웃어</a>", 3).SequenceEqual(["아프지만", "계속 웃어", null])) throw new Exception("sentence tail");
         using var stop = new CancellationTokenSource();
         try {
             await LyricsTranslation.TranslateAsync(source, stop.Token, (q,ct) => {stop.Cancel(); return Task.FromResult(q);});
@@ -190,15 +205,18 @@ public partial class App : Application
         view.Measure(new Size(426,540));
         view.Arrange(new Rect(0,0,426,540));
         view.UpdateLayout();
-        if (button.Visibility != Visibility.Visible || button.ActualWidth != 44 ||
-            button.HorizontalAlignment != HorizontalAlignment.Right || button.VerticalAlignment != VerticalAlignment.Bottom ||
-            button.Background is not BlurBrush) throw new Exception($"translation button {button.Visibility} {button.ActualWidth} {button.DesiredSize.Width} {button.Background?.GetType()}");
+        var label = (TextBlock)typeof(LyricsView).GetField("_translateText",flags)!.GetValue(view)!;
+        var actions = (StackPanel)button.Parent;
+        if (button.Visibility != Visibility.Visible || button.ActualHeight != 40 || button.ActualWidth < 60 || label.Text != "번역" ||
+            actions.HorizontalAlignment != HorizontalAlignment.Center || actions.VerticalAlignment != VerticalAlignment.Bottom ||
+            button.Background is not BlurBrush) throw new Exception($"translation button {button.Visibility} {button.ActualWidth}x{button.ActualHeight} {label.Text}");
         async Task CheckIcon(bool translated)
         {
             var expected = translated ? Colors.Black : Colors.White;
-            if (button.Content is not BitmapIcon icon || icon.Foreground is not SolidColorBrush ink ||
-                ink.Color != expected || !icon.ShowAsMonochrome || !File.Exists(icon.UriSource.LocalPath) ||
-                (translated ? button.Background is not SolidColorBrush bg || bg.Color != Colors.White : button.Background is not BlurBrush))
+            var icon = (FrameworkElement)typeof(LyricsView).GetField(translated ? "_translatedIcon" : "_translateIcon",flags)!.GetValue(view)!;
+            if (label.Text != (translated ? "번역됨" : "번역") || icon.Visibility != Visibility.Visible ||
+                label.Foreground is not SolidColorBrush ink || ink.Color != expected ||
+                (translated ? button.Background is not ImageBrush : button.Background is not BlurBrush))
                 throw new Exception("translation icon state");
             for (int attempt = 0; attempt < 10; attempt++)
             {
@@ -220,13 +238,38 @@ public partial class App : Application
         await CheckIcon(false);
         typeof(LyricsView).GetField("_korean",flags)!.SetValue(view,result);
         var toggle = typeof(LyricsView).GetMethod("ToggleTranslation",flags)!;
-        var display = typeof(LyricsView).GetProperty("DisplayLines",flags)!;
-        toggle.Invoke(view,null);
-        if (display.GetValue(view)!=result) throw new Exception("translation toggle");
-        await CheckIcon(true);
-        toggle.Invoke(view,null);
-        if (display.GetValue(view)!=source) throw new Exception("original toggle");
-        await CheckIcon(false);
+        // 배치: 번역을 켜면 원문은 작아지고 아래에 한국어가 붙는다. 줄은 보이던 자리에서 출발해 새 자리로 간다
+        object? Get(string name) => typeof(LyricsView).GetField(name,flags)!.GetValue(view);
+        using var canvas = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), 426, 540, 96);
+        var rowY = typeof(LyricsView).GetMethod("RowY",flags)!;
+        float[] Rows()
+        {
+            var layout = (List<(float Top, float Height)>)Get("_layout")!;
+            return layout.Select((r,i)=>(float)rowY.Invoke(view,[r.Top,i])!).ToArray();
+        }
+        void Layout() => typeof(LyricsView).GetMethod("EnsureLayout",flags)!.Invoke(view,[canvas,390f]);
+        {
+            typeof(LyricsView).GetField("_current",flags)!.SetValue(view,2);
+            Layout();
+            foreach (bool on in new[] { true, false })
+            {
+                typeof(LyricsView).GetField("_last",flags)!.SetValue(view,Anim.Now);
+                var from = Rows();
+                toggle.Invoke(view,null);
+                Layout();
+                var start = Rows();
+                if (Anim.Enabled && from.Zip(start).Any(p=>Math.Abs(p.First-p.Second)>0.1f)) throw new Exception("translation motion start");
+                typeof(LyricsView).GetField("_last",flags)!.SetValue(view,Anim.Now+1000);
+                var end = Rows();
+                await Task.Delay(450);
+                typeof(LyricsView).GetField("_last",flags)!.SetValue(view,0L);
+                if (Rows().Zip(end).Any(p=>Math.Abs(p.First-p.Second)>0.1f)) throw new Exception("translation motion replay");
+                if (Anim.Enabled && from.Zip(end).All(p=>Math.Abs(p.First-p.Second)<1)) throw new Exception("translation motion end");
+                var subs = ((System.Collections.IEnumerable)Get("_text")!).Cast<System.Runtime.CompilerServices.ITuple>().Select(x=>x[2]!=null).ToArray();
+                if (!subs.SequenceEqual(on ? [true,false,true,false,true] : new bool[5])) throw new Exception("translation rows");
+                await CheckIcon(on);
+            }
+        }
         SetLines([new(0,"한국어 가사")]);
         if (button.Visibility!=Visibility.Collapsed) throw new Exception("Korean button");
         if (Environment.GetEnvironmentVariable("ONEMUSIC_TRANSLATION_PROBE") != "1") return "translation offline";

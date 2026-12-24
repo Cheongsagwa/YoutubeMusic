@@ -33,7 +33,7 @@ public static class VideoLinks
     {
         if (videoId == null) Map.Remove(trackId);
         else Map[trackId] = videoId;
-        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(Map)); }
+        try { SafeFile.Write(FilePath, JsonSerializer.Serialize(Map)); }
         catch (Exception e) { Log.Warn($"동영상 연결 저장 실패: {e.Message}"); }
     }
 }
@@ -81,14 +81,14 @@ public static class VideoMeta
     {
         if (Albums.GetValueOrDefault(album) == channel) return;
         Albums[album] = channel;
-        try { File.WriteAllText(AlbumPath, JsonSerializer.Serialize(Albums)); }
+        try { SafeFile.Write(AlbumPath, JsonSerializer.Serialize(Albums)); }
         catch (Exception e) { Log.Warn($"앨범 채널 저장 실패: {e.Message}"); }
     }
 
     public static void Set(VideoHit h)
     {
         Map[h.Id] = h;
-        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(Map)); }
+        try { SafeFile.Write(FilePath, JsonSerializer.Serialize(Map)); }
         catch (Exception e) { Log.Warn($"영상 정보 저장 실패: {e.Message}"); }
     }
 }

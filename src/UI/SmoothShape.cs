@@ -27,9 +27,25 @@ internal static class SmoothShape
         return result;
     }
 
-    private static ImageBrush Paint(FrameworkElement host, Color color, bool outline = false)
+    internal static ImageBrush Paint(FrameworkElement host, Color color, bool outline = false)
     {
         var brush = new ImageBrush { Stretch = Stretch.Fill };
+        Track(host, (w, h, dpi) => brush.ImageSource = Bitmap(w, h, color, outline ? dpi : 0));
+        return brush;
+    }
+
+    /// <summary>알약 모양 유리. 가장자리를 화면 픽셀에 맞춰 부드럽게 섞는다 (host 의 CornerRadius 는 0 으로)</summary>
+    internal static Brush Glass(FrameworkElement host, double whiteOpacity, float blur)
+    {
+        var brush = new BlurBrush { Blur = blur, Tint = Colors.White.WithAlpha(whiteOpacity), FallbackColor = Colors.White.WithAlpha(whiteOpacity), Masked = true };
+        Track(host, (w, h, _) => brush.Shape(RoundMask.Create(CompositionTarget.GetCompositorForCurrentThread(),
+            Math.Min(w, h) / 2f, new Vector2(w, h), 1)));
+        return brush;
+    }
+
+    /// <summary>host 의 실제 픽셀 크기가 바뀔 때마다 다시 그린다</summary>
+    private static void Track(FrameworkElement host, Action<int, int, double> draw)
+    {
         XamlRoot? root = null;
         double scale = 0;
         int w = 0, h = 0;
@@ -40,7 +56,7 @@ internal static class SmoothShape
             int width = (int)Math.Round(host.ActualWidth * dpi);
             int height = (int)Math.Round(host.ActualHeight * dpi);
             if (width < 1 || height < 1 || (w == width && h == height && scale == dpi)) return;
-            brush.ImageSource = Bitmap(width, height, color, outline ? dpi : 0);
+            draw(width, height, dpi);
             (w, h, scale) = (width, height, dpi);
         }
         void Changed(XamlRoot sender, XamlRootChangedEventArgs args)
@@ -58,7 +74,6 @@ internal static class SmoothShape
         if (host.IsLoaded) Connect();
         host.Unloaded += (_, _) => { if (root != null) root.Changed -= Changed; root = null; };
         host.SizeChanged += (_, _) => Refresh();
-        return brush;
     }
 
     internal static Border Disc(double size, Color color, bool outline = false)
