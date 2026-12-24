@@ -397,6 +397,12 @@ public static class Anim
     }
 }
 
+/// <summary>누를 수 있는 칸 — 마우스를 올리면 손 모양 커서 (커서는 상속한 클래스에서만 바꿀 수 있다)</summary>
+public partial class ClickGrid : Grid
+{
+    public ClickGrid() => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+}
+
 /// <summary>동그란 아이콘 버튼 — 마우스를 올리면 은은한 원, 누르면 스프링</summary>
 public class IconButton : Grid
 {

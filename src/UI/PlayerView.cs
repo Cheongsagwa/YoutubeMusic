@@ -870,10 +870,14 @@ public sealed class PlayerView : Grid
                 row.Padding = new Thickness(4, 0, 4, 4);
                 if (s.Tracks != null && s.Tracks.Count == s.Items.Count)
                 {
+                    // 호버 배경이 줄보다 넓은 만큼 위로 넓힌다 (아트 자리는 그대로). 좌우는 여백이 4뿐이라 그만큼만
+                    const double pad = ShelvesView.QuickPad;
+                    sv.Margin = new Thickness(0, -pad, 0, 4 - pad);
+                    row.Padding = new Thickness(4, pad, 4, pad);
                     for (var k = 0; k < s.Tracks.Count; k += 4)
                     {
                         var col = new StackPanel { Width = 196, Spacing = 16 };
-                        foreach (var t in s.Tracks.Skip(k).Take(4)) col.Children.Add(ShelvesView.QuickRow(t, 196));
+                        foreach (var t in s.Tracks.Skip(k).Take(4)) col.Children.Add(ShelvesView.QuickRow(t, 196, side: 4));
                         row.Children.Add(col);
                     }
                 }

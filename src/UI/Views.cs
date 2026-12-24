@@ -84,9 +84,7 @@ public class ScrollPage : Grid
         Children.Add(Scroller);
         Scroller.UseSystemFocusVisuals = false;
         Scroller.LostFocus += (_, _) => Scroller.IsTabStop = false;
-        // 아래 끝은 픽셀 마스크로 흐린다 (재생 바 높이 + 여백 + 40) — 내용이 앨범아트 배경 속으로 사라진다.
-        // 위는 흐리지 않는다 — 내용이 상단 바 유리 밑으로 흘러 들어가며 흐리게 비치는 것으로 대신
-        EdgeMask.Attach(Scroller, 0, Theme.BarHeight + Theme.FloatGap * 2 + 40);
+        // 위아래 끝은 흐리지 않는다 — 내용이 상단 바 · 재생 바 유리 밑으로 그대로 흘러 들어가 비친다
         Scroller.ViewChanged += (_, _) => UpdateScrolled();
     }
 
@@ -458,7 +456,7 @@ public sealed class ShelvesView : ScrollPage
 
     private static FrameworkElement NavButtonView(NavButton nb, bool big)
     {
-        var g = new Grid { Height = big ? 56 : 48, Width = big ? double.NaN : 196, CornerRadius = new CornerRadius(big ? 12 : 8), Background = Theme.B(Theme.Chip) };
+        var g = new ClickGrid { Height = big ? 56 : 48, Width = big ? double.NaN : 196, CornerRadius = new CornerRadius(big ? 12 : 8), Background = Theme.B(Theme.Chip) };
         if (nb.Stripe is { } c)
             g.Children.Add(new XRect { Width = 6, Fill = Theme.B(c), HorizontalAlignment = HorizontalAlignment.Left });
         var t = Theme.Text(nb.Text, big ? 22 : 15, FontWeights.Bold, Theme.OnSurface);
@@ -665,6 +663,10 @@ public sealed class ShelvesView : ScrollPage
         {
             // 빠른 선곡: 4줄 × 여러 칸, 줄 436×48 · 48px 아트
             row.Spacing = 24;
+            // 호버 배경이 줄보다 넓어서 스크롤 칸을 그만큼 넓힌다 (아트 자리는 그대로)
+            const double pad = QuickPad;
+            sv.Margin = new Thickness(Left - pad, -pad, Right - pad, 0);
+            row.Padding = new Thickness(pad);
             for (var i = 0; i < s.Tracks.Count; i += 4)
             {
                 var col = new StackPanel { Width = 436, Spacing = 16 };
@@ -728,7 +730,7 @@ public sealed class ShelvesView : ScrollPage
         foreach (var c in row.Children.OfType<FrameworkElement>())
         {
             double x;
-            try { x = c.TransformToVisual(row).TransformPoint(new Point(0, 0)).X - row.Margin.Left; }
+            try { x = c.TransformToVisual(row).TransformPoint(new Point(0, 0)).X - row.Margin.Left - ((row as StackPanel)?.Padding.Left ?? 0); }
             catch { continue; }
             if (x <= target + 1) best = x; else break;
         }
@@ -795,11 +797,21 @@ public sealed class ShelvesView : ScrollPage
         return panel;
     }
 
-    /// <summary>빠른 선곡 한 줄 (436×48) — 48px 둥근 아트 · 곡명 · 가수</summary>
-    internal static FrameworkElement QuickRow(Track t, double width = 436)
+    /// <summary>빠른 선곡 줄의 호버 배경이 줄 밖으로 나가는 폭 — 줄 사이(16)의 절반이라 위아래 줄과 딱 맞닿는다</summary>
+    internal const double QuickPad = 8;
+
+    /// <summary>빠른 선곡 한 줄 (436×48) — 48px 둥근 아트 · 곡명 · 가수. 마우스를 올리면 곡 목록 줄(TrackRow)처럼 밝아진다</summary>
+    /// <param name="side">호버 배경이 좌우로 나가는 폭</param>
+    internal static FrameworkElement QuickRow(Track t, double width = 436, double side = QuickPad)
     {
-        var g = new Grid { Height = 48, Width = width, Background = new SolidColorBrush(Colors.Transparent) };
+        var g = new ClickGrid { Height = 48, Width = width, Background = new SolidColorBrush(Colors.Transparent) };
         StreamResolver.HoverPrefetch(g, () => t.VideoId);
+        var hover = new Border { CornerRadius = new CornerRadius(14), Background = Theme.B(Theme.ChipHover), Margin = new Thickness(-side, -QuickPad, -side, -QuickPad) };
+        Grid.SetColumnSpan(hover, 3);
+        Anim.V(hover).Opacity = 0;
+        g.Children.Add(hover);
+        g.PointerEntered += (_, _) => Anim.Opacity(hover, 1, 160);
+        g.PointerExited += (_, _) => Anim.Opacity(hover, 0, 240);
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var art = new Cover(t.Thumb, 48, 48, 86, Theme.RadiusThumb)
@@ -1139,7 +1151,7 @@ public sealed class SearchView : ScrollPage
     /// <summary>결과 한 줄 — 56px 아트(아티스트는 동그라미), 제목 Bold, '노래 • MC몽 • 2175만회 재생'</summary>
     private static FrameworkElement Row(SearchItem it, List<SearchItem> siblings)
     {
-        var g = new Grid { Height = 80, Background = new SolidColorBrush(Colors.Transparent) };
+        var g = new ClickGrid { Height = 80, Background = new SolidColorBrush(Colors.Transparent) };
         var hover = new Border { CornerRadius = new CornerRadius(14), Background = Theme.B(Theme.ChipHover) };
         Anim.V(hover).Opacity = 0;
         g.Children.Add(hover);

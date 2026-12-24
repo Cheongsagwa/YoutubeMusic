@@ -586,6 +586,7 @@ public partial class App : Application
                 !Anim.SmoothCurve.SequenceEqual(Anim.SmoothCurve.OrderBy(x => x)) ||
                 Anim.SmoothCurve[0] != 0 || Anim.SmoothCurve[^1] != 1)
                 throw new Exception("motion settling");
+            CheckQuickRows();
             CheckRepeat();
             var translation = await CheckTranslation();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
@@ -598,4 +599,26 @@ public partial class App : Application
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
     }
     public static void SaveSession() { }
+    // 메인 화면 작은 곡 줄: 아트는 여백 선에 그대로, 호버 배경은 스크롤 칸 안에서 안 잘리고 위아래 줄과 겹치지 않는다
+    static void CheckQuickRows()
+    {
+        var tracks = Enumerable.Range(0, 8).Select(i => new Track("q" + i,"A","B",null,null,30)).ToList();
+        var shelf = new Shelf("S", tracks.Select(t => new Card(t.Title, t.Artist, null, false, t.VideoId, null, null)).ToList(), tracks);
+        var box = (Panel)ShelvesView.BuildShelf(shelf);
+        var host = new Grid { Width = 1000, Height = 600, Children = { box } };
+        var window = new Window { Content = host };
+        host.Measure(new Size(1000, 600)); host.Arrange(new Rect(0, 0, 1000, 600)); host.UpdateLayout();
+        var sv = box.Children.OfType<ScrollViewer>().Single();
+        var cols = ((StackPanel)sv.Content).Children.Cast<StackPanel>().ToList();
+        Windows.Foundation.Rect At(FrameworkElement el, UIElement to) => el.TransformToVisual(to).TransformBounds(new Windows.Foundation.Rect(0, 0, el.ActualWidth, el.ActualHeight));
+        var rows = cols[0].Children.Cast<Grid>().ToList();
+        if (Math.Abs(At(rows[0], box).Left - ScrollPage.Left) > 0.1) throw new Exception($"quick row left {At(rows[0], box).Left}");
+        var hovers = rows.Select(r => At((Border)r.Children[0], sv)).ToList();
+        if (hovers[0].Left < -0.1 || hovers[0].Top < -0.1 || hovers[^1].Bottom > sv.ActualHeight + 0.1 || hovers[0].Width != 452)
+            throw new Exception($"quick row hover {hovers[0]} {hovers[^1]} in {sv.ActualHeight}");
+        for (int i = 1; i < hovers.Count; i++)
+            if (Math.Abs(hovers[i].Top - hovers[i - 1].Bottom) > 0.1) throw new Exception("quick row hover gap");
+        if (rows[0] is not ClickGrid) throw new Exception("quick row cursor");
+        window.Close();
+    }
 }
