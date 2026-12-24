@@ -71,6 +71,24 @@ if (variant == "after")
             "wave saturation or neutral color");
         Console.WriteLine($"Wave #{sample:X6} -> #{output.R:X2}{output.G:X2}{output.B:X2}");
     }
+    {
+        var pick = Core("Updater").GetMethod("Pick", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string Rel(string tag, bool pre, string asset = "YouTubeMusicSetup.exe", bool draft = false) =>
+            $$"""{"tag_name":"{{tag}}","prerelease":{{(pre ? "true" : "false")}},"draft":{{(draft ? "true" : "false")}},"body":"n","assets":[{"name":"{{asset}}","browser_download_url":"u","size":1}]}""";
+        string? Got(string json, bool beta, string current)
+        {
+            var r = pick.Invoke(null, [System.Text.Json.JsonDocument.Parse(json).RootElement, beta, current]);
+            return (string?)r?.GetType().GetProperty("Label")!.GetValue(r);
+        }
+        var stable = Rel("v2.5.16", false);
+        var list = $"[{stable},{Rel("v2.5.16.2-beta", true)},{Rel("v2.5.16.1-beta", true)},{Rel("v2.5.15", false)}]";
+        var ok = Got(stable, false, "2.5.15") == "2.5.16" && Got(stable, false, "2.5.16.1") == null && Got(Rel("v9.0.0.1-beta", true), false, "2.5.16") == null
+            && Got(list, true, "2.5.16") == "2.5.16.2 베타" && Got(list, true, "2.5.16.1") == "2.5.16.2 베타" && Got(list, true, "2.5.16.2") == null
+            && Got($"[{Rel("v2.5.17", false)},{Rel("v2.5.16.2-beta", true)}]", true, "2.5.16.2") == "2.5.17"
+            && Got($"[{Rel("v3.0.0", false, draft: true)},{Rel("v2.9.0", false, "other.zip")},{stable}]", true, "2.5.15") == "2.5.16";
+        if (!ok) throw new Exception("업데이트 채널");
+        Console.WriteLine("PASS | stable and beta update channels");
+    }
     var parseLyrics = Core("LyricsService").GetMethod("Parse")!;
     var sampleLines = (IList)parseLyrics.Invoke(null, ["[offset:100]\n[00:01.00][00:03.00]<00:01.00>안녕 <00:01.50>world<00:02.00>\n[00:06.00]other"])!;
     var lineType = Core("LyricLine");

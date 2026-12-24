@@ -34,6 +34,8 @@ public sealed class Settings
     public int CacheLimitMB { get; set; } = 2048;
     /// <summary>yt-dlp 빠른 길(player_skip)이 실패한 yt-dlp 파일 (크기·수정 시각) — 같은 파일이면 다음 실행에도 건너뛴다. 업데이트되면 다시 시도</summary>
     public string? YtDlpFastBroken { get; set; }
+    /// <summary>업데이트를 베타 채널에서도 받는다 (끄면 정식판만)</summary>
+    public bool BetaChannel { get; set; }
     public int WindowWidth { get; set; }
     public int WindowHeight { get; set; }
 

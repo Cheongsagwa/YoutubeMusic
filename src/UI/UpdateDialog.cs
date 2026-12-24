@@ -22,6 +22,8 @@ public static class UpdateDialog
     private static void TryOffer(MainWindow w)
     {
         if (_pending is not { } r || _later.Contains(r.Version) || _installing) return;
+        // 미뤄 둔 사이에 채널을 바꿨으면 예전 채널의 것은 버린다
+        if (r != Updater.Available) { _pending = null; return; }
         if (!w.IsActiveWindow || w.IsMini || OneDialog.IsOpen) return;
         _pending = null;
         Offer(r);
@@ -30,7 +32,7 @@ public static class UpdateDialog
     private static async void Offer(Updater.Release r)
     {
         var body = new StackPanel { Spacing = 4 };
-        body.Children.Add(Theme.Text(r.Version, 15, FontWeights.SemiBold, Theme.OnSurface));
+        body.Children.Add(Theme.Text(r.Label, 15, FontWeights.SemiBold, Theme.OnSurface));
         body.Children.Add(Theme.Text($"현재 버전 {Updater.Current}", 14, FontWeights.Normal, Theme.Secondary));
         if (r.Notes.Length > 0)
         {
@@ -98,7 +100,7 @@ public static class UpdateDialog
         void Ready(Updater.Release r)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            var t = Status($"신규 업데이트 {r.Version}");
+            var t = Status($"신규 업데이트 {r.Label}");
             t.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(t);
             row.Children.Add(OneDialog.Button("업데이트", true, () => Install(r), 34));

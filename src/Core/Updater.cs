@@ -8,18 +8,22 @@ namespace OneMusic.Core;
 
 /// <summary>
 /// 업데이트 확인 — GitHub 저장소의 최신 릴리스(태그 vX.Y.Z, 자산 YouTubeMusicSetup.exe)를 본다.
+/// 베타 채널이면 사전 배포(태그 vX.Y.Z.N-beta)까지 보고 그중 가장 새 버전을 고른다 — 다음 정식판(X.Y.Z+1)이 나오면 그쪽으로 넘어간다.
 /// 새 버전이 있으면 알리기만 한다 (Found). 받고 까는 건 사용자가 '업데이트' 를 눌렀을 때만:
 /// 받기(Download) → 설치 프로그램을 --update --restart 로 띄우고 앱을 끈다 → 창 없이 깔고 다시 켠다.
 /// 설치가 되는 건 설치판(install.json 이 옆에 있는 exe)뿐 — 확인은 어디서나 된다
 /// </summary>
 public static class Updater
 {
-    private const string Api = "https://api.github.com/repos/Cheongsagwa/YoutubeMusic/releases/latest";
+    private const string Api = "https://api.github.com/repos/Cheongsagwa/YoutubeMusic/releases";
     private const string AssetName = "YouTubeMusicSetup.exe";
     private static readonly HttpClient Http = new(Net.Handler()) { Timeout = TimeSpan.FromMinutes(10) };
     private static string Dir => IOPath.Combine(Log.AppDataDir, "update");
 
-    public sealed record Release(string Version, string Notes, string Url, long Size, string? Digest);
+    public sealed record Release(string Version, string Notes, string Url, long Size, string? Digest, bool Beta)
+    {
+        public string Label => Beta ? $"{Version} 베타" : Version;
+    }
 
     /// <summary>찾아 둔 새 버전 (없으면 null)</summary>
     public static Release? Available { get; private set; }
@@ -28,6 +32,9 @@ public static class Updater
     public static event Action<Release>? Found;
 
     public static string Current { get; } = typeof(Updater).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+
+    /// <summary>지금 깔린 게 베타인가 (네 자리 버전)</summary>
+    public static bool CurrentIsBeta => Version.TryParse(Current, out var v) && v.Revision > 0;
 
     public static bool Installed => File.Exists(IOPath.Combine(AppContext.BaseDirectory, "install.json"));
 
@@ -64,26 +71,51 @@ public static class Updater
     /// <summary>지금 확인 (앱 정보의 '업데이트 확인') — 새 버전이면 그것, 최신이면 null. 확인 자체가 안 되면 예외</summary>
     public static async Task<Release?> CheckNow()
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, Api);
+        var beta = Settings.Current.BetaChannel;
+        using var req = new HttpRequestMessage(HttpMethod.Get, beta ? Api + "?per_page=20" : Api + "/latest");
         req.Headers.UserAgent.ParseAdd("OneMusic-Updater");
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var res = await Http.SendAsync(req);
         res.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-        var root = doc.RootElement;
-        if (root.TryGetProperty("draft", out var d) && d.GetBoolean()) return Available = null;
-        if (root.TryGetProperty("prerelease", out var pre) && pre.GetBoolean()) return Available = null;
-        var tag = root.GetProperty("tag_name").GetString()?.TrimStart('v', 'V');
-        if (!Newer(tag, Current)) return Available = null;
-        foreach (var a in root.GetProperty("assets").EnumerateArray())
+        // 받는 사이에 채널을 바꿨으면 새 채널로 다시
+        if (beta != Settings.Current.BetaChannel) return await CheckNow();
+        return Available = Pick(doc.RootElement, beta, Current);
+    }
+
+    /// <summary>채널을 바꾸고 바로 확인한다 — 새 버전이 있으면 알린다</summary>
+    public static async Task SetChannel(bool beta)
+    {
+        if (Settings.Current.BetaChannel == beta) return;
+        Settings.Current.BetaChannel = beta;
+        Settings.Current.Save();
+        Available = null;
+        if (await Check() is { } r && Installed) Found?.Invoke(r);
+    }
+
+    /// <summary>릴리스 하나(일반) 또는 목록(베타)에서 current 보다 새로운 것 중 가장 새 버전 — 없으면 null</summary>
+    internal static Release? Pick(JsonElement root, bool beta, string current)
+    {
+        Release? best = null;
+        foreach (var r in root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToArray() : [root])
         {
-            if (a.GetProperty("name").GetString() != AssetName) continue;
-            var notes = root.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()!.Trim() : "";
-            var digest = a.TryGetProperty("digest", out var dg) && dg.ValueKind == JsonValueKind.String ? dg.GetString() : null;
-            return Available = new Release(tag!, notes, a.GetProperty("browser_download_url").GetString()!, a.GetProperty("size").GetInt64(), digest);
+            if (r.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
+            var pre = r.TryGetProperty("prerelease", out var p) && p.GetBoolean();
+            if (pre && !beta) continue;
+            var tag = r.GetProperty("tag_name").GetString()?.TrimStart('v', 'V');
+            if (tag != null && tag.EndsWith("-beta")) tag = tag[..^5];
+            if (!Newer(tag, best?.Version ?? current)) continue;
+            foreach (var a in r.GetProperty("assets").EnumerateArray())
+            {
+                if (a.GetProperty("name").GetString() != AssetName) continue;
+                var notes = r.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString()!.Trim() : "";
+                var digest = a.TryGetProperty("digest", out var dg) && dg.ValueKind == JsonValueKind.String ? dg.GetString() : null;
+                best = new Release(tag!, notes, a.GetProperty("browser_download_url").GetString()!, a.GetProperty("size").GetInt64(), digest, pre);
+                break;
+            }
+            if (best?.Version != tag) Log.Warn($"업데이트 {tag}: 설치 파일이 없음");
         }
-        Log.Warn($"업데이트 {tag}: 설치 파일이 없음");
-        return Available = null;
+        return best;
     }
 
     private static async Task<Release?> Check()

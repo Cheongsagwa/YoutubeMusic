@@ -447,6 +447,26 @@ public static class SettingsMenu
             await Launcher.LaunchFolderPathAsync(Offline.DownloadDir);
         });
         m.Item("음악 캐시", Icons.Storage, () => CacheMenu.Show(at), keepOpen: true, value: AudioCache.LimitLabel(s.CacheLimitMB));
+        m.Item("업데이트 채널", Icons.Download, () => ChannelMenu.Show(at), keepOpen: true, value: s.BetaChannel ? "베타" : "일반");
+        m.Show(at);
+    }
+}
+
+/// <summary>업데이트 채널 — 일반(정식판만) · 베타(새 기능을 먼저). 고르면 바로 새 버전을 확인한다</summary>
+public static class ChannelMenu
+{
+    public static void Show(FrameworkElement at)
+    {
+        var beta = Settings.Current.BetaChannel;
+        var m = new OneMenu(width: 300);
+        m.Header("업데이트 채널");
+        m.Item("일반", Icons.Download, check: !beta, click: () =>
+        {
+            // 이미 베타를 쓰는 중이면 옛 정식판으로 내리지 않는다
+            if (beta && Updater.CurrentIsBeta) Toast.Show("다음 정식 버전부터 업데이트");
+            _ = Updater.SetChannel(false);
+        });
+        m.Item("베타", Icons.Star, check: beta, click: () => _ = Updater.SetChannel(true));
         m.Show(at);
     }
 }
