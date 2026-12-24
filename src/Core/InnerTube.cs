@@ -362,6 +362,7 @@ public sealed class InnerTube
         var map = new Dictionary<string, JsonNode>();
         var surfaces = new Dictionary<string, JsonNode>();
         var states = new Dictionary<string, JsonNode>();
+        var images = new Dictionary<string, JsonNode>();
         foreach (var arr in json.FindAll("mutations").OfType<JsonArray>())
             foreach (var m in arr)
             {
@@ -369,9 +370,18 @@ public sealed class InnerTube
                 if (m.P("payload", "commentEntityPayload") is { } pl) map[key] = pl;
                 else if (m.P("payload", "engagementToolbarSurfaceEntityPayload") is { } sf) surfaces[key] = sf;
                 else if (m.P("payload", "engagementToolbarStateEntityPayload") is { } st) states[key] = st;
+                else if (m.P("payload", "commentSurfaceEntityPayload", "imageAttachmentViewModel").FindFirst("commentImageAttachmentViewModel") is { } im) images[key] = im;
             }
         string? Action(JsonNode? surface, string name) =>
             surface.P(name).FindFirst("performCommentActionEndpoint").P("action").Str();
+        CommentImage? Attached(string? surfaceKey)
+        {
+            if (surfaceKey == null || !images.TryGetValue(surfaceKey, out var im)) return null;
+            var source = (im.P("image", "sources") as JsonArray)?.LastOrDefault();
+            if (source.P("url").Str() is not { } url || !url.StartsWith("https://", StringComparison.Ordinal)) return null;
+            int Size(string name) => (int)((source.P(name) ?? im.P(name))?.GetValue<double>() ?? 0);
+            return new CommentImage(url, Size("width"), Size("height"));
+        }
         Comment? FromView(JsonNode vm, string? repliesToken)
         {
             // 요즘은 commentViewModel 안에 commentViewModel 이 한 번 더 감싸져 온다
@@ -400,6 +410,7 @@ public sealed class InnerTube
                 DislikeAction = Action(surface, "dislikeCommand"),
                 UndislikeAction = Action(surface, "undislikeCommand"),
                 ReplyParams = surface.P("replyCommand").FindFirst("createReplyParams").Str(),
+                Image = Attached(vm.P("commentSurfaceKey").Str()),
             };
         }
 
@@ -416,7 +427,7 @@ public sealed class InnerTube
         {
             // 답글: 묶음 없이 commentViewModel 이 차례로 온다
             foreach (var vm in json.FindAll("commentViewModel"))
-                if (FromView(vm, null) is { } c && list.All(x => x.Text != c.Text || x.Author != c.Author))
+                if (FromView(vm, null) is { } c && list.All(x => x.Text != c.Text || x.Author != c.Author || x.Image != c.Image))
                     list.Add(c);
         }
         // 옛 형식

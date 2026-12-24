@@ -38,6 +38,9 @@ public static class ImageCache
         }
     }
 
+    /// <summary>메모리에 들고 있지 않고 디스크에만 남긴다 (댓글 GIF — 하나가 1MB 를 넘기도 해서 앨범아트를 밀어낸다)</summary>
+    internal static Task<byte[]> FromDisk(string url) => Task.Run(() => Load(url));
+
     /// <summary>미리 받아 두기 (실패해도 조용히)</summary>
     internal static volatile bool Paused;
     private static readonly SemaphoreSlim Network = new(6);

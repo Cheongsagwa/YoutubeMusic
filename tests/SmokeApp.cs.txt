@@ -185,6 +185,14 @@ public partial class App : Application
         });
         if (asked != 1 || !joined.Select(l => l.Text).SequenceEqual(["집으로 걸어갔습니다", "빈 역에서", "내 손을 잡아", "톰 & 제리", "멀리서", "멀리서"])) throw new Exception("sentence mapping");
         if (!LyricsTranslation.Restore("<a i=0>아프지</a> <a i=1>만 계속 웃어</a>", 3).SequenceEqual(["아프지만", "계속 웃어", null])) throw new Exception("sentence tail");
+        if (!LyricsTranslation.CanTranslate("this is great 1:37") || LyricsTranslation.CanTranslate("@someone https://example.com 최고") ||
+            LyricsTranslation.CanTranslate("😂😂 1:37")) throw new Exception("comment translation visibility");
+        var paragraph = await LyricsTranslation.TranslateTextAsync("Rock & roll\n\nSee 1:37", default, (q,ct) =>
+            q.Single() == "Rock &amp; roll<br><br>See 1:37" ? Task.FromResult<IReadOnlyList<string>>(["로큰롤 &amp; <br> <br/>1:37 보기"]) : throw new Exception("comment payload"));
+        if (paragraph != "로큰롤 &\n\n1:37 보기") throw new Exception("comment translation");
+        byte[] webp = [.."RIFF"u8, 0,0,0,0, .."WEBP"u8, .."ANIM"u8, 5,0,0,0, 0,0,0,0,0,0,
+            .."ANMF"u8, 16,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 50,0,0,0, .."ANMF"u8, 16,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0];
+        if (!WebPFrames.Delays(webp).SequenceEqual([50,100]) || WebPFrames.Delays(webp.AsSpan(0,30)).Count != 0) throw new Exception("webp delays");
         using var stop = new CancellationTokenSource();
         try {
             await LyricsTranslation.TranslateAsync(source, stop.Token, (q,ct) => {stop.Cancel(); return Task.FromResult(q);});

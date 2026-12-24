@@ -195,6 +195,23 @@ internal static class LyricsTranslation
         }
     }
 
+    private static readonly Regex NotWords = new(@"@\S+|https?://\S+", RegexOptions.CultureInvariant);
+
+    /// <summary>댓글처럼 줄이 아니라 글 한 덩어리 — 언급(@이름) · 주소는 빼고 본다</summary>
+    internal static bool CanTranslate(string text) => CanTranslate([new LyricLine(0, NotWords.Replace(text, ""))]);
+
+    /// <summary>글 한 덩어리 번역. 문단을 통째로 보내고 줄바꿈은 지킨다</summary>
+    internal static async Task<string> TranslateTextAsync(string text, CancellationToken ct,
+        Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<string>>>? request = null)
+    {
+        var html = string.Join("<br>", text.ReplaceLineEndings("\n").Split('\n').Select(WebUtility.HtmlEncode));
+        var answer = await (request ?? SendAsync)([html], ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (answer.Count != 1) throw new InvalidDataException("Unexpected translation count");
+        var result = string.Join('\n', Regex.Split(answer[0], @"\s*<br\s*/?>\s*", RegexOptions.IgnoreCase).Select(Plain)).Trim();
+        return result.Length > 0 ? result : throw new InvalidDataException("Empty translation");
+    }
+
     private static async Task<IReadOnlyList<string>> SendAsync(IReadOnlyList<string> texts, CancellationToken ct)
     {
         const string endpoint = "https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl=ko&format=html";

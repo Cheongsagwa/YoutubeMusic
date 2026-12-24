@@ -219,7 +219,11 @@ public sealed record Comment(string Author, string? Avatar, string Text, string 
     public string? UndislikeAction { get; init; }
     /// <summary>답글 쓰기 (create_comment_reply)</summary>
     public string? ReplyParams { get; init; }
+    /// <summary>붙인 GIF · 그림 (글 없이 이것만 있는 댓글도 있다)</summary>
+    public CommentImage? Image { get; init; }
 }
+
+public sealed record CommentImage(string Url, int Width, int Height);
 
 /// <summary>댓글 한 묶음 + '댓글 810개' + 다음 묶음 토큰</summary>
 public sealed record CommentPage(List<Comment> Items, string? Count, string? Next)

@@ -6,7 +6,7 @@ namespace OneMusic.UI;
 /// <summary>
 /// 재생 화면 '댓글' 탭 (pear 스크린샷 · YouTube 댓글과 같게):
 ///  머리 '댓글 810개' + 정렬(인기 댓글 · 최신순) / 내 사진 + '댓글 추가...' 입력 (Enter 로 올리기) /
-///  40px 동그란 사진 · @이름 · 언제 · 내용 · 좋아요 수 · 싫어요 · 답글 / '답글 N개 ⌄' 를 누르면 답글이 펼쳐진다(왼쪽 이음선).
+///  40px 동그란 사진 · @이름 · 언제 · 내용 · GIF · 좋아요 수 · 싫어요 · 답글 · 번역 / '답글 N개 ⌄' 를 누르면 답글이 펼쳐진다(왼쪽 이음선).
 ///  끝까지 내리면 다음 묶음을 이어 받는다
 /// </summary>
 public sealed class CommentsView : Grid
@@ -210,7 +210,7 @@ public sealed class CommentsView : Grid
     /// 댓글 본문 — 시간(1:37 · 1:02:15)은 흰 바탕 검은 글씨 알약으로, 누르면 곡의 그 위치로 간다 (YT 댓글 타임스탬프).
     /// 5줄을 넘으면 접어 두고 '자세히 보기' 알약으로 펼친다 (높이가 부드럽게 늘어남), 펼치면 '간략히' 로 다시 접는다
     /// </summary>
-    private static FrameworkElement CommentText(string text)
+    private static FrameworkElement CommentText(string text, bool open = false)
     {
         FrameworkElement body;
         var matches = TimeRx.Matches(text);
@@ -255,11 +255,11 @@ public sealed class CommentsView : Grid
             body = rich;
         }
         body.VerticalAlignment = VerticalAlignment.Top;
-        return Collapsible(body);
+        return Collapsible(body, open);
     }
 
     /// <summary>5줄 넘는 본문을 접었다 폈다 — 바깥 칸 높이를 바꾸고 넘치는 부분은 잘라 낸다</summary>
-    private static FrameworkElement Collapsible(FrameworkElement body)
+    private static FrameworkElement Collapsible(FrameworkElement body, bool open)
     {
         const double collapsed = LineH * CollapsedLines;
         var clip = new Grid { VerticalAlignment = VerticalAlignment.Top };
@@ -284,7 +284,9 @@ public sealed class CommentsView : Grid
         var box = new StackPanel();
         box.Children.Add(clip);
         box.Children.Add(pill);
-        var expanded = false;
+        var expanded = open;
+        if (open) label.Text = "간략히";
+        box.Tag = (Func<bool>)(() => expanded);
         double Full(double width)
         {
             body.Measure(new Size(width, double.PositiveInfinity));
@@ -292,9 +294,10 @@ public sealed class CommentsView : Grid
         }
         void Check()
         {
-            if (clip.ActualWidth <= 0 || expanded) return;
+            if (clip.ActualWidth <= 0) return;
             var tall = Full(clip.ActualWidth) > collapsed + 1;
             pill.Visibility = tall ? Visibility.Visible : Visibility.Collapsed;
+            if (expanded) return;
             clip.Height = tall ? collapsed : double.NaN;
             clip.Clip = tall ? new RectangleGeometry { Rect = new Rect(0, 0, 10000, collapsed) } : null;
         }
@@ -372,8 +375,16 @@ public sealed class CommentsView : Grid
         who.Children.Add(Theme.Text(c.Author, 13, FontWeights.SemiBold, Theme.OnSurface));
         who.Children.Add(Theme.Text(c.Time, 13, FontWeights.Normal, Theme.Secondary));
         body.Children.Add(who);
-        body.Children.Add(CommentText(c.Text));
-        body.Children.Add(Toolbar(c, reply, out var replyClicked));
+        var words = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
+        if (c.Text.Trim().Length > 0)
+        {
+            words.Content = CommentText(c.Text);
+            body.Children.Add(words);
+        }
+        if (c.Image is { } image) body.Children.Add(new CommentGif(image));
+        var tools = Toolbar(c, reply, out var replyClicked);
+        if (LyricsTranslation.CanTranslate(c.Text)) tools.Children.Add(TranslateButton(c.Text, words));
+        body.Children.Add(tools);
 
         // 답글: 왼쪽 이음선 + 들여 쓴 목록. 'N개 ⌄' 를 누르면 펼쳐지고, 내가 쓴 답글도 여기에
         var replies = new StackPanel { Spacing = 14, Margin = new Thickness(0, 8, 0, 0) };
@@ -461,7 +472,7 @@ public sealed class CommentsView : Grid
     }
 
     /// <summary>좋아요(수) · 싫어요 · 답글 — 누르면 YouTube 에 그대로 보내고 채운 아이콘으로 (실패하면 되돌림)</summary>
-    private static FrameworkElement Toolbar(Comment c, bool reply, out Action? replyClicked)
+    private static StackPanel Toolbar(Comment c, bool reply, out Action? replyClicked)
     {
         replyClicked = null;
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(-8, 0, 0, 0) };
@@ -508,18 +519,71 @@ public sealed class CommentsView : Grid
         bar.Children.Add(dislike);
         if (!reply && c.ReplyParams != null)
         {
-            var r = new Border { Height = 32, CornerRadius = new CornerRadius(16), Padding = new Thickness(12, 0, 12, 0), Background = new SolidColorBrush(Colors.Transparent), Margin = new Thickness(6, 0, 0, 0) };
-            var rt = Theme.Text("답글", 13, FontWeights.SemiBold, Theme.OnSurface);
-            rt.VerticalAlignment = VerticalAlignment.Center;
-            r.Child = rt;
-            Anim.FadeBg(r);
-            r.PointerEntered += (_, _) => r.Background = Theme.B(Theme.ChipHover);
-            r.PointerExited += (_, _) => r.Background = new SolidColorBrush(Colors.Transparent);
-            Anim.Pressable(r, 0.94f);
+            var r = TextButton("답글", out _);
+            r.Margin = new Thickness(6, 0, 0, 0);
             r.Tag = "reply";
             bar.Children.Add(r);
         }
         return bar;
+    }
+
+    private static Border TextButton(string text, out TextBlock label)
+    {
+        label = Theme.Text(text, 13, FontWeights.SemiBold, Theme.OnSurface);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        var b = new Border { Height = 32, CornerRadius = new CornerRadius(16), Padding = new Thickness(12, 0, 12, 0), Background = new SolidColorBrush(Colors.Transparent), Child = label };
+        Anim.FadeBg(b);
+        b.PointerEntered += (_, _) => b.Background = Theme.B(Theme.ChipHover);
+        b.PointerExited += (_, _) => b.Background = new SolidColorBrush(Colors.Transparent);
+        Anim.Pressable(b, 0.94f);
+        return b;
+    }
+
+    private static bool _translateConsent;
+
+    /// <summary>외국어 댓글의 '번역' ↔ '원문 보기'. 번역은 한 번만 받고, 펼쳐 둔 긴 댓글은 펼친 채로 바꾼다</summary>
+    private static Border TranslateButton(string original, ContentControl words)
+    {
+        var button = TextButton("번역", out var label);
+        string? korean = null;
+        bool translated = false, busy = false;
+        button.Tapped += async (_, e) =>
+        {
+            e.Handled = true;
+            if (busy) return;
+            busy = true;
+            try
+            {
+                if (korean == null)
+                {
+                    if (!_translateConsent)
+                    {
+                        var prompt = Theme.Text("번역할 댓글 텍스트만 Google 번역으로 전송. 앱을 끌 때까지 다시 묻지 않음",
+                            15, FontWeights.Normal, Theme.OnSurface, 6);
+                        if (!await OneDialog.Show("한국어로 번역", prompt, "번역")) return;
+                        _translateConsent = true;
+                    }
+                    label.Text = "번역 중";
+                    korean = await LyricsTranslation.TranslateTextAsync(original, CancellationToken.None);
+                }
+                translated = !translated;
+                var open = (words.Content as FrameworkElement)?.Tag is Func<bool> expanded && expanded();
+                var next = CommentText(translated ? korean : original, open);
+                words.Content = next;
+                Anim.Appear(next, 0, 4);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"댓글 번역 실패 ({ex.GetType().Name} {(ex as HttpRequestException)?.StatusCode})");
+                Toast.Show("댓글 번역 실패");
+            }
+            finally
+            {
+                busy = false;
+                label.Text = translated ? "원문 보기" : "번역";
+            }
+        };
+        return button;
     }
 
     /// <summary>툴바의 '답글' 단추에 동작을 붙인다</summary>
