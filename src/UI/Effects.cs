@@ -704,13 +704,14 @@ public static class Skeleton
     public static FrameworkElement Detail(double left, double right, int rows = 10) => Detail(left, right, out _, rows);
 
     /// <param name="art">큰 그림 자리</param>
-    internal static FrameworkElement Detail(double left, double right, out Border art, int rows = 10)
+    /// <param name="wide">16:9 표지</param>
+    internal static FrameworkElement Detail(double left, double right, out Border art, int rows = 10, bool wide = false)
     {
         var root = new Grid { IsHitTestVisible = false, Margin = new Thickness(left, 8, right, 0), ColumnSpacing = 48 };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 760 });
         var head = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 40, 0, 0) };
-        art = Box(264, 264, Theme.RadiusArt); art.HorizontalAlignment = HorizontalAlignment.Center; art.Margin = new Thickness(0, 0, 0, 8);
+        art = Box(264, wide ? 148 : 264, Theme.RadiusArt); art.HorizontalAlignment = HorizontalAlignment.Center; art.Margin = new Thickness(0, 0, 0, 8);
         head.Children.Add(art);
         var title = Box(190, 34, 10); title.HorizontalAlignment = HorizontalAlignment.Center; title.Margin = new Thickness(0, 4, 0, 4);
         head.Children.Add(title);

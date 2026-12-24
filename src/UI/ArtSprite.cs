@@ -1,0 +1,107 @@
+namespace OneMusic.UI;
+
+/// <summary>
+/// 화면 사이를 날아가는 앨범아트 한 장. 자리 · 크기 · 모서리를 모두 컴포지션(GPU)에서만 움직인다.
+/// ⚠️ XAML Border 를 띄우고 CornerRadius 를 매 프레임 바꾸지 말 것 — 2.5.16.7 에서 날아가는 도중 창 전체의 그리기가 멈췄다
+/// (화면 스레드는 쉬는데 새 프레임이 나오지 않아 로딩 화면이 그대로 남음)
+/// </summary>
+internal sealed class ArtSprite
+{
+    /// <summary>놓인 자리(이 층 기준)와 모서리 둥글기</summary>
+    internal sealed record Pose(Rect At, double Radius);
+
+    private readonly Canvas _layer = new() { IsHitTestVisible = false };
+    internal FrameworkElement Layer => _layer;
+    private SpriteVisual? _sprite;
+    private CompositionSurfaceBrush? _image;
+    private LoadedImageSurface? _own;
+    private Pose _from = new(default, 0), _to = new(default, 0);
+    private long _start;
+    private int _ms, _gen;
+    internal bool Flying => _sprite != null;
+    internal Pose Target => _to;
+
+    internal Pose PoseOf(FrameworkElement el, double radius) =>
+        new(el.TransformToVisual(_layer).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight)), radius);
+
+    /// <summary>지금 보이는 자리 — 날아가는 도중에 되돌릴 때 여기서 출발한다</summary>
+    internal Pose? Now => _sprite == null ? null : Mix(_from, _to, Anim.SpringAt(1, (Anim.Now - _start) / (double)Math.Max(1, _ms)));
+
+    internal static Pose Mix(Pose a, Pose b, double k)
+    {
+        double L(double x, double y) => x + (y - x) * k;
+        return new(new Rect(L(a.At.X, b.At.X), L(a.At.Y, b.At.Y), L(a.At.Width, b.At.Width), L(a.At.Height, b.At.Height)), L(a.Radius, b.Radius));
+    }
+
+    /// <param name="own">다 쓰고 여기서 치울 그림 (빌려 온 그림이면 null)</param>
+    internal void Fly(ICompositionSurface surface, LoadedImageSurface? own, Pose from, Pose to, int ms)
+    {
+        Remove();
+        var gen = _gen;
+        var c = Anim.V(_layer).Compositor;
+        (_from, _to, _ms, _own) = (from, to, Anim.D(ms), own);
+        _image = c.CreateSurfaceBrush(surface);
+        _image.Stretch = CompositionStretch.UniformToFill;
+        var shape = c.CreateRoundedRectangleGeometry();
+        var s = _sprite = c.CreateSpriteVisual();
+        s.Brush = _image;
+        s.Clip = c.CreateGeometricClip(shape);
+
+        // 칸의 가로세로가 따로 변하므로 정사각으로 잘린 16:9 그림은 가면서 양옆이 펼쳐진다
+        var offset = c.CreateVector3KeyFrameAnimation();
+        var size = c.CreateVector2KeyFrameAnimation();
+        var corner = c.CreateVector2KeyFrameAnimation();
+        var curve = Anim.SmoothCurve;
+        var linear = c.CreateLinearEasingFunction();
+        for (var i = 0; i < curve.Length; i++)
+        {
+            var p = Mix(from, to, curve[i]);
+            var t = i / (float)(curve.Length - 1);
+            offset.InsertKeyFrame(t, new Vector3((float)p.At.X, (float)p.At.Y, 0), linear);
+            size.InsertKeyFrame(t, SizeOf(p), linear);
+            corner.InsertKeyFrame(t, new Vector2((float)p.Radius), linear);
+        }
+        offset.Duration = size.Duration = corner.Duration = TimeSpan.FromMilliseconds(_ms);
+        s.Offset = new Vector3((float)from.At.X, (float)from.At.Y, 0);
+        s.Size = shape.Size = SizeOf(from);
+        shape.CornerRadius = new Vector2((float)from.Radius);
+        ElementCompositionPreview.SetElementChildVisual(_layer, s);
+        s.StartAnimation("Offset", offset);
+        s.StartAnimation("Size", size);
+        shape.StartAnimation("Size", size);
+        shape.StartAnimation("CornerRadius", corner);
+        _start = Anim.Now;
+        Rest(gen);
+    }
+
+    private static Vector2 SizeOf(Pose p) => new((float)p.At.Width, (float)p.At.Height);
+
+    /// <summary>다 앉으면 매끈한 마스크로 바꾼다 — 기하 자르기는 멈춰 있으면 모서리 계단이 보인다</summary>
+    private async void Rest(int gen)
+    {
+        await Task.Delay(_ms + 20);
+        if (gen != _gen || _sprite is not { } s || _layer.XamlRoot is not { } root) return;
+        var mask = s.Compositor.CreateMaskBrush();
+        mask.Source = _image;
+        mask.Mask = RoundMask.Create(s.Compositor, (float)_to.Radius, SizeOf(_to), root.RasterizationScale);
+        s.Brush = mask;
+        s.Clip = null;
+    }
+
+    internal async void Remove(int fadeMs = 0)
+    {
+        _gen++;
+        if (_sprite is not { } s) return;
+        var (image, own) = (_image, _own);
+        (_sprite, _image, _own) = (null, null, null);
+        if (fadeMs > 0 && Anim.Enabled)
+        {
+            Anim.PopupFade(s, 0, fadeMs);
+            await Task.Delay(fadeMs + 20);
+        }
+        if (ElementCompositionPreview.GetElementChildVisual(_layer) == s) ElementCompositionPreview.SetElementChildVisual(_layer, null);
+        s.Dispose();
+        image?.Dispose();
+        own?.Dispose();
+    }
+}

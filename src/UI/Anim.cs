@@ -252,7 +252,7 @@ public static class Anim
     }
 
     /// <summary>크기 애니메이션 틀 (x · y 따로 — 스위치 손잡이 늘이기)</summary>
-    public static Vector3KeyFrameAnimation ScaleAnim(Compositor c, Vector3 to, int ms, float[]? curve = null) => Vec(c, to, curve ?? Ease, ms, 0);
+    public static Vector3KeyFrameAnimation ScaleAnim(Compositor c, Vector3 to, int ms) => Vec(c, to, Ease, ms, 0);
 
     /// <summary>크기를 pear 곡선으로 (카드 아트 hover 1.04 — morph 560ms ease)</summary>
     public static void ScaleTo(UIElement el, float to, int ms, float[] curve)

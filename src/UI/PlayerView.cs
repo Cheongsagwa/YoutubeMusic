@@ -126,7 +126,11 @@ public sealed class PlayerView : Grid
         // 세로 모니터에서는 위에 아트, 아래에 패널 (Arrange)
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(0) });
-        SizeChanged += (_, _) => Arrange();
+        SizeChanged += (_, e) =>
+        {
+            if (e.PreviousSize.Width > 0) StopArt();
+            Arrange();
+        };
 
         // ── 왼쪽: 노래/동영상 + 앨범아트 ──
         var left = _left;
@@ -261,12 +265,14 @@ public sealed class PlayerView : Grid
             distance = 0;
             when = Environment.TickCount64;
             _pulling = _art.CapturePointer(e.Pointer);
+            if (_pulling) StopArt();
         };
         _art.PointerMoved += (_, e) =>
         {
             if (!_pulling) return;
             distance = Math.Max(0, e.GetCurrentPoint(null).Position.Y - start.Y);
-            Anim.SetTranslation(this, new Vector3(0, (float)(distance * 0.8), 0));
+            _pulled = distance * 0.8;
+            Anim.SetTranslation(this, new Vector3(0, (float)_pulled, 0));
             Anim.V(this).Opacity = (float)Math.Max(0.55, 1 - distance / Math.Max(1, ActualHeight));
         };
         void Finish(bool cancel)
@@ -279,6 +285,7 @@ public sealed class PlayerView : Grid
                 App.MainWin?.ClosePlayer();
             else
             {
+                _pulled = 0;
                 Anim.TranslateTo(this, Vector3.Zero, 360);
                 Anim.Opacity(this, 1, 220);
             }
@@ -287,8 +294,81 @@ public sealed class PlayerView : Grid
         _art.PointerCaptureLost += (_, _) => Finish(true);
     }
 
+    private double _pulled;
+    private int _artGen;
+    private ArtView? _lender;
+
+    /// <summary>
+    /// 재생 바의 앨범아트가 바 위로 떠올라 재생 화면의 큰 그림 자리로 간다 (닫을 때는 반대로, 도중에 되돌리면 그 자리에서).
+    /// 화면은 투명한 데서 떠오르므로 그림을 화면에 붙여 움직이면 거의 다 가서야 보인다 → 그림만 따로 맨 위에서 움직인다
+    /// </summary>
+    private bool FlyArt(bool opening)
+    {
+        if (App.MainWin is not { } w || !Anim.Enabled || _p.PlayingVideo) return false;
+        var (fly, bar) = (w.PlayerArt, w.Bar.Art);
+        if (bar.Visibility != Visibility.Visible || bar.ActualWidth < 1 || _artBox.ActualWidth < 1 || bar.XamlRoot != XamlRoot || fly.Layer.XamlRoot != XamlRoot) return false;
+        var small = fly.PoseOf(bar, 12);
+        var big = fly.PoseOf(_artBox, Theme.RadiusCard);
+        var from = fly.Now ?? (opening ? small : big with { At = new Rect(big.At.X, big.At.Y + _pulled, big.At.Width, big.At.Height) });
+        StopArt();
+        var url = _p.Current?.Thumb;
+        _lender = _artView;
+        var image = _artView.Lend(url);
+        if (image == null) { _lender = bar; image = bar.Lend(url); }
+        if (image == null) return false;
+        var v = Anim.V(_artBox);
+        v.StopAnimation("Scale");
+        v.Scale = Vector3.One;
+        Anim.SetTranslation(_artBox, Vector3.Zero);
+        v.StopAnimation("Opacity");
+        v.Opacity = 0;
+        var b = Anim.V(bar);
+        b.StopAnimation("Opacity");
+        b.Opacity = 0;
+        fly.Fly(image, null, from, opening ? big : small, opening ? 490 : 340);
+        LandArt(opening, bar, _artGen);
+        return true;
+    }
+
+    private async void LandArt(bool opening, ArtView bar, int gen)
+    {
+        if (opening)
+        {
+            // 날아온 그림 밑에서 진짜 그림 · 번지는 빛이 먼저 떠오른다
+            await Task.Delay(350);
+            if (gen != _artGen) return;
+            Anim.Opacity(_artBox, 1, 180);
+            Anim.Opacity(bar, 1, 260);
+            await Task.Delay(200);
+        }
+        else await Task.Delay(360);
+        if (gen == _artGen) StopArt(140);
+    }
+
+    /// <summary>날던 그림을 치우고 양쪽 그림을 되돌린다 (곡 · 영상 · 창 크기가 바뀌거나 끌어내릴 때도)</summary>
+    private async void StopArt(int fade = 0)
+    {
+        _artGen++;
+        if (_lender is not { } lender) return;
+        _lender = null;
+        foreach (var el in new UIElement?[] { _artBox, App.MainWin?.Bar.Art })
+        {
+            if (el == null) continue;
+            var v = Anim.V(el);
+            v.StopAnimation("Opacity");
+            v.Opacity = 1;
+        }
+        App.MainWin?.PlayerArt.Remove(fade);
+        if (fade > 0) await Task.Delay(fade + 40);
+        if (_lender != lender) lender.GiveBack();
+    }
+
     private void ConnectArt(bool opening, bool fresh)
     {
+        bool flew = FlyArt(opening);
+        _pulled = 0;
+        if (flew) return;
+        StopArt();
         var art = App.MainWin?.Bar.Art;
         if (!opening && !_p.PlayingVideo && art?.Visibility == Visibility.Visible && art.XamlRoot == XamlRoot &&
             _artBox.ActualWidth > 0 && _artBox.ActualHeight > 0 && art.ActualWidth > 0)
@@ -401,6 +481,7 @@ public sealed class PlayerView : Grid
 
     private void OnVideo()
     {
+        StopArt();
         var video = _p.PlayingVideo;
         _videoView.Visibility = video && (IsOpen || _fsHost != null) ? Visibility.Visible : Visibility.Collapsed;
         _fsButton.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
@@ -523,6 +604,7 @@ public sealed class PlayerView : Grid
     private int _artIndex;
     private void OnTrack()
     {
+        StopArt();
         var t = _p.Current;
         // 뮤직비디오(동영상 썸네일)는 16:9, 노래는 정사각형에 가깝게 (pear 와 같은 670×648)
         // 뮤직비디오 · 동영상(16:9 썸네일)은 자르지 않고 16:9 그대로 (pear 와 같게), 노래는 670×648. 둘 다 세로 가운데

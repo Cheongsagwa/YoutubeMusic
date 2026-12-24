@@ -666,42 +666,44 @@ public partial class App : Application
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
     }
-    // 앨범아트 전환: 카드 자리에서 출발해 큰 그림 자리에 놓이고, 치우면 가려 둔 것이 모두 돌아온다
+    // 앨범아트 전환: 카드 자리에서 출발해 큰 그림 자리(16:9 포함)에 놓이고, 치우면 가려 둔 것이 모두 돌아온다
     static void CheckArtFlight()
     {
-        var flight = new ArtFlight();
-        var card = new Cover(null, 164, 164, 164, 18) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(300, 400, 0, 0) };
-        var skeleton = (Grid)Skeleton.Detail(48, 48, out var box);
-        var host = new Grid { Width = 1200, Height = 900, Children = { skeleton, card, flight.Layer } };
-        var window = new Window { Content = host };
-        host.Measure(new Size(1200, 900)); host.Arrange(new Rect(0, 0, 1200, 900)); host.UpdateLayout();
-        Rect Of(FrameworkElement el) => el.TransformToVisual(host).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
-        var image = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-        if (card.Source != null) throw new Exception("art source before load");
-        card.Seed(image);
-        if (card.Source != image) throw new Exception("art seed");
-        var page = new DetailView("MPREtest");
-        var fill = box.Background;
-        var layer = (Canvas)flight.Layer;
-        ArtFlight.Start From() => new(card, Of(card), image, 18);
-        flight.Open(page, box, From());
-        var flyer = (Border)layer.Children.Single();
-        var spot = Of(box);
-        if (box.Background != null || !flight.Flying || Math.Abs(Canvas.GetLeft(flyer) - spot.X) > 0.1 || Math.Abs(Canvas.GetTop(flyer) - spot.Y) > 0.1 || flyer.Width != 264)
-            throw new Exception("art flight target");
-        // 처음에는 카드와 같은 둥글기로 보여야 한다
-        if (Math.Abs(flyer.CornerRadius.TopLeft * 164 / 264 - 18) > 0.1) throw new Exception("art flight corner");
-        var big = new Cover(null, 264, 264, 264, Theme.RadiusArt);
-        flight.Arrive(new DetailView("MPREother"), big);
-        if (big.Source != null) throw new Exception("art flight wrong page");
-        flight.Arrive(page, big);
-        if (big.Source != image || Anim.V(big).Opacity != 0 || !flight.Flying) throw new Exception("art flight arrival");
-        flight.Cancel();
-        if (flight.Flying || layer.Children.Count != 0 || Anim.V(big).Opacity != 1) throw new Exception("art flight cancel");
-        box.Background = fill;
-        flight.Open(page, box, From());
-        flight.Arrive(page, new Cover(null, 264, 148, 264, Theme.RadiusArt));
-        if (flight.Flying || box.Background != fill) throw new Exception("art flight wide");
+        foreach (var wide in new[] { false, true })
+        {
+            var flight = new ArtFlight();
+            var card = new Cover(null, 164, 164, 164, 18) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(300, 400, 0, 0) };
+            var skeleton = (Grid)Skeleton.Detail(48, 48, out var box, wide: wide);
+            var host = new Grid { Width = 1200, Height = 900, Children = { skeleton, card, flight.Layer } };
+            var window = new Window { Content = host };
+            host.Measure(new Size(1200, 900)); host.Arrange(new Rect(0, 0, 1200, 900)); host.UpdateLayout();
+            Rect Of(FrameworkElement el) => el.TransformToVisual(host).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+            if (card.ShownUrl != null || flight.Capture(card, host) != null) throw new Exception("art flight without image");
+            var image = LoadedImageSurface.StartLoadFromStream(new MemoryStream().AsRandomAccessStream());
+            double height = wide ? 148 : 264;
+            var page = new DetailView("VLtest");
+            var fill = box.Background;
+            var from = new ArtFlight.Start(card, new(Of(card), 18), "");
+            Visual? Sprite() => ElementCompositionPreview.GetElementChildVisual(flight.Layer);
+            flight.Open(page, box, from, image, null);
+            var target = Of(box);
+            if (box.Background != null || !flight.Flying || Sprite() == null || target.Width != 264 || target.Height != height) throw new Exception("art flight target");
+            var big = new Cover(null, 264, height, 264, Theme.RadiusArt);
+            flight.Arrive(new DetailView("VLother"), big);
+            if (Anim.V(big).Opacity != 1) throw new Exception("art flight wrong page");
+            flight.Arrive(page, big);
+            if (Anim.V(big).Opacity != 0 || !flight.Flying) throw new Exception("art flight arrival");
+            flight.Cancel();
+            if (flight.Flying || Sprite() != null || Anim.V(big).Opacity != 1) throw new Exception("art flight cancel");
+            box.Background = fill;
+            flight.Open(page, box, from, image, null);
+            flight.Arrive(page, new Cover(null, 264, wide ? 264 : 148, 264, Theme.RadiusArt));
+            if (flight.Flying || box.Background != fill) throw new Exception("art flight shape");
+        }
+        var a = new ArtSprite.Pose(new Rect(0, 100, 50, 50), 12);
+        var b = new ArtSprite.Pose(new Rect(200, 0, 250, 150), 26);
+        var mid = ArtSprite.Mix(a, b, 0.5);
+        if (ArtSprite.Mix(a, b, 0) != a || ArtSprite.Mix(a, b, 1) != b || mid.At != new Rect(100, 50, 150, 100) || mid.Radius != 19) throw new Exception("art sprite path");
         var view = new Rect(72, 80, 1100, 700);
         if (!ArtFlight.Lands(new Rect(100, 300, 164, 164), view) || ArtFlight.Lands(new Rect(1100, 300, 164, 164), view) || ArtFlight.Lands(new Rect(100, 750, 164, 164), view))
             throw new Exception("art flight view");

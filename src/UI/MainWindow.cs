@@ -43,6 +43,8 @@ public sealed class MainWindow : Window
     private readonly List<(string Id, string? Params, double Offset)> _forward = new();
     private readonly Grid _content = new();
     private readonly ArtFlight _flight = new();
+    /// <summary>재생 바 ↔ 재생 화면을 오가는 앨범아트 (재생 바보다 위)</summary>
+    internal ArtSprite PlayerArt { get; } = new();
     private Grid _nav = null!;
     private NavRail _rail = null!;
     private AutoSuggestBox _search = null!;
@@ -258,8 +260,8 @@ public sealed class MainWindow : Window
         Canvas.SetZIndex(_content, 0);
         layout.Children.Add(_content);
         // 날아가는 앨범아트 — 화면 위, 상단 바 · 재생 바 아래
-        Grid.SetRowSpan((FrameworkElement)_flight.Layer, 3);
-        Grid.SetColumnSpan((FrameworkElement)_flight.Layer, 2);
+        Grid.SetRowSpan(_flight.Layer, 3);
+        Grid.SetColumnSpan(_flight.Layer, 2);
         layout.Children.Add(_flight.Layer);
         layout.SizeChanged += (_, _) => _flight.Cancel();
         // 상단 바 유리 — 내용이 스크롤되면 나타난다 (YT: nav-bar-background, opacity medium ease)
@@ -291,6 +293,7 @@ public sealed class MainWindow : Window
         Bar.OpenPlayer += TogglePlayer;
         Root.Children.Add(Anim.ShadowFor(Bar, Bar.CornerRadius, 24));
         Root.Children.Add(Bar);
+        Root.Children.Add(PlayerArt.Layer);
         Toast.Attach(Root);
         _drop = new SearchDropdown(Root);
         _drop.Chosen += Suggest;
@@ -733,10 +736,14 @@ public sealed class MainWindow : Window
         _details.Add(d);
         _content.Children.Add(d);
         Anim.Appear(d, 0, 12);
-        d.Load();
         if (from != null)
         {
             d.Origin = new(from.Cover);
+            d.OriginUrl = from.Url;
+        }
+        d.Load();
+        if (from != null)
+        {
             _content.UpdateLayout();
             _flight.Open(d, d.ArtBox, from);
         }

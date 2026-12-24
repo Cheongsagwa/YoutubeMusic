@@ -1,16 +1,18 @@
+using OneMusic.Core;
+
 namespace OneMusic.UI;
 
 /// <summary>
 /// 카드의 앨범아트가 그대로 커지며 앨범 · 재생목록 화면의 큰 그림 자리로 옮겨 가고, 뒤로 가면 카드 자리로 돌아간다.
-/// 화면 위에 얹은 그림 한 장만 GPU 로 움직이고, 도착하면 진짜 그림과 바꾼다.
-/// 자리를 확신할 수 없으면(그림이 아직 없음 · 모양이 다름 · 카드가 화면 밖) 아무것도 하지 않아 원래 전환만 보인다
+/// 자리를 확신할 수 없으면(그림이 아직 없음 · 늦게 옴 · 카드가 화면 밖) 아무것도 하지 않아 원래 전환만 보인다
 /// </summary>
 internal sealed class ArtFlight
 {
     internal const int OpenMs = 440, BackMs = 380;
+    /// <summary>날릴 그림을 이보다 오래 기다려야 하면 그만둔다 (뒤늦게 튀어나오지 않게)</summary>
+    private const int LoadLimit = 250;
 
-    /// <summary>날아갈 그림: 어느 칸에서, 어디서(이 층 기준), 어떤 그림으로</summary>
-    internal sealed record Start(Cover Cover, Rect At, ImageSource Image, double Radius);
+    internal sealed record Start(Cover Cover, ArtSprite.Pose At, string Url);
 
     private static Cover? _offered;
 
@@ -23,52 +25,60 @@ internal sealed class ArtFlight
     }
     internal static Cover? Offered => _offered;
 
-    private readonly Canvas _layer = new() { IsHitTestVisible = false };
-    internal UIElement Layer => _layer;
-    private Border? _flyer;
-    private ImageSource? _image;
+    private readonly ArtSprite _sprite = new();
+    internal FrameworkElement Layer => _sprite.Layer;
     private DetailView? _page;
     private Action? _restore;
     private long _landsAt;
     private int _gen;
-    internal bool Flying => _flyer != null;
+    internal bool Flying => _sprite.Flying;
 
-    /// <summary>그림이 떠 있고 정사각형이고 inside 안에 있을 때만 (재생 화면 안의 카드는 화면째 내려가므로 뺀다)</summary>
+    /// <summary>그림이 떠 있고 inside 안에 있을 때만 (재생 화면 안의 카드는 화면째 내려가므로 뺀다)</summary>
     internal Start? Capture(Cover? art, DependencyObject inside)
     {
-        if (!Anim.Enabled || art is not { IsLoaded: true, Source: { } image } || art.ActualWidth < 1 || Math.Abs(art.Width - art.Height) > 1) return null;
+        if (!Anim.Enabled || art is not { IsLoaded: true, ShownUrl: { } url } || art.ActualWidth < 1) return null;
         DependencyObject? up = art;
         while (up != null && up != inside) up = VisualTreeHelper.GetParent(up);
-        return up == null ? null : new Start(art, At(art), image, art.Radius);
+        return up == null ? null : new Start(art, _sprite.PoseOf(art, art.Radius), url);
     }
 
-    private Rect At(FrameworkElement el) => el.TransformToVisual(_layer).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
-
     /// <summary>카드 → 앨범 화면. box 는 스켈레톤의 그림 자리 (그림이 그 위에 앉으므로 비워 둔다)</summary>
-    internal void Open(DetailView page, Border? box, Start from)
+    internal async void Open(DetailView page, Border? box, Start from)
     {
         Cancel();
         if (box is not { ActualWidth: > 0 }) return;
         _page = page;
+        var gen = _gen;
+        var image = await Load(from.Url, box.ActualWidth);
+        if (image == null) return;
+        if (gen != _gen || !box.IsLoaded) { image.Dispose(); return; }
+        Open(page, box, from, image, image);
+    }
+
+    internal void Open(DetailView page, Border box, Start from, ICompositionSurface image, LoadedImageSurface? own)
+    {
+        _page = page;
         var fill = box.Background;
         box.Background = null;
         _restore = () => box.Background = fill;
-        Launch(from, At(box), at: At(box), Theme.RadiusArt, OpenMs);
+        _sprite.Fly(image, own, from.At, _sprite.PoseOf(box, Theme.RadiusArt), OpenMs);
+        _landsAt = Anim.Now + OpenMs;
     }
 
     /// <summary>앨범 화면 → 카드. 카드가 보이는 자리(view)에 없으면 하지 않는다</summary>
     internal async void Return(Start from, Cover card, Rect view)
     {
         Cancel();
-        if (!card.IsLoaded || card.ActualWidth < 1) return;
-        var to = At(card);
-        if (!Lands(to, view)) return;
+        if (!card.IsLoaded || card.ActualWidth < 1 || !Lands(_sprite.PoseOf(card, card.Radius).At, view)) return;
+        var gen = _gen;
+        var image = await Load(from.Url, from.At.At.Width);
+        if (image == null) return;
+        if (gen != _gen || !card.IsLoaded) { image.Dispose(); return; }
         Anim.V(card).Opacity = 0;
         _restore = () => Anim.V(card).Opacity = 1;
-        Launch(from, to, at: from.At, card.Radius, BackMs);
-        var g = _gen;
-        await Task.Delay(BackMs + 16);
-        if (g == _gen) Cancel();
+        _sprite.Fly(image, image, from.At, _sprite.PoseOf(card, card.Radius), BackMs);
+        await Task.Delay(BackMs + 20);
+        if (gen == _gen) Cancel(fade: true);
     }
 
     /// <summary>좌우로는 다 보이고, 위아래로는 가운데가 보이는지</summary>
@@ -76,70 +86,57 @@ internal sealed class ArtFlight
         card.Left >= view.Left - 8 && card.Right <= view.Right + 8 &&
         card.Top + card.Height / 2 > view.Top && card.Top + card.Height / 2 < view.Bottom;
 
-    /// <param name="at">그림을 실제로 놓을 자리 — 둘 중 큰 쪽에 놓아야 줄였다 키워도 흐리지 않다</param>
-    private void Launch(Start from, Rect to, Rect at, double radius, int ms)
+    /// <summary>이미 받아 둔 그림을 컴포지션 그림으로 푼다. 늦거나 실패하면 null</summary>
+    private async Task<LoadedImageSurface?> Load(string url, double side)
     {
-        _image = from.Image;
-        var f = _flyer = new Border
+        var limit = Anim.Now + LoadLimit;
+        try
         {
-            Width = at.Width,
-            Height = at.Height,
-            Background = new ImageBrush { ImageSource = from.Image, Stretch = Stretch.UniformToFill },
-        };
-        Canvas.SetLeft(f, at.X);
-        Canvas.SetTop(f, at.Y);
-        _layer.Children.Add(f);
-        Vector3 Shift(Rect r) => new((float)(r.X + r.Width / 2 - at.X - at.Width / 2), (float)(r.Y + r.Height / 2 - at.Y - at.Height / 2), 0);
-        float first = (float)(from.At.Width / at.Width), last = (float)(to.Width / at.Width);
-        var v = Anim.V(f);
-        v.CenterPoint = new Vector3((float)at.Width / 2, (float)at.Height / 2, 0);
-        v.Scale = new Vector3(first, first, 1);
-        Anim.SetTranslation(f, Shift(from.At));
-        // 크기를 줄여 그리면 모서리도 같이 줄어든다 → 보이는 둥글기가 from → to 로 이어지게 되돌려 준다
-        void Round(double k) => f.CornerRadius = new CornerRadius((from.Radius + (radius - from.Radius) * k) / (first + (last - first) * k));
-        Round(0);
-        Anim.Slide(f, Shift(to), ms);
-        v.StartAnimation("Scale", Anim.ScaleAnim(v.Compositor, new Vector3(last, last, 1), ms, Anim.SmoothCurve));
-        Tween.Run(f, ms, Tween.Out, Round);
-        _landsAt = Anim.Now + ms;
+            var bytes = await ImageCache.Get(url).WaitAsync(TimeSpan.FromMilliseconds(LoadLimit));
+            var px = side * (Layer.XamlRoot?.RasterizationScale ?? 1);
+            var done = new TaskCompletionSource<LoadedImageSurface?>();
+            ArtLoader.Start(bytes, new Size(Math.Ceiling(px * 16 / 9), Math.Ceiling(px)), (s, status) =>
+            {
+                if (status == LoadedImageSourceLoadStatus.Success && Anim.Now <= limit) done.TrySetResult(s);
+                else { s.Dispose(); done.TrySetResult(null); }
+            });
+            return await done.Task;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"앨범아트 전환 건너뜀: {e.GetType().Name}");
+            return null;
+        }
     }
 
-    /// <summary>앨범 화면의 진짜 그림이 놓였다. 날아가는 그림이 다 앉고 화면이 떠오른 뒤에 바꾼다 (null 이면 그림이 없는 화면)</summary>
+    /// <summary>앨범 화면의 진짜 그림이 놓였다. 날아온 그림이 앉고 진짜 그림이 다 뜬 뒤에 바꾼다 (null 이면 그림이 없는 화면)</summary>
     internal async void Arrive(DetailView page, Cover? art)
     {
-        if (_page != page || _flyer is not { } f) return;
-        if (art == null || _image == null || Math.Abs(art.Width - f.Width) > 1 || Math.Abs(art.Height - f.Height) > 1)
+        if (_page != page) return;
+        var to = _sprite.Target.At;
+        if (!Flying || art == null || Math.Abs(art.Width - to.Width) > 1 || Math.Abs(art.Height - to.Height) > 1)
         {
             Cancel(fade: true);
             return;
         }
-        // 선명한 그림이 오기 전까지 카드 그림을 깔아 둔다 — 바꾸는 순간 회색 칸이 보이지 않게
-        art.Seed(_image);
         Anim.V(art).Opacity = 0;
         _restore = () => Anim.V(art).Opacity = 1;
-        var g = _gen;
-        await Task.Delay((int)Math.Max(Anim.Medium + 40, _landsAt - Anim.Now + 16));
-        if (g == _gen) Cancel(fade: true);
+        var gen = _gen;
+        var limit = Anim.Now + 1500;
+        await Task.Delay((int)Math.Max(Anim.Medium, _landsAt - Anim.Now) + 20);
+        while (gen == _gen && art.ShownUrl == null && Anim.Now < limit) await Task.Delay(50);
+        if (gen == _gen && art.ShownUrl != null) await Task.Delay(Cover.FadeMs);
+        if (gen == _gen) Cancel(fade: true);
     }
 
     /// <summary>날던 그림을 치우고 가려 둔 것을 되돌린다</summary>
-    internal async void Cancel(bool fade = false)
+    internal void Cancel(bool fade = false)
     {
         _gen++;
-        var f = _flyer;
-        _flyer = null;
         _page = null;
-        _image = null;
         var restore = _restore;
         _restore = null;
         restore?.Invoke();
-        if (f == null) return;
-        if (fade && Anim.Enabled && f.IsLoaded)
-        {
-            Anim.Opacity(f, 0, 180);
-            await Task.Delay(200);
-        }
-        Tween.Stop(f);
-        _layer.Children.Remove(f);
+        _sprite.Remove(fade ? 160 : 0);
     }
 }

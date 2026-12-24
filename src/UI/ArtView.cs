@@ -230,7 +230,7 @@ public sealed class ArtView : Grid
         _idleBlend?.Dispose();
         _idleBlend = null;
         _shown?.Dispose();
-        _shownSurface?.Dispose();
+        Drop(_shownSurface);
         _shown = null;
         _shownSurface = null;
         Background = Empty;
@@ -324,6 +324,27 @@ public sealed class ArtView : Grid
         if (id == _transitionId && _transition != null) Settle();
     }
 
+    private LoadedImageSurface? _lent;
+
+    /// <summary>url 이 지금 떠 있으면 그 그림을 빌려준다. 돌려받을(GiveBack) 때까지는 그림이 바뀌어도 치우지 않는다</summary>
+    internal LoadedImageSurface? Lend(string? url)
+    {
+        GiveBack();
+        return _lent = url != null && _displayed == url ? _shownSurface : null;
+    }
+
+    internal void GiveBack()
+    {
+        var lent = _lent;
+        _lent = null;
+        if (lent != _shownSurface && lent != _previousSurface) lent?.Dispose();
+    }
+
+    private void Drop(LoadedImageSurface? surface)
+    {
+        if (surface != _lent) surface?.Dispose();
+    }
+
     public void Settle()
     {
         if (_top == null || _rounded == null || _shown == null) return;
@@ -344,7 +365,7 @@ public sealed class ArtView : Grid
         }
         _previous?.Dispose();
         _previous = null;
-        _previousSurface?.Dispose();
+        Drop(_previousSurface);
         _previousSurface = null;
     }
     private bool OnScreen()

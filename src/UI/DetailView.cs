@@ -75,6 +75,9 @@ public sealed class DetailView : ScrollPage
     internal Border? ArtBox { get; private set; }
     internal Cover? ArtCover { get; private set; }
     internal WeakReference<Cover>? Origin { get; set; }
+    /// <summary>그 카드의 그림 주소 — 스켈레톤의 그림 자리를 처음부터 맞는 모양으로 잡는다</summary>
+    internal string? OriginUrl { get; set; }
+    private static bool IsWide(string? url) => url?.Contains("ytimg.com") == true;
     /// <summary>큰 그림이 놓임 (그림이 없는 화면이거나 실패하면 null)</summary>
     internal event Action<Cover?>? ArtPlaced;
     /// <summary>앨범 · 재생목록 화면이 될 주소인지 (아티스트는 그림 자리와 모양이 달라 뺀다)</summary>
@@ -129,7 +132,7 @@ public sealed class DetailView : ScrollPage
         // 회색 자리 (스켈레톤)
         _status.Visibility = Visibility.Collapsed;
         Border? box = null;
-        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right, out box);
+        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right, out box, wide: IsWide(OriginUrl));
         ArtBox = box;
         Body.Children.Add(_skel);
         if (Generic)
@@ -325,7 +328,7 @@ public sealed class DetailView : ScrollPage
 
         var left = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 40, 0, 0) };
         // 동영상 썸네일(ytimg)로 된 플레이리스트 표지는 16:9, 나머지는 정사각
-        var wide = page.Thumb?.Contains("ytimg.com") == true;
+        var wide = IsWide(page.Thumb);
         var art = new Cover(page.Thumb, 264, wide ? 148 : 264, 264, Theme.RadiusArt) { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) };
         ArtCover = art;
         left.Children.Add(art);
