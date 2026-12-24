@@ -198,7 +198,7 @@ public sealed class DetailView : ScrollPage
             Unskel();
             if (data.Title != null)
             {
-                var t = Theme.Text(data.Title, 32, FontWeights.ExtraBold, Theme.OnSurface);
+                var t = Theme.Text(data.Title, 36, FontWeights.ExtraBold, Theme.OnSurface);
                 t.Margin = new Thickness(Left, 8, Right, 0);
                 Body.Children.Add(t);
                 Anim.Appear(t);
@@ -261,6 +261,7 @@ public sealed class DetailView : ScrollPage
                 var link = new Border { Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Left, Child = strap };
                 link.PointerEntered += (_, _) => strap.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
                 link.PointerExited += (_, _) => strap.TextDecorations = Windows.UI.Text.TextDecorations.None;
+                Anim.Hand(link);
                 link.Tapped += (_, _) => App.MainWin?.OpenBrowse(page.StraplineId);
                 info.Children.Add(link);
             }
@@ -330,6 +331,7 @@ public sealed class DetailView : ScrollPage
             {
                 who.PointerEntered += (_, _) => name.TextDecorations = Windows.UI.Text.TextDecorations.Underline;
                 who.PointerExited += (_, _) => name.TextDecorations = Windows.UI.Text.TextDecorations.None;
+                Anim.Hand(who);
                 who.Tapped += (_, _) => App.MainWin?.OpenBrowse(page.StraplineId);
             }
             left.Children.Add(who);
@@ -570,7 +572,7 @@ public sealed class DetailView : ScrollPage
         if (page.Kind == PageKind.Artist)
         {
             var head = new Grid();
-            head.Children.Add(Theme.Text(page.TracksTitle ?? "노래", 22, FontWeights.ExtraBold, Theme.OnSurface));
+            head.Children.Add(Theme.Text(page.TracksTitle ?? "노래", Theme.Heading, FontWeights.ExtraBold, Theme.OnSurface));
             if (page.TracksMoreId is { } more)
             {
                 var all = new Border
@@ -633,7 +635,7 @@ public sealed class DetailView : ScrollPage
     private void PlayFrom(PageData page, List<Track> list, int index, bool shuffled = false)
     {
         var automix = page.Kind != PageKind.Artist && page.AudioPlaylistId is { } pl ? "RDAMPL" + pl : null;
-        _ = PlayerService.Instance.PlayList(list, index, page.Title, null, automix, null, _pager, shuffled);
+        _ = PlayerService.Instance.PlayList(list, index, page.Title, automix, null, _pager, shuffled);
     }
 
     /// <summary>곡의 지금 자리 (곡을 빼서 자리가 밀렸을 수 있어서 처음 자리 대신 찾는다)</summary>
@@ -699,7 +701,7 @@ public sealed class DetailView : ScrollPage
         try
         {
             var q = await InnerTube.Instance.GetQueue(null, playlistId);
-            if (q.Tracks.Count > 0) await PlayerService.Instance.PlayList(q.Tracks, 0, q.Title ?? title, q.RelatedBrowseId, q.AutomixPlaylistId, q.AutomixParams);
+            if (q.Tracks.Count > 0) await PlayerService.Instance.PlayList(q.Tracks, 0, q.Title ?? title, q.AutomixPlaylistId, q.AutomixParams);
         }
         catch (Exception e) { Log.Error("목록 재생 실패", e); }
     }

@@ -31,6 +31,7 @@ public sealed class PillTabs : Grid
             var hit = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
             hit.Children.Add(label);
             var idx = i;
+            Anim.Hand(hit);
             hit.Tapped += (_, _) => Select(idx);
             hit.RightTapped += (_, e) => { e.Handled = true; RightTapped?.Invoke(idx); };
             hit.PointerPressed += (_, _) => Anim.Scale(label, 0.94f, 0.9f, 30);
@@ -199,6 +200,7 @@ public sealed class PlayerView : Grid
         _autoplay.Toggled += on => _p.Autoplay = on;
         autoRow.Children.Add(_autoplay);
         // 줄 아무 데나 눌러도 켜고 끈다
+        Anim.Hand(autoRow);
         autoRow.Tapped += (_, _) =>
         {
             var on = !_p.Autoplay;
@@ -529,7 +531,6 @@ public sealed class PlayerView : Grid
         _artView.Show(t?.Thumb, Math.Sign(_p.Index - _artIndex));
         _artIndex = _p.Index;
         _glow.Show(t?.Thumb);
-        _relatedFor = null;
         if (!IsOpen) { _queueDirty = true; return; }
         for (var i = 0; i < _rows.Count; i++) _rows[i].SetCurrent(i == _p.Index);
         if (_tabs.Selected == 3) LoadRelated();
@@ -564,11 +565,18 @@ public sealed class PlayerView : Grid
         _rows.Clear();
         var q = _p.Queue;
         var autoStart = Math.Min(_p.AutoStart, q.Count);
-        // 칩을 바꿔 다시 받는 동안: 지금 곡 뒤만 흐리게
-        var dimFrom = !repeating && _p.AutoLoading ? (_p.ShowAutoplayToggle ? (q.Count > autoStart ? autoStart : int.MaxValue) : (q.Count > 1 ? _p.Index + 1 : int.MaxValue)) : int.MaxValue;
+        // 추천 곡을 받는 동안: 곧 바뀔 곡(지금 곡 뒤) 자리에 스켈레톤
+        var waitFrom = repeating || !_p.AutoLoading ? int.MaxValue : Math.Max(_p.Index + 1, _p.ShowAutoplayToggle ? autoStart : 0);
+        void AddWait(Panel into)
+        {
+            if (waitFrom == int.MaxValue) return;
+            // 바뀔 곡이 있던 만큼(화면을 채울 만큼까지) 자리를 잡아 보던 위치가 튀지 않게
+            int fill = Math.Max(5, (int)(_queueScroll.ViewportHeight / 70) + 1);
+            into.Children.Add(Skeleton.Tracks(Math.Clamp(q.Count - waitFrom, 5, fill)));
+        }
         void AddRows(int from, int to, Panel into)
         {
-            for (var i = from; i < to; i++)
+            for (var i = from; i < Math.Min(to, waitFrom); i++)
             {
                 // 지금 곡은 보이는 모습 그대로 (이어 준 영상으로 볼 땐 영상 제목 · 채널 · 썸네일)
                 var row = Row(i == _p.Index && _p.Current is { } cur ? cur : q[i]);
@@ -580,12 +588,10 @@ public sealed class PlayerView : Grid
                         Anim.SetTranslation(row, new Vector3(0, Math.Clamp(old - i, -2, 2) * 70, 0));
                         Anim.Slide(row, Vector3.Zero, 320);
                     }
-                    else if (row.QueueIndex == null && i < dimFrom) Anim.Appear(row, 0, 10);
+                    else if (row.QueueIndex == null) Anim.Appear(row, 0, 10);
                 }
                 row.QueueIndex = i;
                 row.SetCurrent(i == _p.Index);
-                var dim = i >= dimFrom ? 0.45f : 1f;
-                if (Math.Abs(Anim.V(row).Opacity - dim) > 0.01f) Anim.Opacity(row, dim, 220);
                 _rows.Add(row);
                 into.Children.Add(row);
             }
@@ -612,8 +618,7 @@ public sealed class PlayerView : Grid
             if (_p.AutoChips.Count > 0) _queue.Children.Add(BuildAutoChips());
             var all = new StackPanel { Spacing = 2 };
             AddRows(0, q.Count, all);
-            if (q.Count <= 1 && _p.AutoLoading)
-                all.Children.Add(Skeleton.Tracks(5));
+            AddWait(all);
             _queue.Children.Add(all);
             return;
         }
@@ -634,8 +639,7 @@ public sealed class PlayerView : Grid
         if (_p.AutoChips.Count > 0) section.Children.Add(BuildAutoChips());
         var autoRows = new StackPanel { Spacing = 2 };
         AddRows(autoStart, q.Count, autoRows);
-        if (q.Count == autoStart && _p.AutoLoading)
-            autoRows.Children.Add(Skeleton.Tracks(5));
+        AddWait(autoRows);
         section.Children.Add(autoRows);
         _queue.Children.Add(section);
     }
@@ -663,20 +667,7 @@ public sealed class PlayerView : Grid
         {
             var c = _p.AutoChips[i];
             var idx = i;
-            var chip = new Border
-            {
-                Height = 36,
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(14, 0, 14, 0),
-                Background = Theme.B(c.Selected ? Colors.White : Theme.Chip),
-                Child = Theme.Text(c.Text, 14, FontWeights.SemiBold, c.Selected ? Colors.Black : Theme.OnSurface),
-            };
-            ((TextBlock)chip.Child).VerticalAlignment = VerticalAlignment.Center;
-            if (c.Selected) SmoothShape.Pill(chip, Colors.White);
-            else Anim.FadeBg(chip);
-            chip.PointerEntered += (_, _) => { if (!c.Selected) chip.Background = Theme.B(Theme.Selected); };
-            chip.PointerExited += (_, _) => { if (!c.Selected) chip.Background = Theme.B(Theme.Chip); };
-            Anim.Pressable(chip);
+            var chip = new ChipPill(c.Text, c.Selected, Theme.Selected, 14);
             chip.Tapped += (_, _) => { if (!c.Selected) _ = _p.SelectChip(idx); };
             row.Children.Add(chip);
         }
@@ -849,17 +840,27 @@ public sealed class PlayerView : Grid
     /// <summary>관련 항목 — 지금 곡의 '관련' 페이지 셸프들을 패널 안에 세로로</summary>
     private async void LoadRelated()
     {
-        var id = _p.RelatedBrowseId;
+        var id = _p.Current?.VideoId;
         if (id == null || id == _relatedFor) return;
         _relatedFor = id;
         _relatedList.Children.Clear();
         _relatedList.Children.Add(Skeleton.Related());
         try
         {
-            var shelves = await InnerTube.Instance.BrowseShelves(id);
+            var page = await InnerTube.Instance.RelatedId(id);
+            if (_relatedFor != id) return;
+            var shelves = page == null ? new() : await InnerTube.Instance.BrowseShelves(page);
             if (_relatedFor != id) return;
             Skeleton.Leave(_relatedList);
             _relatedList.Children.Clear();
+            _related.ChangeView(null, 0, null, true);
+            if (shelves.Count == 0)
+            {
+                var none = Theme.Text("관련 항목 없음", 15, FontWeights.SemiBold, Theme.Secondary);
+                none.Margin = new Thickness(8, 16, 8, 8);
+                _relatedList.Children.Add(none);
+                return;
+            }
             // pear 관련 항목: 셸프 제목 + ‹ ›, 곡은 4줄 × 2칸씩 넘기는 격자, 나머지는 카드(플레이리스트는 동그라미)
             foreach (var s in shelves.Take(8))
             {

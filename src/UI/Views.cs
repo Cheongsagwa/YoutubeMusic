@@ -32,7 +32,7 @@ public static class Play
             if (c.PlaylistId != null)
             {
                 var q = await InnerTube.Instance.GetQueue(c.VideoId, c.PlaylistId);
-                if (q.Tracks.Count > 0) await p.PlayList(q.Tracks, 0, q.Title ?? c.Title, q.RelatedBrowseId, q.AutomixPlaylistId, q.AutomixParams);
+                if (q.Tracks.Count > 0) await p.PlayList(q.Tracks, 0, q.Title ?? c.Title, q.AutomixPlaylistId, q.AutomixParams);
                 return;
             }
             if (c.BrowseId != null)
@@ -199,10 +199,26 @@ public sealed class ShelvesView : ScrollPage
         Body.Children.Add(bottom);
     }
 
-    public void Reload()
+    public void Reload() => Reload(false);
+
+    /// <param name="keepChips">칩 줄은 그대로 두고 그 아래만 다시 받는다 (칩을 골랐을 때)</param>
+    private void Reload(bool keepChips)
     {
         _loaded = false;
-        LoadOnce();
+        LoadOnce(null, keepChips);
+    }
+
+    /// <summary>화면에 놓인 칩 줄과 그 글씨 — 칩을 골라도 줄은 그대로 두고 고른 표시만 옮긴다</summary>
+    private Grid? _chipHost;
+    private string[] _chipTexts = [];
+
+    /// <summary>내용을 비운다 — 보관함 탭은 늘 남기고, 칩 줄은 keepChips 일 때만</summary>
+    private void ClearBody(bool keepChips)
+    {
+        if (!keepChips) _chipHost = null;
+        for (var i = Body.Children.Count - 1; i >= 0; i--)
+            if (Body.Children[i] is var c && c != _libTabs && c != _chipHost) Body.Children.RemoveAt(i);
+        if (_libTabs != null && !Body.Children.Contains(_libTabs)) Body.Children.Insert(0, _libTabs);
     }
 
     internal static FrameworkElement LoginCard()
@@ -224,7 +240,7 @@ public sealed class ShelvesView : ScrollPage
         return border;
     }
 
-    public async void LoadOnce(Task<HomeData>? initialHome = null)
+    public async void LoadOnce(Task<HomeData>? initialHome = null, bool keepChips = false)
     {
         if (_loaded) return;
         _loaded = true;
@@ -232,8 +248,8 @@ public sealed class ShelvesView : ScrollPage
         _loadingMore = false;
         _more = null;
         _bottom = null;
-        Body.Children.Clear();
-        if (_libTabs != null) Body.Children.Add(_libTabs);
+        keepChips &= _chipHost != null && Auth.IsLoggedIn;
+        ClearBody(keepChips);
         if (IsLibrary && _libTab == OfflineTab)
         {
             ShowOffline();
@@ -293,10 +309,12 @@ public sealed class ShelvesView : ScrollPage
             if (gen != _gen) return;
             Me = name;
             Skeleton.Leave(Body, skel);
-            Body.Children.Clear();
-            if (_libTabs != null) Body.Children.Add(_libTabs);
-            if (chips.Count > 0)
+            // 홈의 칩 줄은 그대로 둔다. 보관함은 고른 뒤 칩 구성이 달라질 수 있어서 그때만 새로 만든다
+            keepChips &= !IsLibrary || chips.Count == 0 || chips.Select(c => c.Text).ToHashSet().SetEquals(_chipTexts);
+            ClearBody(keepChips);
+            if (chips.Count > 0 && !keepChips)
             {
+                _chipTexts = chips.Select(c => c.Text).ToArray();
                 var chipRow = BuildChips(chips);
                 if (_browseId == "FEmusic_library_landing")
                 {
@@ -308,9 +326,10 @@ public sealed class ShelvesView : ScrollPage
                     sort.VerticalAlignment = VerticalAlignment.Center;
                     sort.Margin = new Thickness(0, 12, Right, 0);
                     row.Children.Add(sort);
-                    Body.Children.Add(row);
+                    _chipHost = row;
                 }
-                else Body.Children.Add(chipRow);
+                else _chipHost = new Grid { Children = { chipRow } };
+                Body.Children.Add(_chipHost);
             }
             if (_sort != 0)
                 shelves = shelves.Select(sh => sh.Grid ? sh with { Items = _sort == 1 ? sh.Items.OrderBy(c => c.Title, StringComparer.CurrentCulture).ToList() : sh.Items.OrderByDescending(c => c.Title, StringComparer.CurrentCulture).ToList() } : sh).ToList();
@@ -351,7 +370,7 @@ public sealed class ShelvesView : ScrollPage
             if (gen != _gen) return;
             Skeleton.Leave(Body, skel);
             Body.Children.Remove(_status);
-            Body.Children.Add(Notice.Retry(Notice.Say("불러오지 못함", e), Reload, new Thickness(Left, 32, 0, 0)));
+            Body.Children.Add(Notice.Retry(Notice.Say("불러오지 못함", e), () => Reload(keepChips), new Thickness(Left, 32, 0, 0)));
             _loaded = false;
         }
     }
@@ -440,10 +459,11 @@ public sealed class ShelvesView : ScrollPage
         if (buttons.Count <= 4)
         {
             var g = new Grid { Margin = new Thickness(Left, 24, Right, 8), ColumnSpacing = 24 };
+            var icons = buttons.All(b => NavIcon(b) != null);
             for (var i = 0; i < buttons.Count; i++)
             {
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var b = NavButtonView(buttons[i], big: true);
+                var b = NavButtonView(buttons[i], big: true, icons ? NavIcon(buttons[i]) : null);
                 Grid.SetColumn(b, i);
                 g.Children.Add(b);
             }
@@ -454,14 +474,34 @@ public sealed class ShelvesView : ScrollPage
         return wrap;
     }
 
-    private static FrameworkElement NavButtonView(NavButton nb, bool big)
+    /// <summary>YT Music 웹이 그림을 붙이는 버튼 (둘러보기 맨 위 셋)</summary>
+    internal static (string, bool)[]? NavIcon(NavButton b) => b.BrowseId switch
     {
-        var g = new ClickGrid { Height = big ? 56 : 48, Width = big ? double.NaN : 196, CornerRadius = new CornerRadius(big ? 12 : 8), Background = Theme.B(Theme.Chip) };
+        "FEmusic_new_releases" => Icons.NewMusic,
+        "FEmusic_charts" => Icons.Charts,
+        "FEmusic_moods_and_genres" => Icons.Moods,
+        _ => null,
+    };
+
+    /// <param name="icon">있으면 웹처럼 그림을 위에, 글자를 아래에 둔 큰 카드</param>
+    private static FrameworkElement NavButtonView(NavButton nb, bool big, (string, bool)[]? icon = null)
+    {
+        var g = new ClickGrid { Height = icon != null ? 104 : big ? 56 : 48, Width = big ? double.NaN : 196, CornerRadius = new CornerRadius(icon != null ? 16 : big ? 12 : 8), Background = Theme.B(Theme.Chip) };
         if (nb.Stripe is { } c)
             g.Children.Add(new XRect { Width = 6, Fill = Theme.B(c), HorizontalAlignment = HorizontalAlignment.Left });
         var t = Theme.Text(nb.Text, big ? 22 : 15, FontWeights.Bold, Theme.OnSurface);
         t.VerticalAlignment = VerticalAlignment.Center;
         t.Margin = new Thickness(big ? 24 : 18, 0, 12, 0);
+        if (icon != null)
+        {
+            var pic = Theme.Icon(28, Colors.White, icon);
+            pic.HorizontalAlignment = HorizontalAlignment.Left;
+            pic.VerticalAlignment = VerticalAlignment.Top;
+            pic.Margin = new Thickness(20, 18, 0, 0);
+            g.Children.Add(pic);
+            t.VerticalAlignment = VerticalAlignment.Bottom;
+            t.Margin = new Thickness(21, 0, 12, 16);
+        }
         g.Children.Add(t);
         Anim.FadeBg(g);
         g.PointerEntered += (_, _) => g.Background = Theme.B(Theme.ChipHover);
@@ -479,31 +519,23 @@ public sealed class ShelvesView : ScrollPage
         // 스크롤 칸 자체를 좌우 여백 안쪽으로 (넘겨도 내용이 여백으로 밀려 나가지 않게)
         sv.Margin = new Thickness(Left, 0, Right, 0);
         row.Padding = new Thickness(0, 24, 0, 12);
+        Chip? picked = chips.FirstOrDefault(c => c.Selected || (c.Params != null && c.Params == _chipParams)
+                                                 || (_chipBrowse != null && c.BrowseId == _chipBrowse && c.Params == _chipParams));
+        var pills = new List<(Chip Chip, ChipPill Pill)>();
         foreach (var c in chips)
         {
-            var selected = c.Selected || (c.Params != null && c.Params == _chipParams)
-                           || (_chipBrowse != null && c.BrowseId == _chipBrowse && c.Params == _chipParams);
-            var chip = new Border
+            var pill = new ChipPill(c.Text, c == picked, Theme.ChipHover);
+            pills.Add((c, pill));
+            pill.Tapped += (_, _) =>
             {
-                Height = 36,
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(16, 0, 16, 0),
-                Background = Theme.B(selected ? Colors.White : Theme.Chip),
-                Child = Theme.Text(c.Text, 14, FontWeights.SemiBold, selected ? Colors.Black : Theme.OnSurface),
+                // 고른 칩을 다시 누르면 해제
+                picked = c == picked ? null : c;
+                foreach (var (other, p) in pills) p.Set(other == picked);
+                _chipParams = picked?.Params;
+                _chipBrowse = picked == null || c.BrowseId == _browseId ? null : c.BrowseId;
+                Reload(true);
             };
-            ((TextBlock)chip.Child).VerticalAlignment = VerticalAlignment.Center;
-            if (selected) SmoothShape.Pill(chip, Colors.White);
-            else Anim.FadeBg(chip);
-            chip.PointerEntered += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.ChipHover); };
-            chip.PointerExited += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.Chip); };
-            Anim.Pressable(chip);
-            chip.Tapped += (_, _) =>
-            {
-                _chipParams = selected ? null : c.Params;
-                _chipBrowse = selected || c.BrowseId == _browseId ? null : c.BrowseId;
-                Reload();
-            };
-            row.Children.Add(chip);
+            row.Children.Add(pill);
         }
         return sv;
     }
@@ -531,7 +563,7 @@ public sealed class ShelvesView : ScrollPage
     internal static FrameworkElement BuildShelf(Shelf s)
     {
         var box = new StackPanel { Padding = new Thickness(0, 32, 0, 0) };
-        // 머리: (프로필 사진) + 작은 글씨 + 제목 22px ExtraBold
+        // 머리: (프로필 사진) + 작은 글씨 + 제목 ExtraBold
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(Left, 0, 0, 16), Spacing = 16 };
         // 작은 글씨가 내 이름이면 (다시 듣기 등) 나를 다시 알려 줄 뿐 — 이름 · 내 사진 둘 다 뺀다
         var mine = s.Strapline != null && Me.Length > 0 && s.Strapline == Me;
@@ -544,10 +576,14 @@ public sealed class ShelvesView : ScrollPage
         if (s.Strapline != null && !mine) titles.Children.Add(Theme.Text(s.Strapline, 14, FontWeights.Normal, Theme.Secondary));
         // 더 볼 수 있는 셸프는 제목 자체가 링크 (› 하나로 표시) — 따로 '더보기' 알약을 두지 않는다
         var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        titleLine.Children.Add(Theme.Text(s.Title, 22, FontWeights.ExtraBold, Theme.OnSurface));
+        var title = Theme.Text(s.Title, Theme.Heading, FontWeights.ExtraBold, Theme.OnSurface);
+        titleLine.Children.Add(title);
+        // 좁은 창에서 긴 제목은 화면 밖으로 나가지 않게 줄인다 (사진 72 · 화살표 36)
+        var beside = (s.Avatar != null && !mine ? 72 : 0) + 36;
+        box.SizeChanged += (_, e) => title.MaxWidth = Math.Max(80, e.NewSize.Width - Left - Right - beside);
         if (s.MoreBrowseId is { } moreId && !s.List && !s.Grid)
         {
-            var chev = Theme.Icon(Icons.ChevronRight, 22, Colors.White, stroke: true, strokeWidth: 2.4);
+            var chev = Theme.Icon(Icons.ChevronRight, 26, Colors.White, stroke: true, strokeWidth: 2.4);
             chev.VerticalAlignment = VerticalAlignment.Center;
             chev.Margin = new Thickness(0, 2, 0, 0);
             titleLine.Children.Add(chev);
@@ -885,6 +921,8 @@ public sealed class SearchView : ScrollPage
     {
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
+        // 고른 표시는 응답을 기다리지 않고 바로 옮긴다
+        foreach (var (c, pill) in _pills) pill.Set(_filter != null && c.Params == _filter);
         _results.Children.Clear();
         var status = Theme.Text("", 15, FontWeights.SemiBold, Theme.Secondary);
         status.Margin = new Thickness(8, 8, 0, 0);
@@ -937,7 +975,7 @@ public sealed class SearchView : ScrollPage
                 if (sec.Title.Length > 0 && (_filter == null || data.Sections.Count > 1))
                 {
                     var head = new Grid { Margin = new Thickness(8, 32, 0, 12) };
-                    head.Children.Add(Theme.Text(sec.Title, 22, FontWeights.ExtraBold, Theme.OnSurface));
+                    head.Children.Add(Theme.Text(sec.Title, Theme.Heading, FontWeights.ExtraBold, Theme.OnSurface));
                     // 갈래마다 '모두 보기' — 그 갈래의 필터 칩을 고른 것과 같다 (YT Music 검색)
                     if (_filter == null && data.Chips.FirstOrDefault(c => c.Text == sec.Title && c.Params != null) is { } chip)
                     {
@@ -977,33 +1015,28 @@ public sealed class SearchView : ScrollPage
         }
     }
 
-    /// <summary>필터 칩 — 고른 칩은 흰 바탕, 다시 누르면 필터 해제</summary>
+    private readonly List<(Chip Chip, ChipPill Pill)> _pills = new();
+    private string _pillsFor = "";
+
+    /// <summary>필터 칩 — 고른 칩은 흰 바탕, 다시 누르면 필터 해제. 같은 검색어에서 칩 구성이 그대로면 줄을 다시 만들지 않는다</summary>
     private void BuildChips(List<Chip> chips)
     {
+        // 걸러 낸 결과에 칩이 안 오면 해제할 수 있게 있던 줄을 둔다
+        if (_pillsFor == _query && _filter != null && chips.Count == 0) return;
+        if (_pillsFor == _query && chips.Select(c => c.Text).ToHashSet().SetEquals(_pills.Select(p => p.Chip.Text))) return;
+        _pillsFor = _query;
+        _pills.Clear();
         _chips.Children.Clear();
         foreach (var c in chips)
         {
-            var selected = c.Selected || (_filter != null && c.Params == _filter);
-            var chip = new Border
+            var pill = new ChipPill(c.Text, c.Selected || (_filter != null && c.Params == _filter), Theme.Selected);
+            pill.Tapped += (_, _) =>
             {
-                Height = 36,
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(16, 0, 16, 0),
-                Background = Theme.B(selected ? Colors.White : Theme.Chip),
-                Child = Theme.Text(c.Text, 14, FontWeights.SemiBold, selected ? Colors.Black : Theme.OnSurface),
-            };
-            ((TextBlock)chip.Child).VerticalAlignment = VerticalAlignment.Center;
-            if (selected) SmoothShape.Pill(chip, Colors.White);
-            else Anim.FadeBg(chip);
-            chip.PointerEntered += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.Selected); };
-            chip.PointerExited += (_, _) => { if (!selected) chip.Background = Theme.B(Theme.Chip); };
-            Anim.Pressable(chip);
-            chip.Tapped += (_, _) =>
-            {
-                _filter = selected ? null : c.Params;
+                _filter = pill.On ? null : c.Params;
                 Run();
             };
-            _chips.Children.Add(chip);
+            _pills.Add((c, pill));
+            _chips.Children.Add(pill);
         }
     }
 

@@ -500,6 +500,23 @@ public partial class App : Application
             Tip.Attach(root);
             Tip.ShowNow("0:12", 50, 180);
             Tip.ShowNow("1:24", 280, 180);
+            {
+                object? Of(string name) => typeof(Tip).GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null);
+                var tipBox = (Border)Of("_box")!;
+                var tipText = (TextBlock)Of("_text")!;
+                double wide = tipText.Width;
+                // 빠르게 훑어도 말풍선은 매번 바로 그 자리에 있고 폭이 흔들리지 않는다
+                for (int i = 0; i < 200; i++)
+                {
+                    double at = 60 + i;
+                    Tip.ShowNow($"{i / 60}:{i % 60:00}", at, 180);
+                    if (Anim.V(tipBox).Properties.TryGetVector3("Translation", out var now) != Microsoft.UI.Composition.CompositionGetValueStatus.Succeeded ||
+                        Math.Abs(now.X - Math.Max(8, at - (wide + 24) / 2)) > 0.6) throw new Exception($"seek tip lag {now.X} at {at}");
+                    if (tipText.Width != wide) throw new Exception("seek tip width");
+                }
+                Tip.ShowNow("1:02:03", 280, 180);
+                if (tipText.Width <= wide || tipText.Text != "1:02:03") throw new Exception("seek tip hours");
+            }
             Tip.Hide();
             OneMenu.Attach(root);
             var menu = new OneMenu();
@@ -586,9 +603,12 @@ public partial class App : Application
                 !Anim.SmoothCurve.SequenceEqual(Anim.SmoothCurve.OrderBy(x => x)) ||
                 Anim.SmoothCurve[0] != 0 || Anim.SmoothCurve[^1] != 1)
                 throw new Exception("motion settling");
-            CheckQuickRows();
             CheckRepeat();
             var translation = await CheckTranslation();
+            // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
+            CheckQuickRows();
+            CheckChips();
+            await CheckQueueChips();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
             elapsedLabel.Text = "11:59:59 / 12:00:00";
             elapsedLabel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, 50));
@@ -599,6 +619,77 @@ public partial class App : Application
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
     }
     public static void SaveSession() { }
+    // 홈 칩: 고른 칩만 흰색, 아래를 비워도 칩 줄은 같은 것이 남는다
+    static void CheckChips()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var home = new ShelvesView("FEmusic_home", withChips: true);
+        object? Call(string name, params object[] args) => typeof(ShelvesView).GetMethod(name, flags)!.Invoke(home, args);
+        var chips = new List<Chip> { new("a","FEmusic_home","1",false), new("b","FEmusic_home","2",true), new("c","FEmusic_home","3",false) };
+        var sv = (ScrollViewer)Call("BuildChips", chips)!;
+        var row = ((StackPanel)sv.Content).Children.Cast<ChipPill>().ToList();
+        var white = row.Select(chip => Anim.V(chip.Children[1]).Opacity).ToArray();
+        if (!white.SequenceEqual(new[] { 0f, 1f, 0f })) throw new Exception("chip selection " + string.Join(",", white));
+        var body = (StackPanel)typeof(ScrollPage).GetField("Body", flags)!.GetValue(home)!;
+        var host = new Grid { Children = { sv } };
+        typeof(ShelvesView).GetField("_chipHost", flags)!.SetValue(home, host);
+        body.Children.Add(host); body.Children.Add(new Border()); body.Children.Add(new Border());
+        Call("ClearBody", true);
+        if (body.Children.Count != 1 || body.Children[0] != host) throw new Exception("chip row not kept");
+        Call("ClearBody", false);
+        if (body.Children.Count != 0) throw new Exception("chip row left behind");
+
+        // 검색: 같은 검색어면 칩 줄을 그대로 두고, 검색어가 바뀌면 새로 만든다
+        var search = new SearchView();
+        object? Of(string name) => typeof(SearchView).GetField(name, flags)!.GetValue(search);
+        void Put(string name, object? value) => typeof(SearchView).GetField(name, flags)!.SetValue(search, value);
+        void Build() => typeof(SearchView).GetMethod("BuildChips", flags)!.Invoke(search, [chips.Select(c => c with { Selected = false }).ToList()]);
+        var line = (StackPanel)Of("_chips")!;
+        Put("_query", "one"); Build();
+        var first = line.Children[0];
+        Put("_filter", "2"); Build();
+        if (line.Children.Count != 3 || line.Children[0] != first) throw new Exception("search chips rebuilt");
+        Put("_query", "two"); Build();
+        if (line.Children[0] == first || line.Children.Cast<ChipPill>().Count(p => p.On) != 1 || !((ChipPill)line.Children[1]).On) throw new Exception("search chip selection");
+
+        // 둘러보기 맨 위 버튼: 셋 다 아는 버튼이면 그림이 붙은 큰 카드, 아니면 글자만
+        var known = new List<NavButton> { new("a","FEmusic_new_releases",null,null), new("b","FEmusic_charts",null,null), new("c","FEmusic_moods_and_genres",null,null) };
+        double[] Tall(List<NavButton> list) => ((Grid)ShelvesView.BuildButtons(list)).Children.Cast<ClickGrid>().Select(b => b.Height + b.Children.Count).ToArray();
+        if (Tall(known).Any(h => h != 106)) throw new Exception("explore icons");
+        if (Tall([known[0], new("x","other",null,null)]).Any(h => h != 57)) throw new Exception("plain buttons");
+
+        // 누를 수 있는 것에는 손 모양 커서
+        var button = new Border();
+        Anim.Pressable(button);
+        if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
+    }
+    // 재생목록 추천 칩: 불러오기에 실패하거나 빈 목록이 오면 곡을 그대로 두고 칩을 되돌린다
+    static async Task CheckQueueChips()
+    {
+        var type = typeof(PlayerService);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        void Set(string name, object value) => type.GetProperty(name)!.SetValue(p, value);
+        var list = Enumerable.Range(0, 4).Select(i => new Track("c" + i,"A","B",null,null,30)).ToList();
+        Set("Queue", list); Set("Index", 0);
+        var before = new List<QueueChip>();
+        var load = type.GetMethods(flags).Single(m => m.Name == "LoadAuto" && m.GetParameters().Length == 3);
+        for (int i = 0; i < 2; i++)
+        {
+            Set("AutoChips", new List<QueueChip>());
+            type.GetField("_chipsBefore", flags)!.SetValue(p, (before, 7));
+            type.GetField("_autoVersion", flags)!.SetValue(p, 7);
+            bool empty = i == 1;
+            Func<CancellationToken, Task<QueueData>> fetch = async _ =>
+            {
+                await Task.Yield();
+                if (!p.AutoLoading) throw new Exception("queue chip loading");
+                return empty ? new QueueData(new(), null, null) : throw new Exception("offline");
+            };
+            await (Task)load.Invoke(p, [fetch, (int?)7, true])!;
+            if (p.AutoLoading || !ReferenceEquals(p.AutoChips, before) || !ReferenceEquals(p.Queue, list)) throw new Exception("queue chip restore");
+        }
+    }
     // 메인 화면 작은 곡 줄: 아트는 여백 선에 그대로, 호버 배경은 스크롤 칸 안에서 안 잘리고 위아래 줄과 겹치지 않는다
     static void CheckQuickRows()
     {
@@ -619,6 +710,5 @@ public partial class App : Application
         for (int i = 1; i < hovers.Count; i++)
             if (Math.Abs(hovers[i].Top - hovers[i - 1].Bottom) > 0.1) throw new Exception("quick row hover gap");
         if (rows[0] is not ClickGrid) throw new Exception("quick row cursor");
-        window.Close();
     }
 }

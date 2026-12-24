@@ -58,6 +58,12 @@ public static class Theme
         FallbackColor = Colors.White.WithAlpha(whiteOpacity),
     };
 
+    /// <summary>
+    /// 셸프 제목 크기. YT Music 웹은 YouTube Sans Bold 를 창 너비에 따라 24 · 28 · 34 · 45 로 쓴다 —
+    /// 그 글꼴은 앱에 넣어 배포할 수 없어서 글꼴은 Pretendard 그대로, 크기만 보통 창(1150~1363)의 28 에 맞춘다
+    /// </summary>
+    public const double Heading = 28;
+
     public static TextBlock Text(string text, double size, FontWeight weight, Color color, int maxLines = 1) => new()
     {
         Text = maxLines == 1 ? text : KeepAll(text),
@@ -291,6 +297,11 @@ public static class Icons
     public const string Level = "M4 5.5h16 M4 18.5h16 M8 10v4 M12 9v6 M16 10v4";
     public const string Storage = "M5 5h14v14H5z M5 13h14 M15 16h1.5";
     public const string Folder = "M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z";
+
+    // ── 둘러보기 맨 위 큰 버튼 (YT Music 웹과 같은 그림: 음표 배지 · 오르는 화살표 · 웃는 얼굴) ──
+    public static readonly (string, bool)[] NewMusic = [("M19.2 9a3 3 0 0 1 0 6a3 3 0 0 1-4.2 4.2a3 3 0 0 1-6 0a3 3 0 0 1-4.2-4.2a3 3 0 0 1 0-6a3 3 0 0 1 4.2-4.2a3 3 0 0 1 6 0a3 3 0 0 1 4.2 4.2z", true), ("M12.6 14.1V8.2h2.5 M12.6 14.1a1.8 1.8 0 1 1-3.6 0a1.8 1.8 0 1 1 3.6 0z", true)];
+    public static readonly (string, bool)[] Charts = [("M3.2 17 9.2 11l4 4 7.6-7.8 M15.2 7h5.7v5.7", true)];
+    public static readonly (string, bool)[] Moods = [("M12 3.2a8.8 8.8 0 1 1 0 17.6a8.8 8.8 0 1 1 0-17.6z", true), ("M8.2 14.2c1.7 2.5 5.9 2.5 7.6 0", true), ("M8.9 8.5a1.2 1.2 0 1 1 0 2.4a1.2 1.2 0 1 1 0-2.4z M15.1 8.5a1.2 1.2 0 1 1 0 2.4a1.2 1.2 0 1 1 0-2.4z", false)];
 
     // ── pear-desktop One UI 테마(icons.ts)와 같은 아이콘 ──
     public static readonly (string, bool)[] HomeOutline = [("M4.2 10.3 11.2 4.7c.5-.4 1.1-.4 1.6 0l7 5.6c.3.2.4.6.4 1v7.9c0 .8-.6 1.4-1.4 1.4h-3.6v-5.1c0-.6-.4-1-1-1h-4.4c-.6 0-1 .4-1 1v5.1H5.2c-.8 0-1.4-.6-1.4-1.4v-7.9c0-.4.1-.8.4-1z", true)];

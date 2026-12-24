@@ -366,12 +366,22 @@ public static class Anim
         return el;
     }
 
+    private static readonly System.Reflection.PropertyInfo CursorOf = typeof(UIElement).GetProperty("ProtectedCursor",
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+    /// <summary>
+    /// 마우스를 올리면 손 모양 커서. 누르는 효과(Pressable)가 있는 것은 저절로 붙는다.
+    /// WinUI 는 커서를 상속한 클래스에만 열어 두는데 Border 처럼 상속할 수 없는 것도 있어서 이름으로 찾아 넣는다
+    /// </summary>
+    internal static void Hand(UIElement el) => CursorOf.SetValue(el, InputSystemCursor.Create(InputSystemCursorShape.Hand));
+
     // Cap the travel on wide buttons, keeping small icon buttons tactile.
     internal static float PressDepth(float width, float requested) =>
         Math.Max(requested, 1 - 5f / Math.Max(1, width));
     public static void Pressable(UIElement el, float pressed = PressedScale, UIElement? hitArea = null)
     {
         var target = hitArea ?? el;
+        Hand(target);
         bool down = false;
         void Release()
         {
@@ -397,10 +407,50 @@ public static class Anim
     }
 }
 
-/// <summary>누를 수 있는 칸 — 마우스를 올리면 손 모양 커서 (커서는 상속한 클래스에서만 바꿀 수 있다)</summary>
+/// <summary>누를 수 있는 칸 — 마우스를 올리면 손 모양 커서</summary>
 public partial class ClickGrid : Grid
 {
     public ClickGrid() => ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+}
+
+/// <summary>
+/// 고르는 칩 (36px 알약) — 고르면 흰 바탕 · 검은 글씨.
+/// 흰 알약을 겹쳐 두고 투명도만 바꿔서, 줄을 다시 만들지 않고 고른 표시가 서서히 옮겨 간다
+/// </summary>
+internal sealed partial class ChipPill : ClickGrid
+{
+    private readonly Border _white;
+    public bool On { get; private set; }
+
+    public ChipPill(string text, bool on, Color hover, double side = 16)
+    {
+        Border Pill(Color color)
+        {
+            var label = Theme.Text(text, 14, FontWeights.SemiBold, color);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            return new Border { Height = 36, CornerRadius = new CornerRadius(18), Padding = new Thickness(side, 0, side, 0), Child = label };
+        }
+        var plain = Pill(Theme.OnSurface);
+        plain.Background = Theme.B(Theme.Chip);
+        Anim.FadeBg(plain);
+        _white = Pill(Colors.Black);
+        _white.IsHitTestVisible = false;
+        SmoothShape.Pill(_white, Colors.White);
+        On = on;
+        Anim.V(_white).Opacity = on ? 1 : 0;
+        Children.Add(plain);
+        Children.Add(_white);
+        PointerEntered += (_, _) => plain.Background = Theme.B(hover);
+        PointerExited += (_, _) => plain.Background = Theme.B(Theme.Chip);
+        Anim.Pressable(this);
+    }
+
+    public void Set(bool on)
+    {
+        if (On == on) return;
+        On = on;
+        Anim.Opacity(_white, on ? 1 : 0, 180);
+    }
 }
 
 /// <summary>동그란 아이콘 버튼 — 마우스를 올리면 은은한 원, 누르면 스프링</summary>

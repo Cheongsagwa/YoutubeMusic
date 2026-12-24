@@ -86,6 +86,7 @@ public sealed class SearchDropdown
             delay = Math.Min(delay + 18, 108);
         }
         row.PointerEntered += (_, _) => Highlight(_rows.FindIndex(item => item.Row == row));
+        Anim.Hand(row);
         row.Tapped += (_, _) => { Hide(); Chosen?.Invoke(tag); };
     }
 

@@ -597,6 +597,7 @@ public sealed class MainWindow : Window
                     Anim.Opacity(play, 0, Anim.Fast);
                     play.IsHitTestVisible = false;
                 };
+                Anim.Hand(row);
                 row.Tapped += (_, _) => { if (c.BrowseId != null) OpenBrowse(c.BrowseId); else Play.Card(c); };
                 row.RightTapped += (_, e) => { e.Handled = true; TrackMenu.ShowCard(row, c, e.GetPosition(null)); };
                 _guideLists.Children.Add(row);

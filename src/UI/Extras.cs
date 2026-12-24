@@ -500,6 +500,7 @@ public static class AboutDialog
         ToolTipService.SetToolTip(verHit, "버전 정보 복사");
         verHit.PointerEntered += (_, _) => ver.Foreground = Theme.B(Colors.White);
         verHit.PointerExited += (_, _) => ver.Foreground = Theme.B(Theme.Secondary);
+        Anim.Hand(verHit);
         verHit.Tapped += (_, _) =>
         {
             var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
@@ -543,11 +544,13 @@ public static class AboutDialog
         {
             var row = Row(Theme.Text(name, 14, FontWeights.Normal, Colors.White), Theme.Text(license, 13, FontWeights.Normal, Theme.Secondary));
             ToolTipService.SetToolTip(row, url);
+            Anim.Hand(row);
             row.Tapped += async (_, _) => await Launcher.LaunchUriAsync(new Uri(url));
             list.Children.Add(row);
         }
         var chevron = Theme.Icon(Icons.ChevronDown, 16, Theme.Secondary, stroke: true);
         var header = Row(Theme.Text("오픈소스 라이선스", 14, FontWeights.SemiBold, Colors.White), chevron);
+        Anim.Hand(header);
         header.Tapped += (_, _) =>
         {
             var open = list.Visibility == Visibility.Collapsed;

@@ -13,8 +13,9 @@ public static class Tip
     private const int Delay = 450;
     private static bool _seeking;
     private static Vector2 _tipSize;
-    private static Vector3KeyFrameAnimation? _follow;
     private static Vector3 _target;
+    private static string _seekText = "", _seekShape = "";
+    private static bool _seekQueued;
     private static Grid? _layer;
     private static Border? _box;
     private static TextBlock? _text;
@@ -24,6 +25,8 @@ public static class Tip
     public static void Attach(Grid root)
     {
         _text = Theme.Text("", 13, FontWeights.SemiBold, Theme.OnSurface);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_text, FontNumeralAlignment.Tabular);
+        _text.TextAlignment = TextAlignment.Center;
         _box = new Border
         {
             Padding = new Thickness(12, 7, 12, 7),
@@ -67,6 +70,8 @@ public static class Tip
     private static void Place(FrameworkElement el, string text)
     {
         if (_box == null || _text == null || el.XamlRoot == null) return;
+        _text.Width = double.NaN;
+        _seekShape = "";
         _text.Text = text;
         // 상자 대신 글자만 재서 여백을 더한다 — 재생 화면이 열려 레이아웃이 다시 잡히는 중에는
         // 상자의 DesiredSize 가 창 높이만큼(939px) 엉뚱하게 나와서 툴팁이 창 맨 위로 튀었다
@@ -101,44 +106,64 @@ public static class Tip
         Anim.Scale(_box, 1f);
     }
 
-    /// <summary>지금 바로 그 자리 위에 띄운다 (재생 바 위 시간 미리보기) — 창 기준 x, 위쪽 y</summary>
+    /// <summary>
+    /// 지금 바로 그 자리 위에 띄운다 (재생 바 위 시간 미리보기) — 창 기준 x, 위쪽 y.
+    /// 자리는 애니메이션 없이 마우스에 바로 붙인다: 움직일 때마다 짧은 애니메이션을 새로 걸면 빨리 움직이는 동안 출발만 되풀이해서 버벅였다.
+    /// 글자는 한 프레임에 한 번만 바꾸고, 상자 폭은 자릿수가 달라질 때만 다시 잰다
+    /// </summary>
     public static void ShowNow(string text, double x, double y)
     {
         if (_box == null || _text == null) return;
         _gen++;
         _current = null;
-        if (!_seeking || _text.Text != text)
+        var shape = string.Concat(text.Select(ch => char.IsDigit(ch) ? '0' : ch));
+        if (_seekShape != shape)
         {
-            _text.Text = text;
+            _seekShape = shape;
+            _text.Width = double.NaN;
+            _text.Text = shape;
             _text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            _tipSize = new Vector2((float)(_text.DesiredSize.Width + _box.Padding.Left + _box.Padding.Right),
+            var width = Math.Ceiling(_text.DesiredSize.Width);
+            _tipSize = new Vector2((float)(width + _box.Padding.Left + _box.Padding.Right),
                 (float)(_text.DesiredSize.Height + _box.Padding.Top + _box.Padding.Bottom));
+            _text.Width = width;
+            _text.Text = _seekText = text;
+        }
+        else if (_seekText != text)
+        {
+            _seekText = text;
+            if (!_seeking) _text.Text = text;
+            else if (!_seekQueued)
+            {
+                _seekQueued = true;
+                RenderLoop.Main.Rendering += SeekFrame;
+            }
         }
         var win = _box.XamlRoot?.Size ?? new Size(4000, 4000);
         var to = new Vector3((float)Math.Clamp(x - _tipSize.X / 2, 8, Math.Max(8, win.Width - _tipSize.X - 8)),
             (float)Math.Max(8, y - _tipSize.Y - 10), 20);
-        var v = Anim.V(_box);
         if (_seeking && _target == to) return;
         _target = to;
-        if (!_seeking)
+        if (_seeking)
         {
-            _seeking = true;
-            _box.Margin = new Thickness(0);
-            v.StopAnimation("Scale");
-            v.Scale = Vector3.One;
-            Anim.SetTranslation(_box, to);
-            Anim.PopupFade(v, 1, Anim.D(95));
+            Anim.V(_box).Properties.InsertVector3("Translation", to);
             return;
         }
-        if (!Anim.Enabled) { Anim.SetTranslation(_box, to); return; }
-        if (_follow == null)
-        {
-            _follow = v.Compositor.CreateVector3KeyFrameAnimation();
-            _follow.InsertExpressionKeyFrame(1, "destination", Anim.Smooth(v.Compositor));
-            _follow.Duration = TimeSpan.FromMilliseconds(65);
-        }
-        _follow.SetVector3Parameter("destination", to);
-        v.StartAnimation("Translation", _follow);
+        _seeking = true;
+        _box.Margin = new Thickness(0);
+        var v = Anim.V(_box);
+        v.StopAnimation("Scale");
+        v.Scale = Vector3.One;
+        Anim.SetTranslation(_box, to);
+        Anim.PopupFade(v, 1, Anim.D(95));
+    }
+
+    private static void SeekFrame(object? sender, object e)
+    {
+        RenderLoop.Main.Rendering -= SeekFrame;
+        _seekQueued = false;
+        // 그새 다른 툴팁이 떴으면 그 글자를 덮지 않는다
+        if (_text != null && _seekShape.Length > 0) _text.Text = _seekText;
     }
 
     /// <summary>개발용: 툴팁을 즉시 띄우고 위치 진단</summary>
@@ -654,7 +679,7 @@ public static class Skeleton
         var root = new StackPanel { IsHitTestVisible = false };
         for (var r = 0; r < rows; r++)
         {
-            var title = Box(r == 0 ? 220 : 160 + r * 30 % 90, 24, 8);
+            var title = Box(r == 0 ? 260 : 200 + r * 30 % 90, 30, 9);
             title.Margin = new Thickness(left, r == 0 ? 24 : 40, 0, 16);
             root.Children.Add(title);
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(left, 0, 0, 0) };

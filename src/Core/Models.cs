@@ -267,7 +267,6 @@ public sealed class SessionState
     /// <summary>알고리즘 칩 (고른 칩 표시 포함) — 예전엔 안 남겨서 다시 켜면 칩 줄이 사라졌다</summary>
     public List<QueueChip>? AutoChips { get; set; }
     public string? QueueTitle { get; set; }
-    public string? RelatedBrowseId { get; set; }
 
     private static readonly string FilePath = IOPath.Combine(Log.AppDataDir, "session.json");
 

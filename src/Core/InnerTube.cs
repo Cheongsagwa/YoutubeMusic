@@ -767,9 +767,20 @@ public sealed class InnerTube
         body["playlistId"] = playlistId ?? (videoId != null ? "RDAMVM" + videoId : null);
         if (@params != null) body["params"] = @params;
         var json = await Post("next", body, ct).ConfigureAwait(false);
-        if (videoId != null) RememberLike(videoId, json);
-        return ParseQueue(json);
+        var queue = ParseQueue(json);
+        if (videoId != null)
+        {
+            RememberLike(videoId, json);
+            if (queue.RelatedBrowseId is { } related) _related[videoId] = related;
+        }
+        return queue;
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _related = new();
+
+    /// <summary>그 곡의 '관련 항목' 화면 주소 — 곡마다 다르다. next 응답에 같이 와서, 이미 받은 곡이면 다시 묻지 않는다. 없는 곡이면 null</summary>
+    public async Task<string?> RelatedId(string videoId) =>
+        _related.TryGetValue(videoId, out var known) ? known : (await GetQueue(videoId, null)).RelatedBrowseId;
 
     /// <summary>
     /// 곡의 공식 짝 영상 (음원 ↔ 뮤직비디오). 재생목록 · 앨범에서 받은 곡엔 짝이 안 붙어 와서 next 로 그 곡만 다시 물어본다
