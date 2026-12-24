@@ -47,8 +47,8 @@ public static class Theme
         FallbackColor = (tint ?? GlassTint).WithAlpha(0.94),
     };
 
-    /// <summary>떠 있는 바 유리 — 플로팅 바 · 상단 바 · 검색 추천 · 사이드 메뉴가 이 하나를 같이 쓴다</summary>
-    public static Brush BarGlass() => Glass(0.4);
+    /// <summary>떠 있는 유리 — 플로팅 바 · 더보기 메뉴 · 상단 바 · 검색 추천 · 사이드 메뉴가 이 하나를 같이 쓴다</summary>
+    public static Brush BarGlass() => Glass(0.5, Color.FromArgb(255, 40, 40, 44), blur: 20);
 
     /// <summary>흰빛 유리 (검색창 · 버튼 — pear button-glass: 흰 12% + 블러)</summary>
     public static Brush GlassLight(double whiteOpacity, float blur = 30) => new BlurBrush

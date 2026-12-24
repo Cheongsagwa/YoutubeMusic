@@ -27,7 +27,7 @@ public sealed class OneMenu
         {
             Width = width,
             CornerRadius = new CornerRadius(Theme.RadiusCard),
-            Background = Theme.Glass(0.62, Color.FromArgb(255, 40, 40, 44), blur: 20),
+            Background = Theme.BarGlass(),
             BorderBrush = Theme.B(Color.FromArgb(24, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Child = _items,
