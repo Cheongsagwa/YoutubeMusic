@@ -416,7 +416,7 @@ public static class Toast
     private static float _lift;
     private static TextBlock? _percent;
     private static VolumeIcon? _speaker;
-    private static bool _noticeActive;
+    private static bool _noticeActive, _progress;
     private static Border? _box;
     private static TextBlock? _text;
     private static Button? _undo;
@@ -446,6 +446,7 @@ public static class Toast
         {
             var restore = _restore;
             _restore = null;
+            _progress = false;
             ++_gen;
             Dismiss(_box!);
             restore?.Invoke();
@@ -533,8 +534,10 @@ public static class Toast
         if (_box == null || _text == null) return;
         var g = ++_gen;
         _noticeActive = true;
+        _progress = false;
         _restore = restore;
-        _undo!.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
+        _undo!.Content = "실행 취소";
+        _undo.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
         _box.Padding = restore == null ? new Thickness(20, 10, 20, 10) : new Thickness(20, 6, 6, 6);
         _box.IsHitTestVisible = false;
         _text.Text = message;
@@ -548,6 +551,30 @@ public static class Toast
         if (g != _gen) return;
         _restore = null;
         Dismiss(_box);
+    }
+
+    /// <summary>
+    /// 끝날 때까지 떠 있는 진행 알림 + [취소]. 다시 부르면 글자만 바뀐다.
+    /// 다른 알림이 떠 있으면 first 가 아닌 한 덮지 않고 다음 갱신 때 나타난다. 끝나면 Show 로 결과를 알린다
+    /// </summary>
+    public static async void Progress(string message, Action cancel, bool first = false)
+    {
+        if (_box == null || _text == null || !first && _noticeActive && !_progress) return;
+        _restore = cancel;
+        _text.Text = message;
+        if (_progress) return;
+        var g = ++_gen;
+        _noticeActive = _progress = true;
+        _undo!.Content = "취소";
+        _undo.Visibility = Visibility.Visible;
+        _box.Padding = new Thickness(20, 6, 6, 6);
+        _box.IsHitTestVisible = false;
+        Reveal(_box);
+        PositionVolume(false);
+        if (Anim.Enabled) await Task.Delay(420);
+        if (g != _gen) return;
+        Anim.V(_box).Clip = null;
+        _box.IsHitTestVisible = true;
     }
 
     private static void Reveal(Border box)

@@ -613,11 +613,7 @@ public sealed class PlayerView : Grid
             var all = new StackPanel { Spacing = 2 };
             AddRows(0, q.Count, all);
             if (q.Count <= 1 && _p.AutoLoading)
-            {
-                var w = Theme.Text("비슷한 곡을 찾는 중…", 14, FontWeights.SemiBold, Theme.Secondary);
-                w.Margin = new Thickness(16, 8, 8, 8);
-                all.Children.Add(w);
-            }
+                all.Children.Add(Skeleton.Tracks(5));
             _queue.Children.Add(all);
             return;
         }
@@ -639,11 +635,7 @@ public sealed class PlayerView : Grid
         var autoRows = new StackPanel { Spacing = 2 };
         AddRows(autoStart, q.Count, autoRows);
         if (q.Count == autoStart && _p.AutoLoading)
-        {
-            var wait = Theme.Text("비슷한 곡을 찾는 중…", 14, FontWeights.SemiBold, Theme.Secondary);
-            wait.Margin = new Thickness(16, 8, 8, 8);
-            autoRows.Children.Add(wait);
-        }
+            autoRows.Children.Add(Skeleton.Tracks(5));
         section.Children.Add(autoRows);
         _queue.Children.Add(section);
     }
@@ -861,9 +853,7 @@ public sealed class PlayerView : Grid
         if (id == null || id == _relatedFor) return;
         _relatedFor = id;
         _relatedList.Children.Clear();
-        var loading = Theme.Text("불러오는 중…", 14, FontWeights.SemiBold, Theme.Secondary);
-        loading.Margin = new Thickness(8);
-        _relatedList.Children.Add(loading);
+        _relatedList.Children.Add(Skeleton.Related());
         try
         {
             var shelves = await InnerTube.Instance.BrowseShelves(id);
@@ -911,8 +901,10 @@ public sealed class PlayerView : Grid
         catch (Exception e)
         {
             Log.Warn($"관련 항목 실패: {e.Message}");
-            loading.Text = "불러오지 못함";
-            if (_relatedFor == id) _relatedFor = null; // 탭을 다시 열면 다시 불러온다
+            if (_relatedFor != id) return;
+            _relatedFor = null; // 탭을 다시 열면 다시 불러온다
+            _relatedList.Children.Clear();
+            _relatedList.Children.Add(Notice.Retry(Notice.Say("관련 항목을 불러오지 못함", e), LoadRelated, new Thickness(8, 16, 8, 8)));
         }
     }
 

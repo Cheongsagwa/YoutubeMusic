@@ -359,13 +359,12 @@ public sealed class MainWindow : Window
         {
             Width = 480,
             Height = 40,
-            CornerRadius = new CornerRadius(20),
-            // pear 22: 검색창은 흰 12% 유리 알약 (뒤가 흐리게)
-            Background = Theme.GlassLight(0.12),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(172, 0, 0, 0),
         };
+        // pear 22: 검색창은 흰 12% 유리 알약 (뒤가 흐리게)
+        pill.Background = SmoothShape.Glass(pill, 0.12, 30);
         var icon = Theme.Icon(18, Theme.Secondary, Icons.SearchSesl);
         icon.HorizontalAlignment = HorizontalAlignment.Left;
         icon.Margin = new Thickness(17, 0, 0, 0);

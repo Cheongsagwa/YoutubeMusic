@@ -14,7 +14,7 @@ public sealed class DetailView : ScrollPage
     /// <summary>앨범 · 플레이리스트 · 아티스트가 아닌 화면 (최신 음악 · 차트 · 분위기 및 장르 · 더보기) — 셸프 · 버튼만</summary>
     private bool Generic => Params != null || _browseId.StartsWith("FEmusic_");
     private readonly List<TrackRow> _rows = new();
-    private readonly TextBlock _status = Theme.Text("불러오는 중…", 15, FontWeights.SemiBold, Theme.Secondary);
+    private readonly TextBlock _status = Theme.Text("", 15, FontWeights.SemiBold, Theme.Secondary);
     private readonly IconButton _back;
     private PageData? _page;
     /// <summary>100곡 넘는 목록의 나머지 (스크롤 · 재생하면서 이어 받는다 — 재생기와 함께 쓴다)</summary>
@@ -80,6 +80,18 @@ public sealed class DetailView : ScrollPage
         _status.Visibility = Visibility.Visible;
     }
 
+    private void Failed(Exception e)
+    {
+        Unskel();
+        Body.Children.Remove(_status);
+        Body.Children.Add(Notice.Retry(Notice.Say("불러오지 못함", e), () =>
+        {
+            for (var i = Body.Children.Count - 1; i >= 0; i--)
+                if (Body.Children[i] != _back) Body.Children.RemoveAt(i);
+            Load();
+        }, new Thickness(Left, 24, 0, 0)));
+    }
+
     internal double RestoreOffset;
     internal double SavedOffset => RestoreOffset > 0 ? RestoreOffset : Scroller.VerticalOffset;
     private void RestoreScroll()
@@ -105,7 +117,7 @@ public sealed class DetailView : ScrollPage
 
     public async void Load()
     {
-        // '불러오는 중…' 대신 회색 자리 (스켈레톤)
+        // 회색 자리 (스켈레톤)
         _status.Visibility = Visibility.Collapsed;
         _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right);
         Body.Children.Add(_skel);
@@ -173,8 +185,7 @@ public sealed class DetailView : ScrollPage
         catch (Exception e)
         {
             Log.Error("상세 화면 불러오기 실패", e);
-            Unskel();
-            _status.Text = "불러오지 못함. 인터넷 연결 확인 필요";
+            Failed(e);
         }
     }
 
@@ -217,8 +228,7 @@ public sealed class DetailView : ScrollPage
         catch (Exception e)
         {
             Log.Error("화면 불러오기 실패", e);
-            Unskel();
-            _status.Text = "불러오지 못함. 인터넷 연결 확인 필요";
+            Failed(e);
         }
     }
 
@@ -515,8 +525,10 @@ public sealed class DetailView : ScrollPage
             holder.Children.Add(Pill(subscribed ? "구독중" : "구독", !subscribed, async () =>
             {
                 if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
-                var ok = await InnerTube.Instance.Subscribe(channelId, !subscribed);
-                if (!ok) { Toast.Show("실패"); return; }
+                var ok = false;
+                try { ok = await InnerTube.Instance.Subscribe(channelId, !subscribed); }
+                catch (Exception e) { Log.Warn($"구독 실패: {e.Message}"); }
+                if (!ok) { Toast.Show(subscribed ? "구독을 취소하지 못함" : "구독하지 못함"); return; }
                 subscribed = !subscribed;
                 Toast.Show(subscribed ? "구독 완료" : "구독 취소됨");
                 Draw();

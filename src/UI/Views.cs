@@ -114,7 +114,7 @@ public sealed class ShelvesView : ScrollPage
     private string? _chipParams;
     /// <summary>보관함 칩(재생목록 · 노래 · 앨범 …)은 다른 화면(browseId)으로 간다</summary>
     private string? _chipBrowse;
-    private readonly TextBlock _status = Theme.Text("불러오는 중…", 15, FontWeights.SemiBold, Theme.Secondary);
+    private readonly TextBlock _status = Theme.Text("", 15, FontWeights.SemiBold, Theme.Secondary);
 
     private string? _more;
     private bool _loadingMore;
@@ -252,9 +252,8 @@ public sealed class ShelvesView : ScrollPage
             _loaded = false;
             return;
         }
-        _status.Text = "불러오는 중…";
         _status.Margin = new Thickness(Left, 32, 0, 0);
-        // '불러오는 중…' 글자 대신 회색 셸프 자리 (스켈레톤) — 내용이 오면 진짜 셸프로 바뀐다
+        // 회색 셸프 자리 (스켈레톤) — 내용이 오면 진짜 셸프로 바뀐다
         var skel = Skeleton.Shelves(Left);
         Body.Children.Add(skel);
         try
@@ -352,8 +351,8 @@ public sealed class ShelvesView : ScrollPage
             Log.Error("셸프 불러오기 실패", e);
             if (gen != _gen) return;
             Body.Children.Remove(skel);
-            if (!Body.Children.Contains(_status)) Body.Children.Add(_status);
-            _status.Text = "불러오지 못함. 인터넷 연결 확인 필요";
+            Body.Children.Remove(_status);
+            Body.Children.Add(Notice.Retry(Notice.Say("불러오지 못함", e), Reload, new Thickness(Left, 32, 0, 0)));
             _loaded = false;
         }
     }
@@ -703,17 +702,14 @@ public sealed class ShelvesView : ScrollPage
     }
 
     /// <summary>
-    /// 긴 곡 목록 끝 표시 — 화면 끝에서 900px 안으로 들어오면 다음 묶음을 받는다 (받는 동안 '더 불러오는 중…')
+    /// 긴 곡 목록 끝 표시 — 화면 끝에서 900px 안으로 들어오면 다음 묶음을 받는다 (받는 동안 곡 한 줄 자리를 보여 준다)
     /// </summary>
     internal sealed class MoreSentinel : Grid
     {
         public MoreSentinel(TrackPager pager)
         {
-            Height = 56;
-            var t = Theme.Text("더 불러오는 중…", 14, FontWeights.SemiBold, Theme.Secondary);
-            t.HorizontalAlignment = HorizontalAlignment.Center;
-            t.VerticalAlignment = VerticalAlignment.Center;
-            Children.Add(t);
+            Height = 68;
+            Children.Add(Skeleton.Tracks(1));
             EffectiveViewportChanged += (s, e) =>
             {
                 if (e.BringIntoViewDistanceY < 900 && pager.HasMore) _ = pager.Next();
@@ -877,9 +873,9 @@ public sealed class SearchView : ScrollPage
         _cts?.Cancel();
         var cts = _cts = new CancellationTokenSource();
         _results.Children.Clear();
-        var status = Theme.Text($"'{_query}' 검색 중…", 15, FontWeights.SemiBold, Theme.Secondary);
+        var status = Theme.Text("", 15, FontWeights.SemiBold, Theme.Secondary);
         status.Margin = new Thickness(8, 8, 0, 0);
-        _results.Children.Add(status);
+        _results.Children.Add(Skeleton.Tracks(8));
         try
         {
             var data = await InnerTube.Instance.Search(_query, _filter, cts.Token);
@@ -960,7 +956,9 @@ public sealed class SearchView : ScrollPage
         catch (Exception e)
         {
             Log.Error("검색 실패", e);
-            status.Text = "검색 실패. 인터넷 연결 확인 필요";
+            if (cts.IsCancellationRequested) return;
+            _results.Children.Clear();
+            _results.Children.Add(Notice.Retry(Notice.Say("검색 실패", e), Run, new Thickness(8, 8, 0, 0)));
         }
     }
 

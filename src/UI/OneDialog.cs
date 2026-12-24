@@ -65,6 +65,27 @@ public static class OneDialog
         return tcs.Task;
     }
 
+    /// <summary>그림 하나를 크게 (버튼 없이) — 아무 데나 누르거나 Esc 로 닫는다</summary>
+    internal static void Peek(FrameworkElement content)
+    {
+        if (_layer == null) return;
+        Cancel();
+        OneMenu.CloseAll();
+        _open = new TaskCompletionSource<bool>();
+        _layer.Children.Clear();
+        _smoke = new XRect { Fill = Theme.B(Color.FromArgb(170, 0, 0, 0)) };
+        _smoke.PointerPressed += (_, e) => { e.Handled = true; Finish(false); };
+        _layer.Children.Add(_smoke);
+        _card = new Border { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = content };
+        _card.Tapped += (_, e) => { e.Handled = true; Finish(false); };
+        _layer.Children.Add(_card);
+        _layer.Visibility = Visibility.Visible;
+        Anim.V(_smoke).Opacity = 0;
+        Anim.Opacity(_smoke, 1, Anim.Medium);
+        _card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Anim.PopSpring(_card);
+    }
+
     /// <summary>열려 있으면 취소로 닫는다 (Esc)</summary>
     public static void Cancel() => Finish(false);
 

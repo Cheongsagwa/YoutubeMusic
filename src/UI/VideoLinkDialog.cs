@@ -32,11 +32,13 @@ public static class VideoLinkDialog
             list.Children.Clear();
             chosen = null;
             picked = null;
-            status.Text = "찾는 중…";
+            status.Text = "";
+            list.Children.Add(Skeleton.Videos(5));
             try
             {
                 var hits = await StreamResolver.Instance.SearchVideos(q);
                 if (my != gen) return;
+                list.Children.Clear();
                 // 음원과 길이가 비슷한(±3초) 영상이 원본일 가능성이 높다 → 위로
                 var dur = t.DurationSec;
                 hits = hits.Where(h => h.Id != t.VideoId).OrderBy(h => Same(h, dur) ? 0 : 1).ToList();
@@ -60,6 +62,7 @@ public static class VideoLinkDialog
             {
                 if (my != gen) return;
                 Log.Warn($"동영상 찾기 실패: {e.Message}");
+                list.Children.Clear();
                 status.Text = "찾지 못함";
             }
         }

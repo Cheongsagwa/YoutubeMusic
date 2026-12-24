@@ -115,6 +115,7 @@ public sealed partial class LyricsView : Grid
 
     private readonly CanvasControl _canvas = new();
     private readonly TextBlock _empty;
+    private FrameworkElement? _loadingLines;
     private float _scroll, _scrollTarget;
     private const float ScrollMs = 520;
     private float _lineScroll, _tweenFrom, _tweenTo, _wheel;
@@ -267,7 +268,13 @@ public sealed partial class LyricsView : Grid
     {
         var s = LyricsState.Instance;
         ResetTranslation(s.Lines);
-        _empty.Text = s.Loading ? "가사를 불러오는 중…" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못함") : "";
+        if (s.Loading && _loadingLines == null) Children.Add(_loadingLines = Skeleton.Lyrics(Inset));
+        else if (!s.Loading && _loadingLines != null)
+        {
+            Children.Remove(_loadingLines);
+            _loadingLines = null;
+        }
+        _empty.Text = s.Loading ? "" : s.Lines == null ? (s.ForVideo == null ? "" : "이 출처에서 가사를 찾지 못함") : "";
         _layoutLines = null;
         Follow();
         _current = -1;

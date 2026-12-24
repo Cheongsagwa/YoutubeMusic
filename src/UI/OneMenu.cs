@@ -188,7 +188,7 @@ public sealed class OneMenu
         catch (Exception e)
         {
             Core.Log.Error("메뉴 열기 실패", e);
-            Toast.Show("메뉴를 열지 못함: " + e.Message);
+            Toast.Show("메뉴를 열지 못함");
         }
     }
 

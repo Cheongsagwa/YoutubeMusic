@@ -190,6 +190,13 @@ public partial class App : Application
         var paragraph = await LyricsTranslation.TranslateTextAsync("Rock & roll\n\nSee 1:37", default, (q,ct) =>
             q.Single() == "Rock &amp; roll<br><br>See 1:37" ? Task.FromResult<IReadOnlyList<string>>(["로큰롤 &amp; <br> <br/>1:37 보기"]) : throw new Exception("comment payload"));
         if (paragraph != "로큰롤 &\n\n1:37 보기") throw new Exception("comment translation");
+        if (CommentLink.Resolve("https://www.youtube.com/redirect?event=c&q=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&x=2") != "https://example.com/a?b=1" ||
+            CommentLink.Resolve("/watch?v=abc") != "https://www.youtube.com/watch?v=abc" || CommentLink.Resolve("file:///c:/x") != null ||
+            CommentLink.Resolve("https://www.youtube.com/redirect?q=javascript%3Aalert(1)") != null) throw new Exception("comment link");
+        var parts = CommentsView.Parts("보기 https://a.com/1:37. 그리고 1:02:03", null);
+        if (parts.Count != 2 || parts[0] != (3, 18, "https://a.com/1:37", 0) || parts[1].Url != null || parts[1].Seconds != 3723) throw new Exception("comment parts");
+        if (Notice.Say("검색 실패", new HttpRequestException("x")) == "검색 실패" ||
+            Notice.Say("검색 실패", new HttpRequestException("x", null, System.Net.HttpStatusCode.Forbidden)) != "검색 실패") throw new Exception("failure reason");
         byte[] webp = [.."RIFF"u8, 0,0,0,0, .."WEBP"u8, .."ANIM"u8, 5,0,0,0, 0,0,0,0,0,0,
             .."ANMF"u8, 16,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 50,0,0,0, .."ANMF"u8, 16,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0];
         if (!WebPFrames.Delays(webp).SequenceEqual([50,100]) || WebPFrames.Delays(webp.AsSpan(0,30)).Count != 0) throw new Exception("webp delays");
@@ -392,6 +399,24 @@ public partial class App : Application
             var root = new Grid();
             Toast.Attach(root);
             Toast.Show("test", () => {});
+            // 진행 알림 + 새 댓글 화면 요소가 실제로 만들어지는지
+            object? Notif(string key) => typeof(Toast).GetField(key, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null);
+            Toast.Progress("저장 1/3곡", () => {});
+            if ((bool)Notif("_progress")!) throw new Exception("progress covered an undo notice");
+            Toast.Progress("저장 1/3곡", () => {}, first: true);
+            if (!(bool)Notif("_progress")! || !"취소".Equals(((Button)Notif("_undo")!).Content)) throw new Exception("progress notice");
+            Toast.Show("test", () => {});
+            if ((bool)Notif("_progress")! || !"실행 취소".Equals(((Button)Notif("_undo")!).Content)) throw new Exception("progress notice end");
+            var talk = new CommentsView();
+            root.Children.Add(talk);
+            root.Children.Add(Notice.Retry("test", () => {}));
+            var said = new Comment("a", null, "링크 https://a.com 와 1:37", "1일 전", "3", "2")
+                { Heart = "하트", ReplyParams = "x", RepliesToken = "t", Links = [new CommentLink(3, 13, "https://a.com/")], Image = new CommentImage("https://a.invalid/x", 200, 100) };
+            var talkRow = (FrameworkElement)typeof(CommentsView).GetMethod("Row", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(talk, [said, false])!;
+            root.Children.Add(talkRow);
+            root.Measure(new Size(440,240)); root.Arrange(new Rect(0,0,440,240)); root.UpdateLayout();
+            if (talkRow.ActualHeight < 100) throw new Exception("comment row");
+            root.Children.Remove(talkRow); root.Children.Remove(talk); root.Children.RemoveAt(root.Children.Count - 1);
             var art = new ArtView(12,104){Width=52,Height=52,PreserveAspect=true};
             root.Children.Add(art);
             var window = new Window { Content = root };

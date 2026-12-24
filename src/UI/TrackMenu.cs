@@ -50,7 +50,7 @@ public static class TrackMenu
         catch (Exception e)
         {
             Log.Error("메뉴 만들기 실패", e);
-            Toast.Show("메뉴를 열지 못함: " + e.Message);
+            Toast.Show("메뉴를 열지 못함");
         }
     }
 
@@ -276,7 +276,7 @@ public static class TrackMenu
                 var name = await Prompt.Ask(ctx.At.XamlRoot, "재생목록 이름 바꾸기", ctx.Card?.Title ?? "새 이름", "바꾸기", ctx.Card?.Title);
                 if (string.IsNullOrWhiteSpace(name)) return;
                 var ok = await InnerTube.Instance.RenamePlaylist(pl, name.Trim());
-                Toast.Show(ok ? $"'{name.Trim()}'(으)로 변경됨" : "실패");
+                Toast.Show(ok ? $"'{name.Trim()}'(으)로 변경됨" : "이름을 바꾸지 못함");
                 return;
             }
             Log.Warn($"메뉴 동작 모름: {text} {endpoint[..Math.Min(200, endpoint.Length)]}");
@@ -285,7 +285,7 @@ public static class TrackMenu
         catch (Exception e)
         {
             Log.Error($"메뉴 동작 실패: {text}", e);
-            Toast.Show("실패: " + e.Message);
+            Toast.Show(Notice.Say($"'{text}' 실패", e));
         }
     }
 
@@ -414,7 +414,7 @@ public static class TrackMenu
             case "playlistEditEndpoint":
             {
                 var ok = await api.EditPlaylist(node);
-                Toast.Show(ok ? Done(text) : "실패");
+                Toast.Show(ok ? Done(text) : "재생목록을 수정하지 못함");
                 if (ok && node.P("playlistId").Str() is { } epl)
                     PlaylistEdited?.Invoke(epl, node.P("actions", 0, "removedVideoId").Str());
                 return true;
@@ -423,7 +423,7 @@ public static class TrackMenu
             {
                 if (node.P("playlistId").Str() is not { } dpl) return false;
                 var ok = await api.DeletePlaylist(dpl);
-                Toast.Show(ok ? "재생목록 삭제됨" : "실패");
+                Toast.Show(ok ? "재생목록 삭제됨" : "재생목록을 삭제하지 못함");
                 if (ok) PlaylistDeleted?.Invoke(dpl);
                 return true;
             }
@@ -579,26 +579,49 @@ public static class TrackMenu
     // ───────────────────────── 다운로드 · 오프라인 ─────────────────────────
 
     /// <summary>음악 폴더\OneMusic 에 m4a 로 (여러 곡이면 차례로)</summary>
-    public static async void DownloadAll(IEnumerable<Track> tracks)
-    {
-        var list = tracks.ToList();
-        var ok = 0;
-        Toast.Show(list.Count == 1 ? $"'{list[0].Title}' 다운로드 중…" : $"{list.Count}곡 다운로드 중…");
-        foreach (var t in list)
-        {
-            try { await Offline.Download(t); ok++; }
-            catch (Exception e) { Log.Error($"다운로드 실패: {t.Title}", e); }
-        }
-        Toast.Show(ok == list.Count ? $"다운로드 완료 — {Offline.DownloadDir}" : $"{ok}/{list.Count}곡 다운로드 (나머지 실패)");
-    }
+    public static void DownloadAll(IEnumerable<Track> tracks) => SaveEach(tracks, "다운로드", $"다운로드 완료 — {Offline.DownloadDir}",
+        async t => { await Offline.Download(t); return true; });
 
-    public static async void SaveOffline(IEnumerable<Track> tracks)
+    public static void SaveOffline(IEnumerable<Track> tracks) => SaveEach(tracks, "오프라인 저장", "오프라인 저장 완료", Offline.Instance.Save);
+
+    private static readonly SemaphoreSlim SaveTurn = new(1);
+
+    /// <summary>
+    /// 한 곡씩 저장하며 '12/100곡' 과 [취소] 를 보여 준다. 여러 번 누르면 차례를 기다린다.
+    /// 취소하면 받던 곡은 뒤에서 마저 끝내고(반쯤 받은 파일이 남지 않게) 다음 곡부터 받지 않는다
+    /// </summary>
+    private static async void SaveEach(IEnumerable<Track> tracks, string what, string done, Func<Track, Task<bool>> save)
     {
         var list = tracks.ToList();
-        Toast.Show(list.Count == 1 ? $"'{list[0].Title}' 오프라인 저장 중…" : $"{list.Count}곡 오프라인 저장 중…");
-        var ok = 0;
-        foreach (var t in list) if (await Offline.Instance.Save(t)) ok++;
-        Toast.Show(ok == list.Count ? "오프라인 저장 완료" : $"{ok}/{list.Count}곡 저장 (나머지 실패)");
+        if (list.Count == 0) return;
+        var many = list.Count > 1;
+        if (SaveTurn.CurrentCount == 0) Toast.Show($"앞선 저장이 끝나면 {what} 시작");
+        else if (!many) Toast.Show($"'{list[0].Title}' {what} 중…");
+        await SaveTurn.WaitAsync();
+        int ok = 0, tried = 0;
+        var stop = new TaskCompletionSource();
+        try
+        {
+            foreach (var t in list)
+            {
+                if (many) Toast.Progress($"{what} {tried + 1}/{list.Count}곡", () => stop.TrySetResult(), first: tried == 0);
+                var one = One(t);
+                await Task.WhenAny(one, stop.Task);
+                if (stop.Task.IsCompleted) break;
+                tried++;
+                if (await one) ok++;
+            }
+        }
+        finally { SaveTurn.Release(); }
+        Toast.Show(stop.Task.IsCompleted ? $"{what} 취소됨 · {ok}/{list.Count}곡 완료"
+            : ok == list.Count ? done
+            : many ? $"{what} {ok}/{list.Count}곡 완료 · {tried - ok}곡 실패" : $"{what} 실패");
+
+        async Task<bool> One(Track t)
+        {
+            try { return await save(t); }
+            catch (Exception e) { Log.Error($"{what} 실패: {t.Title}", e); return false; }
+        }
     }
 }
 

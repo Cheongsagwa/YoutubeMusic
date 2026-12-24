@@ -382,6 +382,23 @@ public sealed class InnerTube
             int Size(string name) => (int)((source.P(name) ?? im.P(name))?.GetValue<double>() ?? 0);
             return new CommentImage(url, Size("width"), Size("height"));
         }
+        // 시간(1:37)은 화면이 직접 찾아 곡의 위치로 보내고, @이름 · #태그 는 글자로 둔다
+        static List<CommentLink> LinksOf(JsonNode? content)
+        {
+            var links = new List<CommentLink>();
+            if (content.P("content").Str() is not { } text || content.P("commandRuns") is not JsonArray runs) return links;
+            foreach (var run in runs)
+            {
+                int start = (int)(run.P("startIndex")?.GetValue<double>() ?? 0), length = (int)(run.P("length")?.GetValue<double>() ?? 0);
+                if (start < 0 || length <= 0 || start + length > text.Length) continue;
+                var shown = text.Substring(start, length).Trim();
+                if (shown.Length == 0 || shown[0] is '@' or '#' || shown.All(c => char.IsDigit(c) || c == ':')) continue;
+                var command = run.P("onTap", "innertubeCommand");
+                if (CommentLink.Resolve(command.P("urlEndpoint", "url").Str() ?? command.P("commandMetadata", "webCommandMetadata", "url").Str()) is { } url)
+                    links.Add(new CommentLink(start, length, url));
+            }
+            return links;
+        }
         Comment? FromView(JsonNode vm, string? repliesToken)
         {
             // 요즘은 commentViewModel 안에 commentViewModel 이 한 번 더 감싸져 온다
@@ -411,6 +428,8 @@ public sealed class InnerTube
                 UndislikeAction = Action(surface, "undislikeCommand"),
                 ReplyParams = surface.P("replyCommand").FindFirst("createReplyParams").Str(),
                 Image = Attached(vm.P("commentSurfaceKey").Str()),
+                Links = LinksOf(p.P("properties", "content")),
+                Heart = state.P("heartState").Str() == "TOOLBAR_HEART_STATE_HEARTED" ? p.P("toolbar", "heartActiveTooltip").Str() ?? "작성자의 하트" : null,
             };
         }
 

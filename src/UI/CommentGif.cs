@@ -18,16 +18,18 @@ internal sealed class CommentGif : Grid
     private CancellationTokenSource? _run;
     private bool _near, _failed;
 
-    public CommentGif(CommentImage image)
+    /// <param name="large">눌러서 크게 볼 때 — 창 안에서 원본의 두 배까지</param>
+    public CommentGif(CommentImage image, Size? large = null)
     {
         _url = image.Url;
         double w = image.Width > 0 ? image.Width : MaxW, h = image.Height > 0 ? image.Height : MaxH;
-        var fit = Math.Min(1, Math.Min(MaxW / w, MaxH / h));
+        var room = large ?? new Size(MaxW, MaxH);
+        var fit = Math.Min(large == null ? 1 : 2, Math.Min(room.Width / w, room.Height / h));
         Width = Math.Max(24, Math.Round(w * fit));
         Height = Math.Max(24, Math.Round(h * fit));
-        CornerRadius = new CornerRadius(12);
+        CornerRadius = new CornerRadius(large == null ? 12 : 20);
         HorizontalAlignment = HorizontalAlignment.Left;
-        Margin = new Thickness(0, 4, 0, 4);
+        if (large == null) Margin = new Thickness(0, 4, 0, 4);
         Background = Theme.B(Theme.Chip);
         Children.Add(_image);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, "댓글 GIF");
@@ -37,6 +39,16 @@ internal sealed class CommentGif : Grid
             Sync();
         };
         Loaded += (_, _) => Sync();
+        if (large == null)
+        {
+            ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
+            Tapped += (_, e) =>
+            {
+                e.Handled = true;
+                if (_failed || XamlRoot is not { } root) return;
+                OneDialog.Peek(new CommentGif(image, new Size(Math.Max(200, root.Size.Width - 160), Math.Max(200, root.Size.Height - 160))));
+            };
+        }
         Unloaded += (_, _) => Stop();
     }
 

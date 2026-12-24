@@ -5,7 +5,7 @@ namespace OneMusic.UI;
 
 /// <summary>
 /// 재생 화면 '댓글' 탭 (pear 스크린샷 · YouTube 댓글과 같게):
-///  머리 '댓글 810개' + 정렬(인기 댓글 · 최신순) / 내 사진 + '댓글 추가...' 입력 (Enter 로 올리기) /
+///  머리 '댓글 810개' + 정렬(인기 댓글 · 최신순) / 내 사진 + '댓글 추가...' 입력 ([등록] 또는 Ctrl+Enter) /
 ///  40px 동그란 사진 · @이름 · 언제 · 내용 · GIF · 좋아요 수 · 싫어요 · 답글 · 번역 / '답글 N개 ⌄' 를 누르면 답글이 펼쳐진다(왼쪽 이음선).
 ///  끝까지 내리면 다음 묶음을 이어 받는다
 /// </summary>
@@ -16,11 +16,13 @@ public sealed class CommentsView : Grid
     private readonly TextBlock _header = Theme.Text("댓글", 22, FontWeights.ExtraBold, Theme.OnSurface);
     private readonly IconButton _sort = new(36);
     private readonly Grid _compose = new() { Margin = new Thickness(4, 4, 8, 4), Visibility = Visibility.Collapsed, ColumnSpacing = 12 };
-    private readonly TextBox _input = new() { FontFamily = Theme.Font, FontSize = 14, BorderThickness = new Thickness(0, 0, 0, 1), Background = new SolidColorBrush(Colors.Transparent), AcceptsReturn = false };
+    private readonly TextBox _input = new() { FontFamily = Theme.Font, FontSize = 14, BorderThickness = new Thickness(0, 0, 0, 1), Background = new SolidColorBrush(Colors.Transparent), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 132 };
     private readonly Border _myAvatar = new() { Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Center };
     private string? _for, _next, _createParams;
     private List<(string Title, string Token, bool Selected)> _sorts = new();
     private bool _loading;
+    private FrameworkElement? _moreFailed;
+    private StackPanel _composeActions = null!;
     private int _gen;
 
     public CommentsView()
@@ -48,14 +50,26 @@ public sealed class CommentsView : Grid
         _input.Resources["TextControlBorderBrush"] = Theme.B(Theme.Divider);
         _input.Resources["TextControlBorderBrushPointerOver"] = Theme.B(Theme.Secondary);
         _input.Resources["TextControlBorderBrushFocused"] = Theme.B(Colors.White);
-        _input.KeyDown += async (_, e) =>
+        var write = new StackPanel();
+        write.Children.Add(_input);
+        // 버튼 줄은 쓰기 시작할 때만 — 평소엔 입력칸 한 줄
+        _composeActions = Actions(_input, () => _ = Send(), () =>
         {
-            if (e.Key != Windows.System.VirtualKey.Enter) return;
-            e.Handled = true;
-            await Send();
-        };
-        SetColumn(_input, 1);
-        _compose.Children.Add(_input);
+            _input.Text = "";
+            _composeActions.Visibility = Visibility.Collapsed;
+        });
+        _composeActions.Visibility = Visibility.Collapsed;
+        void Writing()
+        {
+            if (_composeActions.Visibility == Visibility.Visible) return;
+            _composeActions.Visibility = Visibility.Visible;
+            Anim.Appear(_composeActions, 0, 6);
+        }
+        _input.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => Writing()), true);
+        _input.TextChanged += (_, _) => { if (_input.Text.Length > 0) Writing(); };
+        write.Children.Add(_composeActions);
+        SetColumn(write, 1);
+        _compose.Children.Add(write);
         SetRow(_compose, 1);
         Children.Add(_compose);
 
@@ -70,6 +84,34 @@ public sealed class CommentsView : Grid
         };
     }
 
+    /// <summary>[취소] [등록] — Enter 는 줄바꿈, Ctrl+Enter 로도 올린다 (한 번 눌러 바로 올라가지 않게). Esc 는 취소</summary>
+    private static StackPanel Actions(TextBox input, Action send, Action cancel)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        bool Ready() => input.IsEnabled && input.Text.Trim().Length > 0;
+        var ok = OneDialog.Button("등록", true, () => { if (Ready()) send(); }, 34);
+        Tip.Set(ok, "Ctrl+Enter");
+        void Sync()
+        {
+            ok.Opacity = Ready() ? 1 : 0.4;
+            ok.IsHitTestVisible = Ready();
+        }
+        input.TextChanged += (_, _) => Sync();
+        input.IsEnabledChanged += (_, _) => Sync();
+        Sync();
+        input.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; cancel(); return; }
+            if (e.Key != Windows.System.VirtualKey.Enter || !Microsoft.UI.Input.InputKeyboardSource
+                    .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+            e.Handled = true;
+            if (Ready()) send();
+        };
+        row.Children.Add(OneDialog.Button("취소", false, cancel, 34));
+        row.Children.Add(ok);
+        return row;
+    }
+
     /// <summary>탭을 열었을 때 · 곡이 바뀌었을 때 (같은 곡이면 그대로)</summary>
     public void Load(string? videoId)
     {
@@ -78,6 +120,7 @@ public sealed class CommentsView : Grid
         // 댓글 쓰기 주소(createParams)는 곡마다 다르다 — 새 곡 것이 올 때까지 입력칸을 닫아 이전 곡에 올라가지 않게
         _createParams = null;
         _compose.Visibility = Visibility.Collapsed;
+        _composeActions.Visibility = Visibility.Collapsed;
         _input.Text = "";
         Reload(null);
     }
@@ -87,9 +130,10 @@ public sealed class CommentsView : Grid
         if (_for is not { } videoId) return;
         var gen = ++_gen;
         _next = null;
+        _moreFailed = null;
         _list.Children.Clear();
-        var status = Theme.Text("불러오는 중…", 14, FontWeights.SemiBold, Theme.Secondary);
-        _list.Children.Add(status);
+        var status = Theme.Text("", 14, FontWeights.SemiBold, Theme.Secondary);
+        _list.Children.Add(Skeleton.Comments(6));
         try
         {
             var page = await InnerTube.Instance.Comments(videoId, token);
@@ -124,7 +168,9 @@ public sealed class CommentsView : Grid
         catch (Exception e)
         {
             Log.Warn($"댓글 실패: {e.Message}");
-            if (gen == _gen) { status.Text = "댓글을 불러오지 못함"; _for = token == null ? null : _for; }
+            if (gen != _gen) return;
+            _list.Children.Clear();
+            _list.Children.Add(Notice.Retry(Notice.Say("댓글을 불러오지 못함", e), () => Reload(token)));
         }
     }
 
@@ -143,7 +189,7 @@ public sealed class CommentsView : Grid
 
     private async Task Send()
     {
-        var text = _input.Text.Trim();
+        var text = _input.Text.ReplaceLineEndings("\n").Trim();
         if (text.Length == 0 || _createParams == null) return;
         if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
         var forVideo = _for;
@@ -156,6 +202,7 @@ public sealed class CommentsView : Grid
             else if (ok)
             {
                 _input.Text = "";
+                _composeActions.Visibility = Visibility.Collapsed;
                 var mine = Row(new Comment("나", _myAvatarUrl, text, "방금 전", "", ""), reply: false);
                 _list.Children.Insert(0, mine);
                 Anim.Appear(mine);
@@ -173,16 +220,30 @@ public sealed class CommentsView : Grid
 
     private async void More()
     {
-        if (_next == null || _loading || _for == null) return;
+        if (_next == null || _loading || _for == null || _moreFailed != null) return;
         _loading = true;
         var gen = _gen;
+        var wait = Skeleton.Comments(2);
+        _list.Children.Add(wait);
         try
         {
             var page = await InnerTube.Instance.Comments(_for, _next);
+            _list.Children.Remove(wait);
             if (gen == _gen) Add(page, _list);
         }
-        catch (Exception e) { Log.Warn($"댓글 이어 받기 실패: {e.Message}"); _next = null; }
-        finally { _loading = false; }
+        catch (Exception e)
+        {
+            Log.Warn($"댓글 이어 받기 실패: {e.Message}");
+            if (gen != _gen) return;
+            // 끝까지 내린 채로 계속 다시 부르지 않게, 누를 때만 이어 받는다
+            _list.Children.Add(_moreFailed = Notice.Retry(Notice.Say("댓글을 더 불러오지 못함", e), () =>
+            {
+                _list.Children.Remove(_moreFailed);
+                _moreFailed = null;
+                More();
+            }));
+        }
+        finally { _list.Children.Remove(wait); _loading = false; }
     }
 
     private void Add(CommentPage page, Panel into)
@@ -203,6 +264,31 @@ public sealed class CommentsView : Grid
     /// <summary>댓글 속 시간 (1:37 · 01:02:15) — 시:분:초 또는 분:초</summary>
     private static readonly System.Text.RegularExpressions.Regex TimeRx = new(@"(?<![\d:])(?:(\d{1,2}):)?(\d{1,2}):([0-5]\d)(?![\d:])");
 
+    private static readonly System.Text.RegularExpressions.Regex UrlRx = new(@"https?://[^\s<>""]+");
+    private static readonly Color LinkColor = Color.FromArgb(255, 138, 180, 248);
+
+    /// <summary>본문에서 누를 수 있는 곳 — 링크(Url)와 시간(Seconds). 겹치면 링크가 먼저다</summary>
+    internal static List<(int Start, int Length, string? Url, int Seconds)> Parts(string text, List<CommentLink>? links)
+    {
+        var parts = new List<(int Start, int Length, string? Url, int Seconds)>();
+        void Add(int start, int length, string? url, int seconds)
+        {
+            if (start + length <= text.Length && !parts.Any(p => start < p.Start + p.Length && p.Start < start + length)) parts.Add((start, length, url, seconds));
+        }
+        foreach (var l in links ?? []) Add(l.Start, l.Length, l.Url, 0);
+        foreach (System.Text.RegularExpressions.Match m in UrlRx.Matches(text))
+        {
+            var url = m.Value.TrimEnd('.', ',', ')', '!', '?', '…');
+            if (CommentLink.Resolve(url) is { } real) Add(m.Index, url.Length, real, 0);
+        }
+        foreach (System.Text.RegularExpressions.Match m in TimeRx.Matches(text))
+        {
+            var h = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 0;
+            Add(m.Index, m.Length, null, h * 3600 + int.Parse(m.Groups[2].Value) * 60 + int.Parse(m.Groups[3].Value));
+        }
+        return parts.OrderBy(p => p.Start).ToList();
+    }
+
     private const double LineH = 21;
     private const int CollapsedLines = 5;
 
@@ -210,11 +296,11 @@ public sealed class CommentsView : Grid
     /// 댓글 본문 — 시간(1:37 · 1:02:15)은 흰 바탕 검은 글씨 알약으로, 누르면 곡의 그 위치로 간다 (YT 댓글 타임스탬프).
     /// 5줄을 넘으면 접어 두고 '자세히 보기' 알약으로 펼친다 (높이가 부드럽게 늘어남), 펼치면 '간략히' 로 다시 접는다
     /// </summary>
-    private static FrameworkElement CommentText(string text, bool open = false)
+    private static FrameworkElement CommentText(string text, bool open = false, List<CommentLink>? links = null)
     {
         FrameworkElement body;
-        var matches = TimeRx.Matches(text);
-        if (matches.Count == 0)
+        var parts = Parts(text, links);
+        if (parts.Count == 0)
         {
             body = new TextBlock
             {
@@ -236,19 +322,30 @@ public sealed class CommentsView : Grid
                 FontSize = 15,
                 Foreground = Theme.B(Theme.OnSurface),
                 TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = false, // 글자 선택이 알약 클릭을 가로채지 않게
+                IsTextSelectionEnabled = parts.All(p => p.Url != null), // 글자 선택이 알약 클릭을 가로채지 않게
                 LineHeight = LineH,
                 LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             };
             var para = new Paragraph();
             var at = 0;
-            foreach (System.Text.RegularExpressions.Match m in matches)
+            foreach (var (start, length, url, seconds) in parts)
             {
-                if (m.Index > at) para.Inlines.Add(new Run { Text = text[at..m.Index] });
-                var h = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 0;
-                var seconds = h * 3600 + int.Parse(m.Groups[2].Value) * 60 + int.Parse(m.Groups[3].Value);
-                para.Inlines.Add(new InlineUIContainer { Child = TimePill(m.Value, seconds) });
-                at = m.Index + m.Length;
+                if (start > at) para.Inlines.Add(new Run { Text = text[at..start] });
+                var shown = text.Substring(start, length);
+                if (url != null)
+                {
+                    var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None, Foreground = Theme.B(LinkColor) };
+                    link.Inlines.Add(new Run { Text = shown });
+                    link.Click += async (_, _) =>
+                    {
+                        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(url)); }
+                        catch (Exception e) { Log.Warn($"링크 열기 실패: {e.Message}"); }
+                    };
+                    ToolTipService.SetToolTip(link, url);
+                    para.Inlines.Add(link);
+                }
+                else para.Inlines.Add(new InlineUIContainer { Child = TimePill(shown, seconds) });
+                at = start + length;
             }
             if (at < text.Length) para.Inlines.Add(new Run { Text = text[at..] });
             rich.Blocks.Add(para);
@@ -378,12 +475,12 @@ public sealed class CommentsView : Grid
         var words = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
         if (c.Text.Trim().Length > 0)
         {
-            words.Content = CommentText(c.Text);
+            words.Content = CommentText(c.Text, links: c.Links);
             body.Children.Add(words);
         }
         if (c.Image is { } image) body.Children.Add(new CommentGif(image));
         var tools = Toolbar(c, reply, out var replyClicked);
-        if (LyricsTranslation.CanTranslate(c.Text)) tools.Children.Add(TranslateButton(c.Text, words));
+        if (LyricsTranslation.CanTranslate(c.Text)) tools.Children.Add(TranslateButton(c, words));
         body.Children.Add(tools);
 
         // 답글: 왼쪽 이음선 + 들여 쓴 목록. 'N개 ⌄' 를 누르면 펼쳐지고, 내가 쓴 답글도 여기에
@@ -405,16 +502,22 @@ public sealed class CommentsView : Grid
             toggle.Children.Add(label);
             toggle.Children.Add(chevron);
             var loaded = false;
-            toggle.Tapped += async (_, _) =>
+            FrameworkElement? failed = null;
+            toggle.Tapped += (_, _) =>
             {
                 var open = thread.Visibility != Visibility.Visible;
                 thread.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                 if (open) Anim.Appear(thread, 0, 8);
                 var rot = (RotateTransform)chevron.RenderTransform;
                 Tween.Run(rot, Anim.Medium, Tween.Out, k => rot.Angle = open ? 180 * k : 180 * (1 - k));
-                if (!open || loaded || _for == null) return;
+                if (open) LoadReplies();
+            };
+            async void LoadReplies()
+            {
+                if (loaded || _for == null) return;
                 loaded = true;
-                var wait = Theme.Text("불러오는 중…", 13, FontWeights.SemiBold, Theme.Secondary);
+                if (failed != null) replies.Children.Remove(failed);
+                var wait = Skeleton.Comments(int.TryParse(r, out var n) ? Math.Clamp(n, 1, 3) : 3, reply: true);
                 replies.Children.Add(wait);
                 try
                 {
@@ -432,16 +535,17 @@ public sealed class CommentsView : Grid
                 catch (Exception e)
                 {
                     Log.Warn($"답글 실패: {e.Message}");
-                    wait.Text = "답글을 불러오지 못함";
+                    replies.Children.Remove(wait);
                     loaded = false;
+                    replies.Children.Add(failed = Notice.Retry("답글을 불러오지 못함", LoadReplies));
                 }
-            };
+            }
             Anim.Pressable(toggle, 0.96f);
             body.Children.Add(toggle);
         }
         body.Children.Add(thread);
 
-        // 답글 쓰기 칸 — '답글' 을 누르면 열린다. Enter 로 올리고, 올린 답글은 바로 이음선 안에
+        // 답글 쓰기 칸 — '답글' 을 누르면 열린다. 올린 답글은 바로 이음선 안에
         if (!reply && c.ReplyParams is { } replyParams)
         {
             var box = ReplyBox(async t =>
@@ -462,7 +566,7 @@ public sealed class CommentsView : Grid
                 box.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                 if (!open) return;
                 Anim.Appear(box, 0, 6);
-                (box.Children.OfType<TextBox>().FirstOrDefault())?.Focus(FocusState.Programmatic);
+                (box.Children.OfType<StackPanel>().FirstOrDefault()?.Children.OfType<TextBox>().FirstOrDefault())?.Focus(FocusState.Programmatic);
             };
             SetReply(body, replyClicked);
         }
@@ -508,7 +612,7 @@ public sealed class CommentsView : Grid
             catch (Exception e) { Log.Warn($"댓글 좋아요 실패: {e.Message}"); }
             state = prev;
             Draw();
-            Toast.Show("실패");
+            Toast.Show("반영하지 못함");
         }
         like.Click += () => Press(true);
         dislike.Click += () => Press(false);
@@ -517,6 +621,13 @@ public sealed class CommentsView : Grid
         bar.Children.Add(like);
         bar.Children.Add(count);
         bar.Children.Add(dislike);
+        if (c.Heart is { } heart)
+        {
+            var mark = new Grid { Width = 32, Height = 32, Background = new SolidColorBrush(Colors.Transparent) };
+            mark.Children.Add(Theme.Icon(HeartPath, 16, Color.FromArgb(255, 255, 78, 92)));
+            Tip.Set(mark, heart);
+            bar.Children.Add(mark);
+        }
         if (!reply && c.ReplyParams != null)
         {
             var r = TextButton("답글", out _);
@@ -539,11 +650,13 @@ public sealed class CommentsView : Grid
         return b;
     }
 
+    private const string HeartPath = "M12 20.6C5.6 15.6 3 12.4 3 8.8A4.8 4.8 0 0 1 12 6.6A4.8 4.8 0 0 1 21 8.8C21 12.4 18.4 15.6 12 20.6Z";
     private static bool _translateConsent;
 
     /// <summary>외국어 댓글의 '번역' ↔ '원문 보기'. 번역은 한 번만 받고, 펼쳐 둔 긴 댓글은 펼친 채로 바꾼다</summary>
-    private static Border TranslateButton(string original, ContentControl words)
+    private static Border TranslateButton(Comment c, ContentControl words)
     {
+        var original = c.Text;
         var button = TextButton("번역", out var label);
         string? korean = null;
         bool translated = false, busy = false;
@@ -568,7 +681,7 @@ public sealed class CommentsView : Grid
                 }
                 translated = !translated;
                 var open = (words.Content as FrameworkElement)?.Tag is Func<bool> expanded && expanded();
-                var next = CommentText(translated ? korean : original, open);
+                var next = translated ? CommentText(korean, open) : CommentText(original, open, c.Links);
                 words.Content = next;
                 Anim.Appear(next, 0, 4);
             }
@@ -597,22 +710,19 @@ public sealed class CommentsView : Grid
             }
     }
 
-    /// <summary>답글 입력 칸 (밑줄) — Enter 로 올린다. 올리면 비우고 닫힌다</summary>
+    /// <summary>답글 입력 칸 (밑줄) — [등록] 이나 Ctrl+Enter 로 올린다. 올리면 비우고 닫힌다</summary>
     private Grid ReplyBox(Func<string, Task<bool>> send)
     {
         var g = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 4) };
-        var input = new TextBox { FontFamily = Theme.Font, FontSize = 14, BorderThickness = new Thickness(0, 0, 0, 1), Background = new SolidColorBrush(Colors.Transparent), PlaceholderText = "답글 추가..." };
+        var input = new TextBox { FontFamily = Theme.Font, FontSize = 14, BorderThickness = new Thickness(0, 0, 0, 1), Background = new SolidColorBrush(Colors.Transparent), PlaceholderText = "답글 추가...", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 132 };
         foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" })
             input.Resources[key] = new SolidColorBrush(Colors.Transparent);
         input.Resources["TextControlBorderBrush"] = Theme.B(Theme.Divider);
         input.Resources["TextControlBorderBrushPointerOver"] = Theme.B(Theme.Secondary);
         input.Resources["TextControlBorderBrushFocused"] = Theme.B(Colors.White);
-        input.KeyDown += async (_, e) =>
+        async void Submit()
         {
-            if (e.Key == Windows.System.VirtualKey.Escape) { g.Visibility = Visibility.Collapsed; e.Handled = true; return; }
-            if (e.Key != Windows.System.VirtualKey.Enter) return;
-            e.Handled = true;
-            var t = input.Text.Trim();
+            var t = input.Text.ReplaceLineEndings("\n").Trim();
             if (t.Length == 0) return;
             input.IsEnabled = false;
             try
@@ -630,8 +740,11 @@ public sealed class CommentsView : Grid
                 Toast.Show("답글을 등록하지 못함");
             }
             finally { input.IsEnabled = true; }
-        };
-        g.Children.Add(input);
+        }
+        var write = new StackPanel();
+        write.Children.Add(input);
+        write.Children.Add(Actions(input, Submit, () => { input.Text = ""; g.Visibility = Visibility.Collapsed; }));
+        g.Children.Add(write);
         return g;
     }
 }

@@ -221,6 +221,26 @@ public sealed record Comment(string Author, string? Avatar, string Text, string 
     public string? ReplyParams { get; init; }
     /// <summary>붙인 GIF · 그림 (글 없이 이것만 있는 댓글도 있다)</summary>
     public CommentImage? Image { get; init; }
+    /// <summary>본문 속 링크 (보이는 글자는 줄여져 있을 수 있어 진짜 주소를 따로 든다)</summary>
+    public List<CommentLink> Links { get; init; } = new();
+    /// <summary>채널 주인이 하트를 준 댓글이면 그 설명</summary>
+    public string? Heart { get; init; }
+}
+
+public sealed record CommentLink(int Start, int Length, string Url)
+{
+    /// <summary>YouTube 의 경유 주소(/redirect?q=…)를 풀고, 웹 주소가 아니면 null</summary>
+    internal static string? Resolve(string? url)
+    {
+        if (string.IsNullOrEmpty(url)) return null;
+        if (url[0] == '/') url = "https://www.youtube.com" + url;
+        if (!Web(url, out var uri)) return null;
+        if (uri.AbsolutePath != "/redirect" || uri.Host is not ("www.youtube.com" or "youtube.com")) return uri.AbsoluteUri;
+        var target = uri.Query.TrimStart('?').Split('&').FirstOrDefault(x => x.StartsWith("q=", StringComparison.Ordinal));
+        return target != null && Web(System.Net.WebUtility.UrlDecode(target[2..]), out var real) ? real.AbsoluteUri : null;
+    }
+
+    private static bool Web(string url, out Uri uri) => Uri.TryCreate(url, UriKind.Absolute, out uri!) && uri.Scheme is "https" or "http";
 }
 
 public sealed record CommentImage(string Url, int Width, int Height);

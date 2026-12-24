@@ -89,7 +89,7 @@ public static class UpdateDialog
         finally { _installing = false; }
     }
 
-    /// <summary>앱 정보의 버전 줄 오른쪽 칸 — [업데이트 확인] → 확인 중… → 최신 버전 / 확인 실패 / 신규 업데이트 x.y.z [업데이트]</summary>
+    /// <summary>앱 정보의 버전 줄 오른쪽 칸 — [업데이트 확인] → 도는 고리 → 최신 버전 / 확인 실패 / 신규 업데이트 x.y.z [업데이트]</summary>
     public static FrameworkElement AboutSlot()
     {
         var slot = new Border { VerticalAlignment = VerticalAlignment.Center };
@@ -106,7 +106,7 @@ public static class UpdateDialog
         }
         async void Check()
         {
-            slot.Child = Status("확인 중…");
+            slot.Child = new ProgressRing { Width = 20, Height = 20, MinWidth = 20, MinHeight = 20, Margin = new Thickness(0, 7, 12, 7), IsActive = true, Foreground = Theme.B(Colors.White) };
             try
             {
                 if (await Updater.CheckNow() is { } r) Ready(r);

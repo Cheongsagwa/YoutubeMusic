@@ -707,18 +707,7 @@ public static class Skeleton
         };
         for (var i = 0; i < rows; i++)
         {
-            var row = new Grid { Height = 68, Padding = new Thickness(8, 0, 8, 0) };
-            var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
-            inner.Children.Add(Box(44, 44, Theme.RadiusThumb));
-            var t = new StackPanel { Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
-            t.Children.Add(Box(140 + i * 37 % 140, 14, 6));
-            t.Children.Add(Box(90 + i * 23 % 110, 12, 5));
-            inner.Children.Add(t);
-            row.Children.Add(inner);
-            var len = Box(32, 12, 5); len.HorizontalAlignment = HorizontalAlignment.Right; len.VerticalAlignment = VerticalAlignment.Center;
-            row.Children.Add(len);
-            if (i < rows - 1) row.Children.Add(new Border { Height = 1, Background = Theme.B(Theme.Divider), VerticalAlignment = VerticalAlignment.Bottom });
-            list.Children.Add(row);
+            list.Children.Add(Row(i, i < rows - 1));
         }
         Grid.SetColumn(panel, 1);
         root.Children.Add(panel);
@@ -726,9 +715,106 @@ public static class Skeleton
         return root;
     }
 
+    /// <summary>곡 한 줄 자리 (TrackRow 와 같은 치수)</summary>
+    private static Grid Row(int i, bool divider, double thumbW = 44, double thumbH = 44, double height = 68, double textScale = 1, bool time = true)
+    {
+        var row = new Grid { Height = height, Padding = new Thickness(8, 0, 8, 0) };
+        var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
+        inner.Children.Add(Box(thumbW, thumbH, Theme.RadiusThumb));
+        var t = new StackPanel { Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        t.Children.Add(Box((140 + i * 37 % 140) * textScale, 14, 6));
+        t.Children.Add(Box((90 + i * 23 % 110) * textScale, 12, 5));
+        inner.Children.Add(t);
+        row.Children.Add(inner);
+        if (time)
+        {
+            var len = Box(32, 12, 5); len.HorizontalAlignment = HorizontalAlignment.Right; len.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(len);
+        }
+        if (divider) row.Children.Add(new Border { Height = 1, Background = Theme.B(Theme.Divider), VerticalAlignment = VerticalAlignment.Bottom });
+        return row;
+    }
+
+    /// <summary>곡 목록 (다음 트랙 · 검색 결과 · 이어 받는 목록)</summary>
+    public static FrameworkElement Tracks(int rows)
+    {
+        var root = new StackPanel { IsHitTestVisible = false, Spacing = 2 };
+        for (var i = 0; i < rows; i++) root.Children.Add(Row(i, i < rows - 1));
+        Pulse(root);
+        return root;
+    }
+
+    /// <summary>동영상 연결 창의 검색 결과 (16:9 그림)</summary>
+    public static FrameworkElement Videos(int rows)
+    {
+        var root = new StackPanel { IsHitTestVisible = false, Spacing = 2 };
+        for (var i = 0; i < rows; i++) root.Children.Add(Row(i, false, 96, 54, 70, time: false));
+        Pulse(root);
+        return root;
+    }
+
+    /// <summary>관련 항목 — 제목 + 곡 4줄 × 2칸</summary>
+    public static FrameworkElement Related(int shelves = 2)
+    {
+        var root = new StackPanel { IsHitTestVisible = false };
+        for (var s = 0; s < shelves; s++)
+        {
+            var title = Box(150 - s * 30, 22, 8);
+            title.Margin = new Thickness(4, 20, 0, 12);
+            root.Children.Add(title);
+            var cols = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            for (var c = 0; c < 2; c++)
+            {
+                var col = new StackPanel { Width = 204, Spacing = 16 };
+                for (var i = 0; i < 4; i++)
+                {
+                    var row = Row(c * 4 + i, false, 48, 48, 48, 0.5, time: false);
+                    row.Padding = new Thickness(4, 0, 0, 0);
+                    col.Children.Add(row);
+                }
+                cols.Children.Add(col);
+            }
+            root.Children.Add(new Border { Child = cols });
+        }
+        Pulse(root);
+        return root;
+    }
+
+    /// <summary>댓글 (동그란 사진 + 이름 + 본문 두 줄). reply 는 답글 크기</summary>
+    public static FrameworkElement Comments(int rows, bool reply = false)
+    {
+        double size = reply ? 28 : 40;
+        var root = new StackPanel { IsHitTestVisible = false, Spacing = reply ? 18 : 32 };
+        for (var i = 0; i < rows; i++)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            var face = Box(size, size, size / 2);
+            face.VerticalAlignment = VerticalAlignment.Top;
+            row.Children.Add(face);
+            var text = new StackPanel { Spacing = 9, Margin = new Thickness(0, 3, 0, 0) };
+            text.Children.Add(Box(100 + i * 31 % 60, 12, 5));
+            text.Children.Add(Box(230 + i * 47 % 60, 14, 6));
+            if (!reply) text.Children.Add(Box(120 + i * 53 % 100, 14, 6));
+            row.Children.Add(text);
+            root.Children.Add(row);
+        }
+        Pulse(root);
+        return root;
+    }
+
+    /// <summary>가사 줄</summary>
+    public static FrameworkElement Lyrics(double left)
+    {
+        var root = new StackPanel { IsHitTestVisible = false, Spacing = 32, Margin = new Thickness(left, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        foreach (var w in new[] { 210.0, 290, 170, 250, 310, 190, 260 }) root.Children.Add(Box(w, 20, 8));
+        Pulse(root);
+        return root;
+    }
+
     /// <summary>숨 쉬듯 1 ↔ 0.45 (1.1초) — GPU 쪽 투명도라 가볍다</summary>
     private static void Pulse(UIElement el)
     {
+        if (!Anim.Enabled) return;
         var v = Anim.V(el);
         var a = v.Compositor.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0f, 1f);
