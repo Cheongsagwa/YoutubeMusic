@@ -236,7 +236,7 @@ public sealed class OneMenu
         y = Math.Clamp(y, 40, Math.Max(40, win.Height - h - 8));
         // 바깥을 누르면 닫히는 투명 판
         _dismiss = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
-        _dismiss.PointerPressed += (_, e) => { e.Handled = true; Close(); };
+        _dismiss.PointerPressed += (_, e) => { if (Anim.SideButton(e)) return; e.Handled = true; Close(); };
         _dismiss.RightTapped += (_, e) => e.Handled = true;
         _box.HorizontalAlignment = HorizontalAlignment.Left;
         _box.VerticalAlignment = VerticalAlignment.Top;

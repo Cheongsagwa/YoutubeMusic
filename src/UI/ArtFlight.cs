@@ -33,7 +33,7 @@ internal sealed class ArtFlight
     internal ArtFlight() => _title = new((Canvas)_sprite.Layer);
     internal FrameworkElement Layer => _sprite.Layer;
     private DetailView? _page;
-    private Action? _restore;
+    private Action? _restore, _source; // _source: 떠나온 카드 (흐려지는 화면에 그림이 두 장 보이지 않게)
     private long _landsAt;
     private int _gen;
     private double _titleTop;
@@ -107,6 +107,24 @@ internal sealed class ArtFlight
         }
         _sprite.Fly(image, own, from.At, _sprite.PoseOf(box, box.CornerRadius.TopLeft), OpenMs, (from.Light, 1));
         _landsAt = Anim.Now + OpenMs;
+        LiftOff(from);
+    }
+
+    /// <summary>카드 그림이 날아올랐으니 떠나는 화면이 다 흐려질 때까지 카드 자리는 비워 둔다</summary>
+    private async void LiftOff(Start from)
+    {
+        _source = Hide(from.Cover);
+        if (from.Title != null && from.Name != null) _source += Hide(from.Name);
+        var gen = _gen;
+        await Task.Delay(MainWindow.LeaveMs + 60);
+        if (gen == _gen) PutBack();
+    }
+
+    private void PutBack()
+    {
+        var source = _source;
+        _source = null;
+        source?.Invoke();
     }
 
     /// <summary>앨범 화면 → 카드. 카드가 보이는 자리(view)에 없으면 하지 않는다</summary>
@@ -212,6 +230,7 @@ internal sealed class ArtFlight
     {
         _gen++;
         _page = null;
+        PutBack();
         var restore = _restore;
         _restore = null;
         restore?.Invoke();

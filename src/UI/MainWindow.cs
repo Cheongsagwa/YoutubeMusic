@@ -343,8 +343,7 @@ public sealed class MainWindow : Window
             var pt = e.GetCurrentPoint(Root).Properties;
             if (pt.IsXButton2Pressed) Forward();
             else if (!pt.IsXButton1Pressed) return;
-            else if (PlayerOpen) ClosePlayer();
-            else Back();
+            else GoBack();
             e.Handled = true;
         }), true);
     }
@@ -710,20 +709,72 @@ public sealed class MainWindow : Window
     {
         // 노래 크레딧은 화면이 아니라 대화상자다
         if (browseId.StartsWith("MPTC")) CreditsDialog.Show(browseId);
-        else OpenBrowse(browseId, @params, fromForward: false);
+        else
+        {
+            var (art, name) = (ArtFlight.Offered, ArtFlight.OfferedName); // 부른 쪽이 돌아가면 사라진다
+            Move(() => OpenNow(browseId, @params, fromForward: false, art: art, name: name));
+        }
     }
 
-    private void OpenBrowse(string browseId, string? @params, bool fromForward, double offset = 0)
+    // ── 화면 이동은 한 줄로 ──
+    // ⚠️ 마우스 이벤트 도중에 화면을 숨기고 UpdateLayout 을 부르지 않는다: 열고 바로 뒤로 가기를 아주 빠르게 반복하면
+    // UI 스레드의 일감이 더는 안 돌아 창이 멈췄다 (의심). 이벤트가 끝난 뒤, 앞 이동이 끝나고 나서 하나씩 한다
+    private readonly Queue<Action> _moves = new();
+    private bool _moving;
+
+    private void Move(Action step)
+    {
+        _moves.Enqueue(step);
+        if (!_moving) _moving = DispatcherQueue.TryEnqueue(NextMove);
+    }
+
+    private void NextMove()
+    {
+        try { if (_moves.TryDequeue(out var step)) step(); }
+        catch (Exception e) { Log.Error("화면 이동 실패", e); }
+        _moving = _moves.Count > 0 && DispatcherQueue.TryEnqueue(NextMove);
+    }
+
+    // ── 떠나는 화면은 새 화면이 나타나는 동안 흐려지고 나서 숨는다 ──
+    internal const int LeaveMs = 200;
+    private FrameworkElement? _leaving;
+    private int _leaveGen;
+
+    private async void Leave(FrameworkElement page)
+    {
+        EndLeave();
+        if (!Anim.Enabled) { page.Visibility = Visibility.Collapsed; return; }
+        _leaving = page;
+        var gen = _leaveGen;
+        page.IsHitTestVisible = false;
+        Anim.PopupFade(Anim.V(page), 0, LeaveMs);
+        await Task.Delay(LeaveMs);
+        if (gen == _leaveGen) EndLeave();
+    }
+
+    /// <summary>흐려지던 화면을 바로 숨기고 원래 상태로 (다른 이동이 시작될 때도)</summary>
+    private void EndLeave()
+    {
+        _leaveGen++;
+        if (_leaving is not { } page) return;
+        _leaving = null;
+        page.Visibility = Visibility.Collapsed;
+        page.IsHitTestVisible = true;
+        Anim.V(page).Opacity = 1;
+    }
+
+    private void OpenNow(string browseId, string? @params, bool fromForward, double offset = 0, Cover? art = null, TextBlock? name = null)
     {
         _flight.Cancel();
+        EndLeave();
+        var current = _content.Children.OfType<FrameworkElement>().LastOrDefault(v => v.Visibility == Visibility.Visible);
         // 누른 카드의 그림 자리는 화면을 숨기기 전에 재 둔다
-        var from = @params == null && !fromForward && DetailView.HasBigArt(browseId) ? _flight.Capture(ArtFlight.Offered, _content, ArtFlight.OfferedName) : null;
+        var from = @params == null && !fromForward && current != null && DetailView.HasBigArt(browseId) ? _flight.Capture(art, current, name) : null;
         ClosePlayer();
         if (!fromForward) _forward.Clear();
-        var current = _content.Children.OfType<FrameworkElement>().LastOrDefault(v => v.Visibility == Visibility.Visible);
         if (_details.Count == 0) _underDetails = current;
         if (current is DetailView leaving) leaving.RestoreOffset = leaving.SavedOffset;
-        if (current != null) current.Visibility = Visibility.Collapsed;
+        if (current != null) Leave(current);
         // 너무 깊어지면 가장 오래된 상세 화면부터 버린다 (메모리)
         if (_details.Count >= 8)
         {
@@ -786,12 +837,14 @@ public sealed class MainWindow : Window
         Anim.Opacity(_pageWash, 1, Anim.Medium);
     }
 
-    public void Forward()
+    public void Forward() => Move(ForwardNow);
+
+    private void ForwardNow()
     {
-        if (_forward.Count == 0) return;
+        if (_forward.Count == 0 || OneDialog.IsOpen || OneMenu.IsOpen || _playerPage is { IsFullScreen: true }) return;
         var (id, p, y) = _forward[^1];
         _forward.RemoveAt(_forward.Count - 1);
-        OpenBrowse(id, p, fromForward: true, offset: y);
+        OpenNow(id, p, fromForward: true, offset: y);
     }
 
     /// <summary>계정 버튼을 프로필 사진으로 (로그인했을 때)</summary>
@@ -811,10 +864,24 @@ public sealed class MainWindow : Window
         catch (Exception e) { Log.Warn($"프로필 사진 실패: {e.Message}"); }
     }
 
-    public void Back()
+    /// <summary>마우스 뒤로 · Alt+← — 맨 위에 떠 있는 것부터 하나씩: 전체 화면 → 대화상자 → 메뉴 → 검색 추천 → 재생 화면 → 앞 화면</summary>
+    internal void GoBack() => Move(() =>
+    {
+        if (_playerPage is { IsFullScreen: true } page) page.ToggleFullScreen();
+        else if (OneDialog.IsOpen) OneDialog.Cancel();
+        else if (OneMenu.IsOpen) OneMenu.CloseAll();
+        else if (_drop?.IsOpen == true) _drop.Hide();
+        else if (PlayerOpen) ClosePlayer();
+        else BackNow();
+    });
+
+    public void Back() => Move(BackNow);
+
+    private void BackNow()
     {
         if (_details.Count == 0) return;
         _flight.Cancel();
+        EndLeave();
         Cover? card = null;
         TextBlock? name = null;
         var opened = _details[^1].OriginUrl;
@@ -860,7 +927,9 @@ public sealed class MainWindow : Window
 
     private void ClearDetails()
     {
+        _moves.Clear();
         _flight.Cancel();
+        EndLeave();
         foreach (var d in _details) _content.Children.Remove(d);
         _details.Clear();
         _underDetails = null;

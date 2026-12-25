@@ -34,7 +34,7 @@ public static class OneDialog
         var tcs = _open = new TaskCompletionSource<bool>();
         _layer.Children.Clear();
         _smoke = new XRect { Fill = Theme.B(Color.FromArgb(115, 0, 0, 0)) };
-        _smoke.PointerPressed += (_, e) => { e.Handled = true; Finish(false); };
+        _smoke.PointerPressed += (_, e) => { if (Anim.SideButton(e)) return; e.Handled = true; Finish(false); };
         _layer.Children.Add(_smoke);
 
         var stack = new StackPanel { Spacing = 16 };
@@ -100,7 +100,7 @@ public static class OneDialog
         _open = new TaskCompletionSource<bool>();
         _layer.Children.Clear();
         _smoke = new XRect { Fill = Theme.B(Color.FromArgb(170, 0, 0, 0)) };
-        _smoke.PointerPressed += (_, e) => { e.Handled = true; Finish(false); };
+        _smoke.PointerPressed += (_, e) => { if (Anim.SideButton(e)) return; e.Handled = true; Finish(false); };
         _layer.Children.Add(_smoke);
         _card = new Border { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Child = content };
         _card.Tapped += (_, e) => { e.Handled = true; Finish(false); };

@@ -7,6 +7,9 @@ public static class Anim
 {
     public static Visual V(UIElement el) => ElementCompositionPreview.GetElementVisual(el);
 
+    /// <summary>마우스 옆 버튼(뒤로 · 앞으로)인지 — 창(MainWindow.GoBack)이 처리하니 바깥 눌러 닫기에서 먼저 닫지 않는다 (닫고 나면 뒤 화면까지 넘어갔다)</summary>
+    internal static bool SideButton(PointerRoutedEventArgs e) => e.GetCurrentPoint(null).Properties is { IsXButton1Pressed: true } or { IsXButton2Pressed: true };
+
     // 팝업은 시작값이 정해져 있어 스프링 수식 48개를 만들 필요가 없다.
     internal static void PopupFade(Visual v, float target, int ms, int delay = 0)
     {

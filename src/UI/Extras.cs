@@ -60,7 +60,7 @@ public static class Shortcuts
                 p.Seek(p.Position + 10);
                 return true;
             case VirtualKey.Left when alt:
-                w.Back();
+                w.GoBack();
                 return true;
             case VirtualKey.Right when alt:
                 w.Forward();
