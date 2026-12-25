@@ -3,6 +3,7 @@ using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using OneMusic.Core;
+using System.Numerics;
 
 namespace OneMusic.UI;
 
@@ -145,8 +146,8 @@ public sealed partial class LyricsView : Grid
     private Color _glowColor;
     private static readonly CanvasTextFormat FmtOn = Format(FontSize, FontWeights.ExtraBold), FmtOff = Format(FontSize, FontWeights.Bold);
     // 번역을 켜면: 원문은 작게, 그 아래 한국어 (YouTube Music 앱과 같은 비율)
-    private static readonly CanvasTextFormat SplitOn = Format(16, FontWeights.ExtraBold), SplitOff = Format(16, FontWeights.Bold), FmtSub = Format(15, FontWeights.SemiBold);
-    private const float SplitGap = 24, SubGap = 2;
+    private static readonly CanvasTextFormat SplitOn = Format(SplitSize, FontWeights.ExtraBold), SplitOff = Format(SplitSize, FontWeights.Bold), FmtSub = Format(15, FontWeights.SemiBold);
+    private const float SplitSize = 16, SplitGap = 24, SubGap = 2;
     private bool _loaded, _looping, _sleeping;
     private float _layoutWidth = -1, _layoutDpi;
     private List<LyricLine>? _layoutLines;
@@ -249,6 +250,7 @@ public sealed partial class LyricsView : Grid
 
     private void ClearText()
     {
+        DropGhosts();
         foreach (var (on, off, sub, _) in _text)
         {
             on.Dispose();
@@ -308,8 +310,11 @@ public sealed partial class LyricsView : Grid
             before = _layout.Select((row, i) => row.Top - _scroll + Shift(i)).ToArray();
         }
         float center = anchor >= 0 && anchor < _layout.Count ? _layout[anchor].Top + _layout[anchor].Height / 2 : 0;
+        bool morph = before.Length > 0 && Anim.Enabled;
+        var ghosts = morph ? TakeGhosts() : [];
         _layoutDpi = sender.Dpi;
         ClearText();
+        _ghosts = ghosts;
         _layoutLines = lines;
         _layoutWidth = width;
         _layoutSplit = _translated;
@@ -335,7 +340,8 @@ public sealed partial class LyricsView : Grid
             y += h + (_layoutSplit ? SplitGap : LineGap);
         }
         RestoreAnchor(anchor, center);
-        if (before.Length == 0 || !Anim.Enabled) return;
+        if (!morph) return;
+        MarkReflow();
         _shift = before.Select((from, i) => from - (_layout[i].Top - _scroll)).ToArray();
         _shiftAt = Anim.Now;
         Wake();
@@ -403,14 +409,14 @@ public sealed partial class LyricsView : Grid
         }
     }
 
-    private const int ShiftMs = 400;
+    private const int ShiftMs = 520;
     private bool _layoutSplit;
     private float[] _shift = []; // 번역을 켜고 끈 순간 줄마다 옛 자리까지의 거리
     private long _shiftAt;
 
     // 쉬다가 막 깨면 _last 가 0 이다 — 그대로 쓰면 끝난 전환이 처음 자리로 되돌아가 보인다
     private float Shift(int index) => index >= _shift.Length ? 0
-        : _shift[index] * (float)(1 - Tween.Out(Math.Clamp(((_last == 0 ? Anim.Now : _last) - _shiftAt) / (double)ShiftMs, 0, 1)));
+        : _shift[index] * (1 - MorphProgress());
 
     private int Nearest(float y)
     {
@@ -453,13 +459,23 @@ public sealed partial class LyricsView : Grid
         var h = (float)ActualHeight;
         if (w <= 0) return;
         EnsureLayout(sender, w);
-        var ds = args.DrawingSession;
+        Render(sender, args.DrawingSession, w, h);
+    }
+
+    private void Render(ICanvasResourceCreatorWithDpi sender, CanvasDrawingSession ds, float w, float h)
+    {
+        if (LyricsState.Instance.Lines is not { } lines) return;
+        if (_ghosts.Length > 0 && MorphMs() >= ShiftMs) DropGhosts();
+        bool morph = _ghosts.Length > 0;
+        float moved = MorphProgress(), size = VisualSize(), subShown = SubShown(), swap = Smooth(MorphMs() / 260f);
         float pixels = sender.Dpi / 96f;
         var synced = LyricsState.Instance.Synced;
         var now = Anim.Now;
         for (var i = 0; i < _layout.Count; i++)
         {
             var (top, lh) = _layout[i];
+            // 번역을 켜고 끄는 동안엔 줄 높이도 글자와 함께 바뀐다
+            if (morph) lh = _ghosts[i].Height + (lh - _ghosts[i].Height) * moved;
             var y = RowY(top, i);
             if (y > h + 24) break;
             if (y + lh < -24) continue;
@@ -474,7 +490,7 @@ public sealed partial class LyricsView : Grid
 
             // 마우스를 올린 줄: 둥근(16) 옅은 바탕
             if (i == _hover && synced)
-                ds.FillRoundedRectangle(4, y - 8, (float)ActualWidth - 16, lh + 16, 16, 16, Color.FromArgb((byte)(15 * edge), 255, 255, 255));
+                ds.FillRoundedRectangle(4, y - 8, w + Inset * 2 - 8, lh + 16, 16, 16, Color.FromArgb((byte)(15 * edge), 255, 255, 255));
 
             var dim = synced && !_manual ? Math.Clamp(0.55f - Math.Abs(i - _current) * 0.07f, 0.26f, 0.48f) : 0.58f;
             var alpha = (dim + (1 - dim) * g) * edge;
@@ -494,20 +510,54 @@ public sealed partial class LyricsView : Grid
             var tl = isCurrent || !synced ? on : off!;
             // 글자 크기를 변환 행렬로 축소하지 않고 굵기와 밝기로 현재 줄을 표시한다.
             float x = MathF.Round(Inset * pixels) / pixels;
-            y = MathF.Round(y * pixels) / pixels;
+            // 글자 크기가 바뀌는 동안엔 픽셀에 맞추지 않는다 (한 픽셀씩 떨려 보인다)
+            if (!morph) y = MathF.Round(y * pixels) / pixels;
+            var highlight = isCurrent ? AlbumColor.Mix(Colors.White, Glow, 0.36) : Colors.White;
+            tl.Options = morph ? CanvasDrawTextOptions.NoPixelSnap : CanvasDrawTextOptions.Default;
+            if (morph)
+            {
+                var ghost = _ghosts[i];
+                if (ghost.Reflow)
+                {
+                    // 줄바꿈이 달라지는 줄은 글자를 이어서 줄일 수 없어 겹쳐 바꾼다
+                    var old = isCurrent || !synced ? ghost.On : ghost.Off ?? ghost.On;
+                    old.Options = CanvasDrawTextOptions.NoPixelSnap;
+                    ds.Transform = Matrix3x2.CreateScale(size / ghost.Size, new Vector2(x, y));
+                    ds.DrawTextLayout(old, x, y, highlight.WithAlpha(alpha * (1 - swap)));
+                    ds.Transform = Matrix3x2.Identity;
+                }
+                if (ghost.Sub is { } leaving && sub == null && subShown > 0.01f)
+                {
+                    var fading = (dim * 0.6f + (0.74f - dim * 0.6f) * g) * edge * subShown;
+                    leaving.Options = CanvasDrawTextOptions.NoPixelSnap;
+                    ds.DrawTextLayout(leaving, x, y + ghost.SubY + ((float)tl.LayoutBounds.Height + SubGap - ghost.SubY) * moved, highlight.WithAlpha(fading));
+                }
+                if (sub != null) subY = ghost.TextHeight + SubGap + (subY - ghost.TextHeight - SubGap) * moved;
+            }
+            if (sub != null)
+            {
+                // 번역은 원문보다 한 단계 옅게. 지금 줄은 같은 강조색으로
+                var subAlpha = (dim * 0.6f + (0.74f - dim * 0.6f) * g) * edge * subShown;
+                sub.Options = morph ? CanvasDrawTextOptions.NoPixelSnap : CanvasDrawTextOptions.Default;
+                ds.DrawTextLayout(sub, x, morph ? y + subY : MathF.Round((y + subY) * pixels) / pixels, highlight.WithAlpha(subAlpha));
+            }
+            if (morph)
+            {
+                float scale = size / (_layoutSplit ? SplitSize : FontSize);
+                if (_ghosts[i].Reflow)
+                {
+                    scale = Math.Min(scale, Math.Max(1, w / Math.Max(1, (float)tl.LayoutBounds.Width)));
+                    alpha *= swap;
+                    glowAmt *= swap;
+                }
+                ds.Transform = Matrix3x2.CreateScale(scale, new Vector2(x, y));
+            }
             if (glowAmt > 0.01f && Glow.A > 0)
             {
                 // 앨범 색 빛 (text-shadow 0 0 1.5rem, 70%) — 줄 길이 동안 0 으로
                 // 번진 빛은 줄이 바뀔 때 한 번만 그려 두고, 프레임마다 투명도만 바꾼다 (매 프레임 블러 → 프레임 끊김)
                 var bmp = GlowBitmap(sender, tl);
                 ds.DrawImage(bmp, x - GlowPad, y - GlowPad, bmp.Bounds, glowAmt * edge);
-            }
-            var highlight = isCurrent ? AlbumColor.Mix(Colors.White, Glow, 0.36) : Colors.White;
-            if (sub != null)
-            {
-                // 번역은 원문보다 한 단계 옅게. 지금 줄은 같은 강조색으로
-                var subAlpha = (dim * 0.6f + (0.74f - dim * 0.6f) * g) * edge;
-                ds.DrawTextLayout(sub, x, MathF.Round((y + subY) * pixels) / pixels, highlight.WithAlpha(subAlpha));
             }
             var words = lines[i].Words;
             if (isCurrent && words.Length > 0)
@@ -528,12 +578,13 @@ public sealed partial class LyricsView : Grid
                         ds.DrawTextLayout(tl, x, y, highlight.WithAlpha(alpha));
             }
             else ds.DrawTextLayout(tl, x, y, highlight.WithAlpha(alpha));
+            if (morph) ds.Transform = Matrix3x2.Identity;
         }
     }
 
     private const float GlowPad = 36; // 블러 12 의 번짐(≈3σ)이 잘리지 않을 여백
 
-    private CanvasRenderTarget GlowBitmap(CanvasControl sender, CanvasTextLayout tl)
+    private CanvasRenderTarget GlowBitmap(ICanvasResourceCreatorWithDpi sender, CanvasTextLayout tl)
     {
         if (_glowBmp != null && _glowFor == tl && _glowColor == Glow) return _glowBmp;
         _glowBmp?.Dispose();

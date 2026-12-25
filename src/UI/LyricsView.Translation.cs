@@ -1,3 +1,4 @@
+using Microsoft.Graphics.Canvas.Text;
 using OneMusic.Core;
 
 namespace OneMusic.UI;
@@ -146,6 +147,72 @@ public sealed partial class LyricsView
         _hover = -1;
         Wake();
         _canvas.Invalidate();
+    }
+
+    /// <summary>번역을 켜고 끌 때 사라지는 쪽 배치 — 움직임이 끝날 때까지만 들고 있는다</summary>
+    private sealed record Ghost(CanvasTextLayout On, CanvasTextLayout? Off, CanvasTextLayout? Sub, float SubY, float Height, float Size)
+    {
+        internal float TextHeight { get; } = (float)On.LayoutBounds.Height;
+        /// <summary>줄바꿈이 달라져 글자를 이어서 키우고 줄일 수 없는 줄</summary>
+        internal bool Reflow { get; set; }
+    }
+
+    private Ghost[] _ghosts = [];
+    // 움직이는 도중에 다시 눌러도 보이던 크기 · 진하기에서 이어 간다
+    private float _sizeFrom = FontSize, _subFrom;
+
+    private float MorphMs() => (_last == 0 ? Anim.Now : _last) - _shiftAt;
+    private float MorphProgress() => (float)Tween.Bezier(0.3, 0, 0.1, 1, Math.Clamp(MorphMs() / (double)ShiftMs, 0, 1));
+    private static float Smooth(float t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    /// <summary>지금 보이는 원문 글자 크기</summary>
+    private float VisualSize()
+    {
+        float to = _layoutSplit ? SplitSize : FontSize;
+        return _ghosts.Length == 0 ? to : _sizeFrom + (to - _sizeFrom) * MorphProgress();
+    }
+
+    /// <summary>번역이 보이는 정도 — 켤 때는 자리가 벌어지기 시작한 뒤 떠오르고, 끌 때는 자리가 좁아지기 전에 사라진다</summary>
+    private float SubShown()
+    {
+        if (_ghosts.Length == 0) return _layoutSplit ? 1 : 0;
+        return _layoutSplit
+            ? _subFrom + (1 - _subFrom) * Smooth((MorphMs() - 130) / 330)
+            : _subFrom * (1 - Smooth(MorphMs() / 190));
+    }
+
+    private Ghost[] TakeGhosts()
+    {
+        float size = VisualSize(), shown = SubShown(), moved = MorphProgress();
+        var ghosts = _text.Select((t, i) => new Ghost(t.On, t.Off, t.Sub, t.SubY,
+            _ghosts.Length == 0 ? _layout[i].Height : _ghosts[i].Height + (_layout[i].Height - _ghosts[i].Height) * moved,
+            _layoutSplit ? SplitSize : FontSize)).ToArray();
+        _sizeFrom = size;
+        _subFrom = shown;
+        _text.Clear();
+        return ghosts;
+    }
+
+    private void MarkReflow()
+    {
+        for (var i = 0; i < _ghosts.Length; i++)
+            _ghosts[i].Reflow = !_ghosts[i].On.LineMetrics.Select(m => m.CharacterCount)
+                .SequenceEqual(_text[i].On.LineMetrics.Select(m => m.CharacterCount));
+    }
+
+    private void DropGhosts()
+    {
+        foreach (var g in _ghosts)
+        {
+            g.On.Dispose();
+            g.Off?.Dispose();
+            g.Sub?.Dispose();
+        }
+        _ghosts = [];
     }
 
     // Preserve the same line on screen when translation changes wrapping above it.

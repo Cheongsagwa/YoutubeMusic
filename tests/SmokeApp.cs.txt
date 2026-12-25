@@ -276,9 +276,10 @@ public partial class App : Application
                 Layout();
                 var start = Rows();
                 if (Anim.Enabled && from.Zip(start).Any(p=>Math.Abs(p.First-p.Second)>0.1f)) throw new Exception("translation motion start");
+                Film(view, on);
                 typeof(LyricsView).GetField("_last",flags)!.SetValue(view,Anim.Now+1000);
                 var end = Rows();
-                await Task.Delay(450);
+                await Task.Delay(600);
                 typeof(LyricsView).GetField("_last",flags)!.SetValue(view,0L);
                 if (Rows().Zip(end).Any(p=>Math.Abs(p.First-p.Second)>0.1f)) throw new Exception("translation motion replay");
                 if (Anim.Enabled && from.Zip(end).All(p=>Math.Abs(p.First-p.Second)<1)) throw new Exception("translation motion end");
@@ -669,6 +670,32 @@ public partial class App : Application
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
     }
+    // 번역을 켜고 끄는 도중을 화면 밖에 그려 본다 (obj/ui-run/morph-*.png). 첫 장은 누르기 전 모습과 같아야 한다
+    static void Film(LyricsView view, bool on)
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        System.Reflection.FieldInfo Field(string name) => typeof(LyricsView).GetField(name, flags)!;
+        float Call(string name) => (float)typeof(LyricsView).GetMethod(name, flags)!.Invoke(view, null)!;
+        var started = (long)Field("_shiftAt").GetValue(view)!;
+        float size = -1;
+        foreach (int ms in new[] { 0, 100, 200, 300, 400, 560 })
+        {
+            Field("_last").SetValue(view, started + ms);
+            var now = Call("VisualSize");
+            if (Anim.Enabled && ms == 0 && Math.Abs(now - (on ? 22 : 16)) > 0.01f) throw new Exception($"translation size start {now}");
+            if (size >= 0 && (on ? now > size + 0.01f : now < size - 0.01f)) throw new Exception("translation size order");
+            size = now;
+            using var shot = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), 426, 540, 96);
+            using (var ds = shot.CreateDrawingSession())
+            {
+                ds.Clear(Color.FromArgb(255, 30, 32, 40));
+                typeof(LyricsView).GetMethod("Render", flags)!.Invoke(view, [shot, ds, 390f, 540f]);
+            }
+            shot.SaveAsync(System.IO.Path.Combine(AppContext.BaseDirectory, $"morph-{(on ? "on" : "off")}-{ms:000}.png")).AsTask().Wait(5000);
+        }
+        if (((Array)Field("_ghosts").GetValue(view)!).Length != 0) throw new Exception("translation ghosts kept");
+        if (Math.Abs(size - (on ? 16 : 22)) > 0.01f) throw new Exception("translation size end");
+    }
     // 다른 앱이 전체 화면이면 파도만 가라앉고 시간 · 재생 바는 계속 간다. 창이 숨었을 때만 멈춘다
     static async Task CheckSlowClock()
     {
@@ -693,7 +720,7 @@ public partial class App : Application
         if (frames != held) throw new Exception("slow clock detach");
 
         double at = 0.2;
-        var wave = new WaveSeekBar { Clock = clock, IsPlaying = () => true, Progress = () => at, Duration = () => 100 };
+        var wave = new WaveSeekBar { Clock = clock, IsPlaying = () => true, Progress = () => at, Duration = () => 100, Buffered = () => 1 };
         T Of<T>(string name) => (T)typeof(WaveSeekBar).GetField(name, flags)!.GetValue(wave)!;
         var frame = typeof(WaveSeekBar).GetMethod("OnFrame", flags)!;
         void Run() { for (int i = 0; i < 400; i++) { frame.Invoke(wave, [null, null]); System.Threading.Thread.SpinWait(20000); } }
