@@ -101,15 +101,19 @@ public sealed class LoginWindow : Window
 
     private static Task<bool>? _recovering;
     private static long _failedAt = -60_000;
+    private static bool _reload;
 
     /// <summary>
     /// 서버가 로그아웃으로 본 세션을 사용자 손 없이 살린다 — 쿠키 갱신, 안 되면 로그인 창이 쓰던 웹 엔진 프로필에서 새 쿠키를 받는다.
     /// 살리면 화면을 다시 불러온다. 실패하면 1분 동안은 다시 시도하지 않는다
     /// </summary>
-    public static Task<bool> Recover()
+    /// <param name="reload">false 면 보던 화면은 그대로 두고 로그인만 살린다 (같이 기다리는 화면이 있으면 다시 불러온다)</param>
+    public static Task<bool> Recover(bool reload = true)
     {
+        _reload |= reload;
         if (_recovering is { IsCompleted: false }) return _recovering;
         if (Environment.TickCount64 - _failedAt < 60_000) return Task.FromResult(false);
+        _reload = reload;
         return Auth.Recovering = _recovering = RunRecover();
     }
 
@@ -123,7 +127,8 @@ public sealed class LoginWindow : Window
         var ok = await InnerTube.Instance.SignedIn();
         if (!ok) ok = await Silent();
         Log.Info($"세션 복구 {(ok ? "성공" : "실패")} {sw.ElapsedMilliseconds} ms");
-        if (ok) App.MainWin?.ReloadAll();
+        if (ok && _reload) App.MainWin?.ReloadAll();
+        else if (ok) _ = Task.Run(() => StreamResolver.Instance.WarmUp()); // 새 쿠키로 다시 켜 둔다
         else _failedAt = Environment.TickCount64;
         return ok;
     }

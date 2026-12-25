@@ -297,6 +297,8 @@ public sealed class PlayerView : Grid
     private double _pulled;
     private int _artGen;
     private ArtView? _lender;
+    internal const int OpenMs = 490, CloseMs = 340;
+    internal bool ArtFlying => _lender != null;
 
     /// <summary>
     /// 재생 바의 앨범아트가 바 위로 떠올라 재생 화면의 큰 그림 자리로 간다 (닫을 때는 반대로, 도중에 되돌리면 그 자리에서).
@@ -325,12 +327,12 @@ public sealed class PlayerView : Grid
         var b = Anim.V(bar);
         b.StopAnimation("Opacity");
         b.Opacity = 0;
-        fly.Fly(image, null, from, opening ? big : small, opening ? 490 : 340);
-        LandArt(opening, bar, _artGen);
+        fly.Fly(image, null, from, opening ? big : small, opening ? OpenMs : CloseMs);
+        LandArt(opening, _artGen);
         return true;
     }
 
-    private async void LandArt(bool opening, ArtView bar, int gen)
+    private async void LandArt(bool opening, int gen)
     {
         if (opening)
         {
@@ -338,25 +340,25 @@ public sealed class PlayerView : Grid
             await Task.Delay(350);
             if (gen != _artGen) return;
             Anim.Opacity(_artBox, 1, 180);
-            Anim.Opacity(bar, 1, 260);
             await Task.Delay(200);
         }
         else await Task.Delay(360);
         if (gen == _artGen) StopArt(140);
     }
 
-    /// <summary>날던 그림을 치우고 양쪽 그림을 되돌린다 (곡 · 영상 · 창 크기가 바뀌거나 끌어내릴 때도)</summary>
+    /// <summary>날던 그림을 치우고 양쪽 그림을 되돌린다 — 재생 화면이 열려 있는 동안 재생 바 쪽은 비워 둔다 (곡 · 영상 · 창 크기가 바뀌거나 끌어내릴 때도)</summary>
     private async void StopArt(int fade = 0)
     {
         _artGen++;
         if (_lender is not { } lender) return;
         _lender = null;
-        foreach (var el in new UIElement?[] { _artBox, App.MainWin?.Bar.Art })
+        var bar = App.MainWin?.Bar;
+        foreach (var el in new UIElement?[] { _artBox, bar?.Art })
         {
             if (el == null) continue;
             var v = Anim.V(el);
             v.StopAnimation("Opacity");
-            v.Opacity = 1;
+            v.Opacity = el == bar?.Art && bar.ArtAway ? 0 : 1;
         }
         App.MainWin?.PlayerArt.Remove(fade);
         if (fade > 0) await Task.Delay(fade + 40);
@@ -397,7 +399,7 @@ public sealed class PlayerView : Grid
             v.Scale = _homeScale;
             Anim.SetTranslation(_artBox, _homeOffset);
         }
-        int ms = opening ? 490 : 340;
+        int ms = opening ? OpenMs : CloseMs;
         v.StartAnimation("Scale", Anim.ScaleAnim(v.Compositor, opening ? Vector3.One : _homeScale, ms));
         Anim.TranslateTo(_artBox, opening ? Vector3.Zero : _homeOffset, ms);
     }

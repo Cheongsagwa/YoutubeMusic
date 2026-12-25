@@ -207,6 +207,20 @@ if (variant == "after")
     for (int i=0; i<100 && rows == null; i++) { await Task.Delay(10); rows = await ReadHome(key); }
     Check(rows?.Count == 2 && ((IList)Core("Shelf").GetProperty("Items")!.GetValue(rows[0])!).Count == 12, "home snapshot bounds");
     Check(await ReadHome("other-account") == null, "cross-account preview");
+    // 로그인이 풀린 순간 한 번만 알리고, 살아났다가 또 풀리면 다시 알린다
+    {
+        var lost = 0;
+        Action count = () => lost++;
+        var tube = Core("InnerTube").GetProperty("Instance")!.GetValue(null)!;
+        var set = Core("InnerTube").GetMethod("SetLoggedOut", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var signal = Core("Auth").GetEvent("SessionLost")!;
+        signal.AddEventHandler(null, count);
+        foreach (var value in new[] { true, true, false, false, true }) set.Invoke(tube, new object[] { value });
+        set.Invoke(tube, new object[] { false });
+        signal.RemoveEventHandler(null, count);
+        if (lost != 2) throw new Exception($"session lost {lost}");
+        Console.WriteLine("PASS session lost signal");
+    }
     Core("Auth").GetMethod("Logout")!.Invoke(null, null);
     Check(await ReadHome(key) == null, "logout cache clear");
     string url = "https://test.invalid/cover";

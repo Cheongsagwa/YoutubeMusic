@@ -59,7 +59,7 @@ public sealed class FloatingBar : Grid
         Visibility = Visibility.Collapsed };
     private int _previousIndex = -1;
     private bool _lyricOpen;
-    private StackPanel _info = null!;
+    private StackPanel _info = null!, _mid = null!;
     private ColumnDefinition _midCol = null!;
     private double _lyricWidth = -1;
 
@@ -94,19 +94,62 @@ public sealed class FloatingBar : Grid
         v.Scale = new Vector3((float)(w / _art.Width), (float)(h / _art.Height), 1);
         v.StartAnimation("Scale", Anim.ScaleAnim(v.Compositor, Vector3.One, 420));
         SlideFrom(_art, start);
-        SlideFrom(_info, start + dw);
-        SlideFrom(_more, start + dw + di);
-        if (oldLyrics > 0 && _lyricWidth > 0) SlideFrom(_lyric, start + dw + di);
+        // 앨범아트를 비운 동안엔 곡 정보가 그 자리(묶음의 왼쪽 끝)에서 시작한다
+        if (!ArtAway) start += dw;
+        SlideFrom(_info, start);
+        SlideFrom(_more, start + di);
+        if (oldLyrics > 0 && _lyricWidth > 0) SlideFrom(_lyric, start + di);
+    }
+
+    private const double InfoGap = 14;
+    /// <summary>재생 화면이 열려 앨범아트가 큰 그림 자리로 간 상태 — 곡 정보 · ⋮ · 가사가 간격 그대로 그 자리로 옮겨 온다</summary>
+    internal bool ArtAway { get; private set; }
+    private double ArtSlot => _art.Visibility == Visibility.Visible ? _art.Width + InfoGap : 0;
+    private double _slideFrom;
+    private long _slideAt;
+    private int _slideMs = 1;
+
+    /// <summary>
+    /// 앨범아트의 자리는 그대로 두고(닫을 때 그림이 돌아올 곳) 폭만 0 으로 쳐서 옆을 당겨 온다.
+    /// 당긴 만큼 오른쪽을 비워 묶음 전체 폭이 같으므로 앨범아트도, 가사 폭도 움직이지 않는다
+    /// </summary>
+    private void PlaceInfo()
+    {
+        var slot = ArtAway ? ArtSlot : 0;
+        _art.Margin = new Thickness(0, 0, slot > 0 ? -_art.Width : 0, 0);
+        _info.Margin = new Thickness(slot > 0 ? 0 : InfoGap, 0, 0, 0);
+        _mid.Padding = new Thickness(0, 0, slot, 0);
+    }
+
+    /// <param name="flying">앨범아트가 화면 사이를 날고 있나 — 그러면 보이고 숨기는 건 날리는 쪽이 맡는다</param>
+    internal void SetArtAway(bool away, bool flying, int ms)
+    {
+        if (ArtAway == away) return;
+        ArtAway = away;
+        _art.IsHitTestVisible = !away;
+        PlaceInfo();
+        if (away || !flying) Anim.Opacity(_art, away ? 0 : 1, away ? 160 : 260);
+        // 옮기는 도중에 되돌리면 지금 보이는 자리에서 이어 간다
+        var now = _slideFrom * (1 - Anim.SpringAt(1, (Anim.Now - _slideAt) / (double)_slideMs));
+        var from = now + (away ? ArtSlot : -ArtSlot);
+        if (!Anim.Enabled || !IsLoaded) from = 0;
+        (_slideFrom, _slideAt, _slideMs) = (from, Anim.Now, ms);
+        foreach (var el in new UIElement[] { _info, _more, _lyric })
+        {
+            Anim.SetTranslation(el, new Vector3((float)from, 0, 0));
+            if (from != 0) Anim.Slide(el, Vector3.Zero, ms);
+        }
     }
 
     private void Fit(bool animate)
     {
         var avail = _midCol.ActualWidth;
         if (avail <= 0) return;
-        const double gap = 14, more = 48, lyricGap = 12;
+        const double gap = InfoGap, more = 48, lyricGap = 12;
         var (art, height) = ArtLayout.Fit(_displayAspect, avail);
         _art.Visibility = art > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (art > 0) { _art.Width = art; _art.Height = height; }
+        PlaceInfo();
         var infoW = Math.Clamp(avail - art - gap - more, 0, 240);
         _info.Width = infoW;
         var room = avail - art - gap - infoW - more - lyricGap;
@@ -189,11 +232,11 @@ public sealed class FloatingBar : Grid
         row.Children.Add(left);
 
         // ── 가운데 ──
-        var mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var mid = _mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Anim.Pressable(_art);
         _art.CanDrag = true;
         ArtDrop.Attach(_art, () => _p.Current);
-        var info = _info = new StackPanel { Width = 240, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        var info = _info = new StackPanel { Width = 240, Margin = new Thickness(InfoGap, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         info.Children.Add(_title);
         info.Children.Add(_artist);
         // 가수 이름을 누르면 아티스트 화면
@@ -341,8 +384,9 @@ public sealed class FloatingBar : Grid
     public Task<string> TipTest() => Tip.Test(_shuffle, "셔플");
 
     /// <summary>재생 화면이 열리면 열기 버튼의 화살표가 부드럽게 180° 돈다 (pear 27)</summary>
-    public void SetPlayerOpen(bool open)
+    public void SetPlayerOpen(bool open, bool flying)
     {
+        SetArtAway(open, flying, open ? PlayerView.OpenMs : PlayerView.CloseMs);
         var v = Anim.V(_openGlyph);
         v.CenterPoint = new Vector3((float)_openGlyph.ActualWidth / 2, (float)_openGlyph.ActualHeight / 2, 0);
         var c = v.Compositor;

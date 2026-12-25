@@ -59,6 +59,16 @@ public sealed class InnerTube
     private volatile bool _loggedOut;
     public bool LoggedOut => _loggedOut;
 
+    /// <summary>로그인이 풀린 순간 한 번만 알린다</summary>
+    private void SetLoggedOut(bool value)
+    {
+        if (value == _loggedOut) return;
+        _loggedOut = value;
+        if (!value) return;
+        Log.Info("세션 풀림 감지");
+        Auth.NotifySessionLost();
+    }
+
     private string? _visitorData;
     /// <summary>방문자 식별값 — 재생 주소 요청(StreamResolver)도 같이 보내야 '로그인 필요'로 막히지 않는다</summary>
     public string? VisitorData => _visitorData;
@@ -114,7 +124,7 @@ public sealed class InnerTube
         var json = JsonNode.Parse(utf8);
         if (!web && http == _http && _jar == Auth.Cookies)
         {
-            _loggedOut = auth != null && utf8.AsSpan().IndexOf("\"key\":\"logged_in\",\"value\":\"0\""u8) >= 0;
+            SetLoggedOut(auth != null && utf8.AsSpan().IndexOf("\"key\":\"logged_in\",\"value\":\"0\""u8) >= 0);
             if (_visitorData == null) Interlocked.CompareExchange(ref _visitorData, json.P("responseContext", "visitorData").Str(), null);
         }
         return json;

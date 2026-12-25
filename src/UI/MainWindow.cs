@@ -80,6 +80,7 @@ public sealed class MainWindow : Window
     {
         Title = AppIdentity.Name;
         Player = new PlayerService(DispatcherQueue.GetForCurrentThread());
+        Auth.SessionLost += () => DispatcherQueue.TryEnqueue(() => _ = LoginWindow.Recover(reload: false));
         Player.QueueUndoAvailable += restore => Toast.Show("대기열에서 삭제됨", restore);
         ExtendsContentIntoTitleBar = true;
         PlaceWindow();
@@ -868,7 +869,7 @@ public sealed class MainWindow : Window
         Anim.Opacity(_wash, 1, Anim.Morph);
         Anim.Opacity(_playerWash, 1, Anim.Morph);
         Anim.Opacity(_navGlass, 0, Anim.Fast);
-        Bar.SetPlayerOpen(true);
+        Bar.SetPlayerOpen(true, PlayerPage.ArtFlying);
         // 펼친 사이드바(≡)도 같이 숨긴다 — 안 숨기면 반투명 재생 화면 뒤로 비쳤다
         foreach (var el in new UIElement[] { _content, _nav, _rail, _guide })
         {
@@ -884,7 +885,7 @@ public sealed class MainWindow : Window
         Anim.Opacity(_wash, 0, Anim.Medium);
         Anim.Opacity(_playerWash, 0, Anim.Medium);
         if (_navGlassOn) Anim.Opacity(_navGlass, 1, Anim.Medium);
-        Bar.SetPlayerOpen(false);
+        Bar.SetPlayerOpen(false, PlayerPage.ArtFlying);
         foreach (var el in new UIElement[] { _content, _nav, _rail, _guide })
         {
             Anim.Opacity(el, 1, 320);

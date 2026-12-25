@@ -18,6 +18,9 @@ public static class Auth
     public static CookieContainer Cookies { get; private set; } = NewJar();
     public static bool IsLoggedIn => Sapisid != null;
     public static event Action? Changed;
+    /// <summary>쿠키는 있는데 서버가 로그아웃으로 봄 → 화면 쪽에서 조용히 복구한다 (노래만 듣고 있어도)</summary>
+    public static event Action? SessionLost;
+    internal static void NotifySessionLost() => SessionLost?.Invoke();
     /// <summary>진행 중인 세션 복구 (LoginWindow.Recover) — 재생 주소를 받기 전에 잠깐 기다릴 수 있게</summary>
     public static Task<bool>? Recovering { get; set; }
 
@@ -103,12 +106,17 @@ public static class Auth
         catch (Exception e) { Log.Warn($"쿠키 갱신 실패: {e.Message}"); }
     }
 
-    /// <summary>앱이 켜져 있는 동안 10분마다 갱신 (더 자주 부르면 429)</summary>
+    /// <summary>앱이 켜져 있는 동안 10분마다 갱신하고 (더 자주 부르면 429), 그래도 풀려 있으면 복구를 부른다</summary>
     public static async Task KeepAlive()
     {
         while (true)
         {
             await Rotate();
+            if (IsLoggedIn)
+            {
+                await InnerTube.Instance.SignedIn();
+                if (InnerTube.Instance.LoggedOut) NotifySessionLost();
+            }
             await Task.Delay(TimeSpan.FromMinutes(10));
         }
     }

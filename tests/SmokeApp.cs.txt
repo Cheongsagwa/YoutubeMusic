@@ -611,6 +611,7 @@ public partial class App : Application
             CheckQuickRows();
             CheckChips();
             CheckArtFlight();
+            CheckBarArt();
             await CheckQueueChips();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
             elapsedLabel.Text = "11:59:59 / 12:00:00";
@@ -665,6 +666,50 @@ public partial class App : Application
         var button = new Border();
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
+    }
+    // 재생 화면을 열면 곡 정보 · ⋮ · 가사가 폭과 간격 그대로 앨범아트 자리로 옮겨 오고, 닫으면 제자리로
+    static void CheckBarArt()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var type = typeof(PlayerService);
+        var old = PlayerService.Instance;
+        var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        using var silent = new Windows.Media.Playback.MediaPlayer();
+        foreach (var f in type.GetFields(flags)) if (f.FieldType == typeof(Windows.Media.Playback.MediaPlayer)) f.SetValue(p, silent);
+        type.GetProperty("Queue")!.SetValue(p, new List<Track>());
+        type.GetProperty("Instance")!.SetValue(null, p);
+        try
+        {
+            foreach (var (width, lyrics) in new[] { (1500d, true), (1500d, false), (900d, false) })
+            {
+                var bar = new FloatingBar { Width = width };
+                T Of<T>(string name) => (T)typeof(FloatingBar).GetField(name, flags)!.GetValue(bar)!;
+                var host = new Grid { Width = 1600, Height = 200, Children = { bar } };
+                var window = new Window { Content = host };
+                void Layout() { host.Measure(new Size(1600, 200)); host.Arrange(new Rect(0, 0, 1600, 200)); host.UpdateLayout(); }
+                Layout();
+                typeof(FloatingBar).GetField("_lyricOpen", flags)!.SetValue(bar, lyrics);
+                typeof(FloatingBar).GetField("_lyricWidth", flags)!.SetValue(bar, -1d);
+                typeof(FloatingBar).GetMethod("Fit", flags)!.Invoke(bar, [false]);
+                Layout();
+                var parts = new FrameworkElement[] { bar.Art, Of<StackPanel>("_info"), Of<IconButton>("_more"), Of<Border>("_lyric") };
+                (double X, double W)[] At() { Layout(); return parts.Select(el => (el.TransformToVisual(host).TransformPoint(new Point()).X, el.ActualWidth)).ToArray(); }
+                var before = At();
+                if (before[0].W < 32 || (before[3].W > 0) != lyrics) throw new Exception($"bar art setup {width} {before[0].W} {before[3].W}");
+                bar.SetArtAway(true, false, 1);
+                var away = At();
+                var slot = before[1].X - before[0].X;
+                if (Math.Abs(away[1].X - before[0].X) > 0.6) throw new Exception($"title not in art place {away[1].X} {before[0].X}");
+                for (var i = 0; i < parts.Length; i++)
+                    if (Math.Abs(away[i].W - before[i].W) > 0.6 || Math.Abs(before[i].X - away[i].X - (i == 0 ? 0 : slot)) > 0.6)
+                        throw new Exception($"bar art shift {width} {i}: {before[i]} {away[i]}");
+                if (bar.Art.IsHitTestVisible) throw new Exception("hidden bar art takes clicks");
+                bar.SetArtAway(false, false, 1);
+                var back = At();
+                if (!back.SequenceEqual(before) || !bar.Art.IsHitTestVisible) throw new Exception("bar art return");
+            }
+        }
+        finally { type.GetProperty("Instance")!.SetValue(null, old); }
     }
     // 앨범아트 전환: 카드 자리에서 출발해 큰 그림 자리(16:9 포함)에 놓이고, 치우면 가려 둔 것이 모두 돌아온다
     static void CheckArtFlight()
