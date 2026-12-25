@@ -89,6 +89,11 @@ if (variant == "after")
             && Got($"[{Rel("v3.0.0-beta", true)},{stable}]", true, "2.5.16.13") == "3.0.0a" && Got(Rel("v3.0.0-beta", true), true, "3.0.0a") == null
             && Got($"[{Rel("v3.0.0b", true)},{Rel("v3.0.0-beta", true)}]", true, "3.0.0a") == "3.0.0b"
             && Got($"[{Rel("v3.0.0-beta", true)},{Rel("v3.0.0", false)}]", true, "3.0.0a") == "3.0.0" && Got(Rel("v3.0.0", false), false, "3.0.0b") == "3.0.0"
+            // 끝 두 자리 = 정식 번호 + 베타 순번: 3.0.0a → 3.0.01a → 3.0.02a → 3.0.0 → 3.0.11a → 3.0.1
+            && Got($"[{Rel("v3.0.01-beta", true)},{Rel("v3.0.0-beta", true)}]", true, "3.0.0a") == "3.0.01a" && Got(Rel("v3.0.01-beta", true), true, "2.5.16.13") == "3.0.01a"
+            && Got(Rel("v3.0.02-beta", true), true, "3.0.01a") == "3.0.02a" && Got(Rel("v3.0.0-beta", true), true, "3.0.01a") == null
+            && Got($"[{Rel("v3.0.02-beta", true)},{Rel("v3.0.0", false)}]", true, "3.0.01a") == "3.0.0" && Got(Rel("v3.0.02-beta", true), true, "3.0.0") == null
+            && Got(Rel("v3.0.11-beta", true), true, "3.0.0") == "3.0.11a" && Got(Rel("v3.0.1", false), true, "3.0.11a") == "3.0.1"
             && Got(Rel("v3.0.0", false), false, "2.5.16") == "3.0.0" && Got($"[{Rel("v3.0.0", false)},{Rel("v3.0.0b", true)}]", true, "3.0.0") == null
             && Got(Rel("v3.0.0b", true), false, "2.5.16") == null && Got($"[{Rel("v3.0.1a", true)},{Rel("v3.0.0", false)}]", true, "3.0.0") == "3.0.1a"
             && Got($"[{Rel("v3.0.0", false, draft: true)},{Rel("v2.9.0", false, "other.zip")},{stable}]", true, "2.5.15") == "2.5.16";

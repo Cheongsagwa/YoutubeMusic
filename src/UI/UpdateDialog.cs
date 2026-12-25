@@ -12,7 +12,7 @@ public static class UpdateDialog
     private const double CardWidth = 440;
     private static Updater.Release? _pending;
     private static readonly HashSet<string> _later = new(); // 이번 실행에서 업데이트하지 않고 닫은 버전
-    private static MorphBox? _stage;
+    private static UpdateStage? _stage;
     private static CancellationTokenSource? _download;
 
     public static void Attach(MainWindow w)
@@ -40,7 +40,7 @@ public static class UpdateDialog
     public static async void Open(Updater.Release? found = null)
     {
         if (_stage != null) return;
-        var stage = _stage = new MorphBox();
+        var stage = _stage = new UpdateStage();
         var closed = OneDialog.Show("", stage, "", close: "", width: CardWidth);
         if (found != null) stage.Swap(Ready(stage, found)); else Check(stage);
         await closed;
@@ -50,10 +50,10 @@ public static class UpdateDialog
         if (Updater.Available is { } r) _later.Add(r.Version);
     }
 
-    private static async void Check(MorphBox stage)
+    private static async void Check(UpdateStage stage)
     {
         stage.Swap(Checking());
-        FrameworkElement next;
+        UpdatePage next;
         // 금방 끝나도 '확인 중' 이 번쩍이지 않게
         var hold = Task.Delay(600);
         try
@@ -71,7 +71,7 @@ public static class UpdateDialog
     }
 
     /// <summary>받기 → 설치 프로그램 띄우기 → 앱 끄기 (설치 프로그램이 깔고 다시 켠다)</summary>
-    private static async void Install(MorphBox stage, Updater.Release r)
+    private static async void Install(UpdateStage stage, Updater.Release r)
     {
         if (!Updater.Installed) { Toast.Show("설치판 전용 기능"); return; }
         using var cts = new CancellationTokenSource();
@@ -108,17 +108,17 @@ public static class UpdateDialog
 
     // ───── 화면 ─────
 
-    internal static FrameworkElement Checking()
+    internal static UpdatePage Checking()
     {
         var ring = new ProgressRing { Width = 26, Height = 26, MinWidth = 26, MinHeight = 26, IsActive = true, Foreground = Theme.B(Colors.White) };
-        return Page("업데이트", true, Center(ring, "확인 중", null));
+        return new("업데이트", true, Center(ring, "확인 중", null));
     }
 
-    internal static FrameworkElement Latest(MorphBox stage) =>
-        Page("업데이트", true, Center(Theme.Icon(Icons.Check, 28, Colors.White, stroke: true, strokeWidth: 2), "최신 버전", Updater.Current),
+    internal static UpdatePage Latest(UpdateStage stage) =>
+        new("업데이트", true, Center(Theme.Icon(Icons.Check, 28, Colors.White, stroke: true, strokeWidth: 2), "최신 버전", Updater.Current),
             OneDialog.Button("다시 확인", false, () => Check(stage)));
 
-    internal static FrameworkElement Ready(MorphBox stage, Updater.Release r)
+    internal static UpdatePage Ready(UpdateStage stage, Updater.Release r)
     {
         var versions = new Grid { ColumnSpacing = 14 };
         versions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -138,7 +138,7 @@ public static class UpdateDialog
         arrow.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(arrow, 1);
         versions.Children.Add(arrow);
-        var parts = new List<FrameworkElement> { Block(versions) };
+        var parts = new List<FrameworkElement>();
         if (r.Notes.Length > 0)
         {
             var notes = new StackPanel { Spacing = 8 };
@@ -151,11 +151,11 @@ public static class UpdateDialog
             parts.Add(Block(notes));
         }
         parts.Add(OneDialog.Button($"업데이트 · {r.Size / 1024d / 1024:0} MB", true, () => Install(stage, r)));
-        return Page("업데이트", true, parts.ToArray());
+        return new("업데이트", true, versions, parts.ToArray());
     }
 
     /// <returns>화면, 받은 바이트 알리기, 설치 단계로 넘기기</returns>
-    internal static (FrameworkElement View, Action<long> Report, Action Installing) Downloading(Updater.Release r)
+    internal static (UpdatePage View, Action<long> Report, Action Installing) Downloading(Updater.Release r)
     {
         var total = r.Size / 1024d / 1024;
         var percent = Theme.Text("0%", 32, FontWeights.Bold, Theme.OnSurface);
@@ -212,12 +212,12 @@ public static class UpdateDialog
             cancel.IsHitTestVisible = false;
             Anim.Opacity(cancel, 0.4f, Anim.Fast);
         }
-        return (Page("업데이트 중", false, Block(bar), Block(steps), cancel), Report, Installing);
+        return (new("업데이트 중", false, bar, Block(steps), cancel), Report, Installing);
     }
 
     internal static string Left(double seconds) => seconds < 60 ? $"약 {Math.Max(1, Math.Ceiling(seconds)):0}초" : $"약 {Math.Ceiling(seconds / 60):0}분";
 
-    internal static FrameworkElement Failed(string title, string what, string why, Action retry)
+    internal static UpdatePage Failed(string title, string what, string why, Action retry)
     {
         var row = new Grid { ColumnSpacing = 14 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -236,20 +236,7 @@ public static class UpdateDialog
         var again = OneDialog.Button("다시 시도", true, retry);
         Grid.SetColumn(again, 1);
         buttons.Children.Add(again);
-        return Page(title, false, Block(row), buttons);
-    }
-
-    private static FrameworkElement Page(string title, bool x, params FrameworkElement[] parts)
-    {
-        var page = new StackPanel { Spacing = 12 };
-        var head = new Grid { Height = 40 };
-        var t = Theme.Text(title, 20, FontWeights.ExtraBold, Theme.OnSurface);
-        t.VerticalAlignment = VerticalAlignment.Center;
-        head.Children.Add(t);
-        if (x) head.Children.Add(OneDialog.CloseMark());
-        page.Children.Add(head);
-        foreach (var p in parts) page.Children.Add(p);
-        return page;
+        return new(title, false, row, buttons);
     }
 
     private static Border Block(FrameworkElement content) => new()
@@ -257,7 +244,7 @@ public static class UpdateDialog
         CornerRadius = new CornerRadius(18), Background = Theme.B(Theme.Chip), Padding = new Thickness(16, 14, 16, 14), Child = content,
     };
 
-    private static Border Center(FrameworkElement mark, string text, string? sub)
+    private static FrameworkElement Center(FrameworkElement mark, string text, string? sub)
     {
         var box = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         mark.HorizontalAlignment = HorizontalAlignment.Center;
@@ -271,8 +258,6 @@ public static class UpdateDialog
             s.HorizontalAlignment = HorizontalAlignment.Center;
             box.Children.Add(s);
         }
-        var block = Block(box);
-        block.Height = 132;
-        return block;
+        return new Grid { Height = 104, Children = { box } };
     }
 }

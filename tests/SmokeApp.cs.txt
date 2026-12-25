@@ -938,29 +938,34 @@ public partial class App : Application
     {
         var r = new Updater.Release("3.0.0a", string.Join("\n", Enumerable.Repeat("- note line", 30)), "u", 100L << 20, null, true);
         if (r.Label != "3.0.0a" || new Updater.Release("2.5.16.13", "", "u", 1, null, true).Label != "2.5.16.13 베타") throw new Exception("update label");
-        var stage = new MorphBox();
+        var stage = new UpdateStage { VerticalAlignment = VerticalAlignment.Top };
         var host = new Grid { Width = 388, Height = 1200, Children = { stage } };
         var window = new Window { Content = host };
-        stage.VerticalAlignment = VerticalAlignment.Top;
         double Tall() { host.Measure(new Size(388, 1200)); host.Arrange(new Rect(0, 0, 388, 1200)); host.UpdateLayout(); return stage.ActualHeight; }
         var (view, report, installing) = UpdateDialog.Downloading(r);
         var heights = new List<double>();
+        FrameworkElement? title = null; string? name = null;
+        var frame = stage.Children.ToList();
         foreach (var page in new[] { UpdateDialog.Checking(), UpdateDialog.Latest(stage), UpdateDialog.Ready(stage, r), view, UpdateDialog.Failed("T", "W", "Y", () => { }) })
         {
-            // 창에 붙기 전에는 바로 바뀐다 — 앞 화면이 남지 않는다
-            var box = new MorphBox { VerticalAlignment = VerticalAlignment.Top };
-            box.Swap(new Border()); box.Swap(page);
-            if (box.Children.Count != 1 || box.Shown != page || !double.IsNaN(box.Height)) throw new Exception("update swap");
-            host.Children.Clear(); host.Children.Add(box); stage = box;
+            stage.Swap(page);
+            // 틀(제목 줄 · 회색 칸)은 그대로이고, 제목 글자는 말이 바뀔 때만 새로 만든다
+            if (!frame.SequenceEqual(stage.Children) || stage.Main.Shown != page.Main) throw new Exception("update swap");
+            if ((name == page.Title) != (title == stage.Title.Shown)) throw new Exception("update title redrawn");
+            title = stage.Title.Shown; name = page.Title;
+            // 바뀌는 첫 순간엔 앞 높이 그대로(튀지 않음), 끝나면 새 내용 높이
+            if (heights.Count > 0 && Anim.Enabled && Math.Abs(Tall() - heights[^1]) > 1) throw new Exception($"update jump {heights[^1]} {Tall()}");
+            stage.Main.Settle(); stage.Rest.Settle(); stage.Title.Settle();
+            if (stage.Main.Children.Count != 1 || stage.Rest.Children.Count != 1) throw new Exception("update leftovers");
             heights.Add(Tall());
         }
-        if (heights.Any(h => h < 120 || h > 640) || heights[2] <= heights[0]) throw new Exception("update heights " + string.Join(" ", heights));
+        if (heights.Any(h => h < 120 || h > 640) || heights[2] <= heights[0] || heights[1] <= heights[0]) throw new Exception("update heights " + string.Join(" ", heights));
         report(50L << 20);
         var texts = new List<string>();
         void Read(DependencyObject o) { if (o is TextBlock t) texts.Add(t.Text); for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Read(VisualTreeHelper.GetChild(o, i)); }
-        Read(view);
+        Read(view.Main);
         if (!texts.Contains("50%") || !texts.Contains("50 / 100 MB")) throw new Exception("update progress " + string.Join("|", texts));
-        installing(); texts.Clear(); Read(view);
+        installing(); texts.Clear(); Read(view.Main);
         if (!texts.Contains("100%")) throw new Exception("update installing");
         if (UpdateDialog.Left(4.2) != "약 5초" || UpdateDialog.Left(61) != "약 2분") throw new Exception("update time left");
         if (UpdateDialog.Reason(new InvalidDataException()).What == UpdateDialog.Reason(new System.Net.Http.HttpRequestException()).What) throw new Exception("update reason");

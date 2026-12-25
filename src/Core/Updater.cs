@@ -200,7 +200,10 @@ public static class Updater
 
     private const int Final = int.MaxValue;
 
-    /// <summary>비교용 숫자 — 마지막은 시험판 글자(a = 0), 글자가 없으면 정식이라 맨 뒤</summary>
+    /// <summary>
+    /// 비교용 숫자 — 마지막은 시험판 순번, 글자가 없으면 정식이라 맨 뒤.
+    /// 시험판의 끝 두 자리는 '정식 번호 + 순번': 3.0.0a → 3.0.01a → 3.0.02a → 3.0.0 → 3.0.11a → 3.0.1
+    /// </summary>
     private static (int, int, int, int, int)? Order(string? name)
     {
         var letter = Final;
@@ -209,6 +212,13 @@ public static class Updater
             letter = name[^1] - 'a';
             name = name[..^1];
         }
-        return Version.TryParse(name, out var v) ? (v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision), letter) : null;
+        if (!Version.TryParse(name, out var v)) return null;
+        var build = Math.Max(0, v.Build);
+        if (letter != Final && name!.Split('.') is { Length: 3 } parts && parts[2].Length == 2)
+        {
+            letter += build % 10 * 26;
+            build /= 10;
+        }
+        return (v.Major, v.Minor, build, Math.Max(0, v.Revision), letter);
     }
 }
