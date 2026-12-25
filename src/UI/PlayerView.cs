@@ -1013,7 +1013,7 @@ public sealed class PlayerView : Grid
     {
         var ids = _p.Queue.Take(_p.Repeat != RepeatMode.Off ? _p.QueueEnd : _p.ShowAutoplayToggle ? _p.AutoStart : _p.Queue.Count).Select(t => t.VideoId).Distinct().ToList();
         if (ids.Count == 0) return;
-        if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
+        if (!Auth.IsLoggedIn) { Toast.NeedLogin(); return; }
         List<(string Title, string PlaylistId, bool Contains)> lists;
         try { lists = await InnerTube.Instance.MyPlaylists(ids[0]); }
         catch (Exception e) { Log.Warn($"재생목록 목록 실패: {e.Message}"); lists = new(); }

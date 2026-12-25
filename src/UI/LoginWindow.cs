@@ -17,6 +17,14 @@ public sealed class LoginWindow : Window
 
     public Task<bool> Result => _done.Task;
 
+    /// <summary>로그인 창을 열고, 로그인하면 화면을 새로 불러온다</summary>
+    internal static async void Ask()
+    {
+        var w = new LoginWindow();
+        w.Activate();
+        if (await w.Result) App.MainWin?.ReloadAll();
+    }
+
     public LoginWindow()
     {
         Title = "YouTube Music 로그인";

@@ -330,7 +330,7 @@ public static class TrackMenu
             return;
         }
         var q = await InnerTube.Instance.GetQueue(videoId, playlistId, @params);
-        if (q.Tracks.Count == 0) return;
+        if (q.Tracks.Count == 0) { Toast.Show("재생할 곡 없음"); return; }
         var start = videoId == null ? 0 : Math.Max(0, q.Tracks.FindIndex(x => x.VideoId == videoId));
         await p.PlayList(q.Tracks, start, q.Title ?? title, q.AutomixPlaylistId, q.AutomixParams, sources: new[] { playlistId });
     }
@@ -373,7 +373,8 @@ public static class TrackMenu
             {
                 var on = key == "subscribeEndpoint";
                 var ok = node.P("channelIds", 0).Str() is { } ch && await api.Subscribe(ch, on);
-                Toast.Show(!ok ? "로그인 필요" : on ? "구독 완료" : "구독 취소됨");
+                if (!ok) Toast.Failed(on ? "구독하지 못함" : "구독을 취소하지 못함");
+                else Toast.Show(on ? "구독 완료" : "구독 취소됨");
                 return ok;
             }
             case "queueAddEndpoint":
@@ -402,13 +403,15 @@ public static class TrackMenu
             case "feedbackEndpoint":
             {
                 var ok = node.P("feedbackToken").Str() is { } tok && await api.Feedback(tok);
-                Toast.Show(ok ? Done(text) : "로그인 필요");
+                if (ok) Toast.Show(Done(text));
+                else Toast.Failed($"'{text}' 실패");
                 return true;
             }
             case "likeEndpoint":
             {
                 var ok = await api.RateTarget(node.P("target") ?? new JsonObject(), node.P("status").Str() ?? "INDIFFERENT");
-                Toast.Show(ok ? Done(text) : "로그인 필요");
+                if (ok) Toast.Show(Done(text));
+                else Toast.Failed($"'{text}' 실패");
                 return true;
             }
             case "playlistEditEndpoint":
@@ -491,7 +494,8 @@ public static class TrackMenu
         try
         {
             var ok = await InnerTube.Instance.Rate(t.VideoId, like);
-            Toast.Show(!ok ? "로그인 필요" : like switch
+            if (!ok) Toast.Failed("반영하지 못함");
+            else Toast.Show(like switch
             {
                 true => "좋아요 표시한 노래에 추가됨",
                 false => "싫어요 표시됨",

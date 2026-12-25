@@ -81,7 +81,7 @@ public sealed class MainWindow : Window
         Title = AppIdentity.Name;
         Player = new PlayerService(DispatcherQueue.GetForCurrentThread());
         Auth.SessionLost += () => DispatcherQueue.TryEnqueue(() => _ = LoginWindow.Recover(reload: false));
-        Player.QueueUndoAvailable += restore => Toast.Show("대기열에서 삭제됨", restore);
+        Player.QueueUndoAvailable += restore => Toast.Show("현재 재생목록에서 삭제됨", restore);
         ExtendsContentIntoTitleBar = true;
         PlaceWindow();
         // 작업 표시줄 · Alt+Tab 아이콘 (앱아이콘.svg → Assets/app.ico)

@@ -6,7 +6,7 @@ namespace OneMusic.UI;
 /// 앨범 · 플레이리스트 · 아티스트 상세 화면.
 /// 뒤로 가기 / 머리(아트 · 제목 · 가수 · 재생 · 셔플) / 곡 목록(유리 카드) / 아래 셸프(다른 앨범 · 싱글 · 관련 아티스트 …)
 /// </summary>
-public sealed class DetailView : ScrollPage
+public sealed partial class DetailView : ScrollPage
 {
     private readonly string _browseId;
     public string BrowseId => _browseId;
@@ -420,7 +420,7 @@ public sealed class DetailView : ScrollPage
                 // 앨범은 번호, 부제는 SubtitleFor (화면이 이미 말해 주는 가수는 줄마다 되풀이하지 않는다)
                 var r = new TrackRow(t, divider: i < page.Tracks.Count - 1, subtitle: SubtitleFor(page, t),
                     number: album ? i + 1 : null);
-                r.Click += row => PlayFrom(page, page.Tracks, IndexOf(page, row.Track, idx));
+                r.Click += row => PlayRow(page, row, idx);
                 _rows.Add(r);
                 list.Children.Add(r);
             }
@@ -436,6 +436,8 @@ public sealed class DetailView : ScrollPage
                 VerticalAlignment = VerticalAlignment.Top,
             };
             g.Children.Add(card);
+            // 앨범은 곡이 적고 순서에 뜻이 있어 두지 않는다
+            if (!album && page.Tracks.Count > 1) g.Children.Add(FindBar());
         }
         return g;
     }
@@ -502,7 +504,7 @@ public sealed class DetailView : ScrollPage
 
     private static async void RateAll(PageData page, bool? like, string what)
     {
-        if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
+        if (!Auth.IsLoggedIn) { Toast.NeedLogin(); return; }
         var list = page.Tracks.ToList();
         Toast.Show($"{list.Count}곡 {what} 중…");
         var ok = 0;
@@ -570,7 +572,7 @@ public sealed class DetailView : ScrollPage
             holder.Children.Clear();
             holder.Children.Add(Pill(subscribed ? "구독중" : "구독", !subscribed, async () =>
             {
-                if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
+                if (!Auth.IsLoggedIn) { Toast.NeedLogin(); return; }
                 var ok = false;
                 try { ok = await InnerTube.Instance.Subscribe(channelId, !subscribed); }
                 catch (Exception e) { Log.Warn($"구독 실패: {e.Message}"); }
@@ -782,7 +784,7 @@ public sealed class DetailView : ScrollPage
             return;
         }
         if (page.Tracks.Count == 0) return;
-        var list = shuffle ? page.Tracks.OrderBy(_ => Random.Shared.Next()).ToList() : page.Tracks;
+        var list = shuffle ? page.Tracks.OrderBy(_ => Random.Shared.Next()).ToList() : _order != 0 ? Sorted().Select(r => r.Track).ToList() : page.Tracks;
         PlayFrom(page, list, 0, shuffle);
     }
 
@@ -814,7 +816,8 @@ public sealed class DetailView : ScrollPage
         page.Tracks.RemoveAll(t => t.VideoId == removedVideoId);
         _known.Remove(removedVideoId);
         Fold.Remove(row);
-        if (_rows.Count > 0) _rows[^1].Divider = false;
+        if (_order != 0 || _find.Length > 0) Arrange(false);
+        else if (_rows.Count > 0) _rows[^1].Divider = false;
     }
 
     private void OnPlaylistDeleted(string playlistId)
@@ -846,12 +849,13 @@ public sealed class DetailView : ScrollPage
             var idx = page.Tracks.Count - 1;
             var r = new TrackRow(t, divider: false, subtitle: SubtitleFor(page, t),
                 number: album ? idx + 1 : null);
-            r.Click += row => PlayFrom(page, page.Tracks, IndexOf(page, row.Track, idx));
+            r.Click += row => PlayRow(page, row, idx);
             _rows.Add(r);
             var at = _sentinel != null && _trackList.Children.Contains(_sentinel) ? _trackList.Children.Count - 1 : _trackList.Children.Count;
             _trackList.Children.Insert(at, r);
         }
         if (_pager?.HasMore != true && _sentinel != null) _trackList.Children.Remove(_sentinel);
+        if (_order != 0 || _find.Length > 0) Arrange(false);
         MarkCurrent();
     }
 
@@ -861,8 +865,13 @@ public sealed class DetailView : ScrollPage
         {
             var q = await InnerTube.Instance.GetQueue(null, playlistId);
             if (q.Tracks.Count > 0) await PlayerService.Instance.PlayList(q.Tracks, 0, q.Title ?? title, q.AutomixPlaylistId, q.AutomixParams, sources: new[] { playlistId });
+            else Toast.Show("재생할 곡 없음");
         }
-        catch (Exception e) { Log.Error("목록 재생 실패", e); }
+        catch (Exception e)
+        {
+            Log.Error("목록 재생 실패", e);
+            Toast.Show(Notice.Say("재생하지 못함", e));
+        }
     }
 
     private void MarkCurrent()

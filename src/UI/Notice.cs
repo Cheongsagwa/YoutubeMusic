@@ -8,6 +8,18 @@ internal static class Notice
 
     internal static string Say(string what, Exception e) => Offline(e) ? $"{what}. 인터넷 연결 확인 필요" : what;
 
+    /// <summary>번역하기 전 한 번만 묻는다. 동의는 설정에 남는다</summary>
+    internal static async Task<bool> AllowTranslate()
+    {
+        var s = OneMusic.Core.Settings.Current;
+        if (s.TranslateAllowed) return true;
+        var prompt = Theme.Text("번역할 가사 · 댓글 텍스트만 Google 번역으로 전송. 다시 묻지 않음", 15, FontWeights.Normal, Theme.OnSurface, 6);
+        if (!await OneDialog.Show("한국어로 번역", prompt, "번역")) return false;
+        s.TranslateAllowed = true;
+        s.Save();
+        return true;
+    }
+
     internal static FrameworkElement Retry(string text, Action again, Thickness margin = default)
     {
         var box = new StackPanel { Spacing = 12, Margin = margin, HorizontalAlignment = HorizontalAlignment.Left };

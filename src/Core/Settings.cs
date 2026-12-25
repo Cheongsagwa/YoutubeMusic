@@ -36,6 +36,8 @@ public sealed class Settings
     public string? YtDlpFastBroken { get; set; }
     /// <summary>업데이트를 베타 채널에서도 받는다 (끄면 정식판만)</summary>
     public bool BetaChannel { get; set; }
+    /// <summary>번역할 글을 Google 로 보내는 데 한 번 동의했다 (가사 · 댓글 공통 — 앱을 다시 켜도 묻지 않는다)</summary>
+    public bool TranslateAllowed { get; set; }
     public int WindowWidth { get; set; }
     public int WindowHeight { get; set; }
 

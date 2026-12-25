@@ -536,6 +536,17 @@ public static class Toast
     }
 
     public static void Show(string message) => Show(message, null);
+
+    /// <summary>로그인해야 되는 일 — 바로 로그인할 수 있게</summary>
+    internal static void NeedLogin() => Show("로그인 필요", LoginWindow.Ask, "로그인");
+
+    /// <summary>계정 동작이 안 됐을 때 — 로그인 전이면 로그인, 로그인했는데도 안 되면 무엇이 안 됐는지</summary>
+    internal static void Failed(string what)
+    {
+        if (Auth.IsLoggedIn) Show(what);
+        else NeedLogin();
+    }
+
     // 음량 표시와 실행 취소는 수명과 클릭 대상이 서로 다르다.
     public static async void ShowVolume(double value)
     {
@@ -567,14 +578,15 @@ public static class Toast
         else Anim.Slide(_volumeHost, target, 290);
     }
 
-    public static async void Show(string message, Action? restore)
+    /// <param name="action">restore 단추의 이름</param>
+    public static async void Show(string message, Action? restore, string action = "실행 취소")
     {
         if (_box == null || _text == null) return;
         var g = ++_gen;
         _noticeActive = true;
         _progress = false;
         _restore = restore;
-        _undo!.Content = "실행 취소";
+        _undo!.Content = action;
         _undo.Visibility = restore == null ? Visibility.Collapsed : Visibility.Visible;
         _box.Padding = restore == null ? new Thickness(20, 10, 20, 10) : new Thickness(20, 6, 6, 6);
         _box.IsHitTestVisible = false;

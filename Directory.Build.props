@@ -6,6 +6,6 @@
   <PropertyGroup>
     <Version>3.0.0</Version>
     <!-- 화면 · 업데이트에 쓰는 이름. 시험판은 글자를 붙이고(3.0.0a), 정식은 위와 똑같이 -->
-    <InformationalVersion>3.0.07a</InformationalVersion>
+    <InformationalVersion>3.0.08a</InformationalVersion>
   </PropertyGroup>
 </Project>

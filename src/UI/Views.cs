@@ -33,15 +33,21 @@ public static class Play
             {
                 var q = await InnerTube.Instance.GetQueue(c.VideoId, c.PlaylistId);
                 if (q.Tracks.Count > 0) await p.PlayList(q.Tracks, 0, q.Title ?? c.Title, q.AutomixPlaylistId, q.AutomixParams, sources: new[] { c.PlaylistId, c.BrowseId });
+                else Toast.Show("재생할 곡 없음");
                 return;
             }
             if (c.BrowseId != null)
             {
                 var list = await InnerTube.Instance.BrowseTracks(c.BrowseId);
                 if (list.Count > 0) await p.PlayList(list, 0, c.Title, sources: new[] { c.BrowseId });
+                else Toast.Show("재생할 곡 없음");
             }
         }
-        catch (Exception e) { Log.Error("카드 재생 실패", e); }
+        catch (Exception e)
+        {
+            Log.Error("카드 재생 실패", e);
+            Toast.Show(Notice.Say("재생하지 못함", e));
+        }
     }
 }
 
@@ -232,12 +238,7 @@ public sealed class ShelvesView : ScrollPage
         SmoothShape.Pill(btn, Colors.White);
         btn.Child = Theme.Text("구글 계정으로 로그인", 15, FontWeights.Bold, Colors.Black);
         Anim.Pressable(btn);
-        btn.Tapped += async (_, _) =>
-        {
-            var w = new LoginWindow();
-            w.Activate();
-            if (await w.Result) App.MainWin?.ReloadAll();
-        };
+        btn.Tapped += (_, _) => LoginWindow.Ask();
         card.Children.Add(btn);
         return border;
     }
@@ -329,7 +330,7 @@ public sealed class ShelvesView : ScrollPage
                     // 보관함: 오른쪽에 정렬 (최근 활동 · 가나다순 · 가나다 역순)
                     var row = new Grid();
                     row.Children.Add(chipRow);
-                    var sort = SortPill();
+                    var sort = SortPill(SortNames, () => _sort, i => { _sort = i; Reload(); });
                     sort.HorizontalAlignment = HorizontalAlignment.Right;
                     sort.VerticalAlignment = VerticalAlignment.Center;
                     sort.Margin = new Thickness(0, 12, Right, 0);
@@ -435,11 +436,11 @@ public sealed class ShelvesView : ScrollPage
     private int _sort;
     private static readonly string[] SortNames = ["최근 활동", "가나다순", "가나다 역순"];
 
-    /// <summary>보관함 정렬 알약 — 'Recent activity ⌄' 처럼 테두리 알약, 누르면 메뉴</summary>
-    private FrameworkElement SortPill()
+    /// <summary>정렬 알약 (보관함 · 재생목록) — 'Recent activity ⌄' 처럼 테두리 알약, 누르면 메뉴</summary>
+    internal static FrameworkElement SortPill(string[] names, Func<int> now, Action<int> pick)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var label = Theme.Text(SortNames[_sort], 14, FontWeights.SemiBold, Theme.OnSurface);
+        var label = Theme.Text(names[now()], 14, FontWeights.SemiBold, Theme.OnSurface);
         label.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(label);
         row.Children.Add(Theme.Icon(Icons.ChevronDown, 16, Colors.White, stroke: true, strokeWidth: 2));
@@ -458,10 +459,10 @@ public sealed class ShelvesView : ScrollPage
         pill.Tapped += (_, _) =>
         {
             var m = new OneMenu();
-            for (var i = 0; i < SortNames.Length; i++)
+            for (var i = 0; i < names.Length; i++)
             {
                 var k = i;
-                m.Item(SortNames[i], Icons.Stats, () => { _sort = k; Reload(); }, check: i == _sort);
+                m.Item(names[i], Icons.Stats, () => { label.Text = names[k]; pick(k); }, check: i == now());
             }
             m.Show(pill);
         };

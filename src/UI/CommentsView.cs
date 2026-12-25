@@ -218,7 +218,7 @@ public sealed class CommentsView : Grid
     {
         var text = _input.Text.ReplaceLineEndings("\n").Trim();
         if (text.Length == 0 || _createParams == null) return;
-        if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
+        if (!Auth.IsLoggedIn) { Toast.NeedLogin(); return; }
         var forVideo = _for;
         _input.IsEnabled = false;
         try
@@ -589,7 +589,7 @@ public sealed class CommentsView : Grid
             body.Children.Insert(body.Children.IndexOf(thread), box);
             replyClicked = () =>
             {
-                if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
+                if (!Auth.IsLoggedIn) { Toast.NeedLogin(); return; }
                 if (Fold.IsOpen(box)) { Fold.Close(box); return; }
                 Fold.Open(box, 6);
                 (box.Children.OfType<StackPanel>().FirstOrDefault()?.Children.OfType<TextBox>().FirstOrDefault())?.Focus(FocusState.Programmatic);
@@ -621,7 +621,7 @@ public sealed class CommentsView : Grid
         Draw();
         async void Press(bool up)
         {
-            if (!Auth.IsLoggedIn) { Toast.Show("로그인 필요"); return; }
+            if (!Auth.IsLoggedIn) { Toast.NeedLogin(); return; }
             var on = up ? state == "LIKED" : state == "DISLIKED";
             var action = up ? (on ? c.UnlikeAction : c.LikeAction) : (on ? c.UndislikeAction : c.DislikeAction);
             if (action == null) { Toast.Show("이 댓글에는 사용할 수 없음"); return; }
@@ -677,7 +677,6 @@ public sealed class CommentsView : Grid
     }
 
     private const string HeartPath = "M12 20.6C5.6 15.6 3 12.4 3 8.8A4.8 4.8 0 0 1 12 6.6A4.8 4.8 0 0 1 21 8.8C21 12.4 18.4 15.6 12 20.6Z";
-    private static bool _translateConsent;
 
     /// <summary>외국어 댓글의 '번역' ↔ '원문 보기'. 번역은 한 번만 받고, 펼쳐 둔 긴 댓글은 펼친 채로 바꾼다</summary>
     private static Border TranslateButton(Comment c, ContentControl words)
@@ -695,13 +694,7 @@ public sealed class CommentsView : Grid
             {
                 if (korean == null)
                 {
-                    if (!_translateConsent)
-                    {
-                        var prompt = Theme.Text("번역할 댓글 텍스트만 Google 번역으로 전송. 앱을 끌 때까지 다시 묻지 않음",
-                            15, FontWeights.Normal, Theme.OnSurface, 6);
-                        if (!await OneDialog.Show("한국어로 번역", prompt, "번역")) return;
-                        _translateConsent = true;
-                    }
+                    if (!await Notice.AllowTranslate()) return;
                     label.Text = "번역 중";
                     korean = await LyricsTranslation.TranslateTextAsync(original, CancellationToken.None);
                 }

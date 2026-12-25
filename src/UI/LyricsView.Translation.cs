@@ -26,7 +26,7 @@ public sealed partial class LyricsView
     private readonly FrameworkElement _translateIcon = Theme.Icon(TranslatePath, 24, Colors.White, stroke: true, strokeWidth: 1.4);
     private readonly FrameworkElement _translatedIcon = Theme.Icon(TranslatePath, 24, Colors.Black, stroke: true, strokeWidth: 1.4);
     private List<LyricLine>? _original, _korean;
-    private bool _translated, _consented;
+    private bool _translated;
     private CancellationTokenSource? _translation;
 
     private void BuildTranslateButton()
@@ -112,13 +112,7 @@ public sealed partial class LyricsView
             _translation = pending;
             try
             {
-                if (!_consented)
-                {
-                    var prompt = Theme.Text("번역할 가사 텍스트만 Google 번역으로 전송. 앱을 끌 때까지 다시 묻지 않음",
-                        15, FontWeights.Normal, Theme.OnSurface, 6);
-                    if (!await OneDialog.Show("한국어로 번역", prompt, "번역") || pending.IsCancellationRequested) return;
-                    _consented = true;
-                }
+                if (!await Notice.AllowTranslate() || pending.IsCancellationRequested) return;
                 UpdateTranslateButton();
                 var result = await LyricsTranslation.TranslateAsync(source, pending.Token);
                 if (pending.IsCancellationRequested || _original != source) return;

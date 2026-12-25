@@ -47,7 +47,7 @@ internal static class ArtDrop
                 panel.Children.Add(zone);
             }
             if (win.Player.Current?.VideoId != track.VideoId)
-                Target("대기열에 추가", () => { win.Player.AddToQueue(track); Toast.Show("현재 재생목록에 추가됨"); });
+                Target("현재 재생목록에 추가", () => { win.Player.AddToQueue(track); Toast.Show("현재 재생목록에 추가됨"); });
             else if (!Auth.IsLoggedIn) { e.Cancel = true; Clear(); return; }
             if (Auth.IsLoggedIn) Target("재생목록에 저장", () => TrackMenu.SaveFromDrop(win.Bar, track));
             win.Root.Children.Add(panel);

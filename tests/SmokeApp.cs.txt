@@ -412,6 +412,12 @@ public partial class App : Application
             if (!(bool)Notif("_progress")! || !"취소".Equals(((Button)Notif("_undo")!).Content)) throw new Exception("progress notice");
             Toast.Show("test", () => {});
             if ((bool)Notif("_progress")! || !"실행 취소".Equals(((Button)Notif("_undo")!).Content)) throw new Exception("progress notice end");
+            // 로그인 알림은 [로그인] 단추, 번역 동의는 설정 파일에 남는다
+            Toast.NeedLogin();
+            if (!"로그인".Equals(((Button)Notif("_undo")!).Content) || ((Button)Notif("_undo")!).Visibility != Visibility.Visible) throw new Exception("login notice");
+            Toast.Show("test", () => {});
+            var kept = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(new Settings { TranslateAllowed = true }))!;
+            if (!kept.TranslateAllowed || new Settings().TranslateAllowed) throw new Exception("translate consent");
             var zoomed = new Cover(null, 50, 50, 50, 8);
             root.Children.Add(zoomed);
             root.Measure(new Size(440,240)); root.Arrange(new Rect(0,0,440,240)); root.UpdateLayout();
@@ -611,6 +617,7 @@ public partial class App : Application
             CheckRepeat();
             CheckCredits();
             CheckArtistTop();
+            CheckFind();
             CheckUpdateDialog();
             CheckTray();
             await CheckDialogs();
@@ -1260,6 +1267,52 @@ public partial class App : Application
         Layout(1100);
         var spread = ((Panel)((Border)((StackPanel)top.Children[0]).Children[1]).Child).Children.Cast<FrameworkElement>().Select(Of).ToList();
         if (Math.Abs(spread[0].Top - spread[1].Top) > 0.5 || spread[1].Left < spread[0].Right || spread[2].Top < spread[0].Bottom) throw new Exception("artist songs columns");
+        host.Children.Clear();
+    }
+    // 재생목록 안 곡 찾기 · 순서 바꾸기
+    static void CheckFind()
+    {
+        Track T(string title, string artist, string? album = null) => new(title, title, artist, album, null, 30);
+        var tracks = new List<Track> { T("밤편지", "아이유", "Palette"), T("Ditto", "NewJeans"), T("한 페이지가 될 수 있게", "DAY6", "The Book of Us"), T("가을 아침", "아이유") };
+        string Titles(IEnumerable<Track> list) => string.Join("/", list.Select(x => x.Title));
+        void Same(string got, string want) { if (got != want) throw new Exception($"find: {got} != {want}"); }
+        foreach (var (q, want) in new[] { ("아이유", "밤편지/가을 아침"), ("new jeans", "Ditto"), ("한페이지", "한 페이지가 될 수 있게"), ("ㅂㅍㅈ", "밤편지"), ("바", "밤편지"), ("앙", "밤편지/가을 아침"), ("book", "한 페이지가 될 수 있게"), ("없는말", ""), (" ", "밤편지/Ditto/한 페이지가 될 수 있게/가을 아침") })
+            Same(Titles(tracks.Where(x => TrackFind.Match(x, TrackFind.Clean(q)))), want);
+        Same(Titles(TrackFind.Sort(tracks, 1, x => x)), "가을 아침/한 페이지가 될 수 있게/Ditto/밤편지");
+        var byTitle = Titles(TrackFind.Sort(tracks, 2, x => x));
+        if (byTitle.IndexOf("가을") > byTitle.IndexOf("밤편지") || byTitle.IndexOf("밤편지") > byTitle.IndexOf("한 페이지")) throw new Exception("find title order " + byTitle);
+
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var view = new DetailView("VLtest");
+        object? Field(string name) => typeof(DetailView).GetField(name, flags)!.GetValue(view);
+        object? Call(string name, params object[] args) => typeof(DetailView).GetMethod(name, flags)!.Invoke(view, args);
+        PageData Page(PageKind kind) => new(kind, "P", null, null, null, null, null, null, tracks.ToList(), null, null, new List<Shelf>(), null, null);
+        var page = Page(PageKind.Playlist);
+        typeof(DetailView).GetField("_page", flags)!.SetValue(view, page);
+        foreach (var x in tracks) ((HashSet<string>)Field("_known")!).Add(x.VideoId);
+        var g = (Grid)Call("BuildTwoColumn", page)!;
+        if (g.Children.Count != 2) throw new Exception("find bar missing");
+        var host = new Grid { Width = 760, Children = { g } };
+        var window = new Window { Content = host };
+        host.Measure(new Size(760, 900)); host.Arrange(new Rect(0, 0, 760, 900)); host.UpdateLayout();
+        Rect Of(FrameworkElement el) => el.TransformToVisual(host).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+        Rect card = Of((FrameworkElement)g.Children[0]), bar = Of((FrameworkElement)g.Children[1]);
+        if (Math.Abs(card.Top - bar.Bottom - 12) > 1 || Math.Abs(card.Right - bar.Right) > 1 || bar.Top < 0) throw new Exception($"find bar place {bar} {card}");
+        var list = (StackPanel)Field("_trackList")!;
+        string Shown() => Titles(list.Children.OfType<TrackRow>().Where(r => r.Visibility == Visibility.Visible).Select(r => r.Track));
+        Call("Find", "아이유"); Same(Shown(), "밤편지/가을 아침");
+        typeof(DetailView).GetField("_order", flags)!.SetValue(view, 1);
+        Call("Arrange", true); Same(Shown(), "가을 아침/밤편지");
+        // 이어 받은 곡도 같은 순서 · 같은 말로 걸러진다
+        Call("OnMoreTracks", new List<Track> { T("Blueming", "아이유"), T("ETA", "NewJeans") });
+        Call("Arrange", true); Same(Shown(), "Blueming/가을 아침/밤편지");
+        Call("Find", "없는말"); if (Shown() != "" || !list.Children.Contains((UIElement)Field("_none")!)) throw new Exception("find empty");
+        Call("Find", ""); Same(Shown(), "ETA/Blueming/가을 아침/한 페이지가 될 수 있게/Ditto/밤편지");
+        if (list.Children.Contains((UIElement)Field("_none")!)) throw new Exception("find empty left");
+        typeof(DetailView).GetField("_order", flags)!.SetValue(view, 0);
+        Call("Arrange", true); Same(Shown(), "밤편지/Ditto/한 페이지가 될 수 있게/가을 아침/Blueming/ETA");
+        Same(Titles(page.Tracks), Shown());
+        if (((Grid)typeof(DetailView).GetMethod("BuildTwoColumn", flags)!.Invoke(new DetailView("MPREtest"), [Page(PageKind.Album)])!).Children.Count != 1) throw new Exception("find bar on album");
         host.Children.Clear();
     }
     // 회색 자리의 잔상: 내용이 놓이며 본문 칸이 오른쪽으로 옮겨 가도 제자리에서 사라진다

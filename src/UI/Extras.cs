@@ -128,7 +128,8 @@ public static class Shortcuts
     private static async Task Rate(Track t, bool like)
     {
         var ok = await InnerTube.Instance.Rate(t.VideoId, like);
-        Toast.Show(!ok ? "로그인 필요" : like ? "좋아요 표시한 노래에 추가됨" : "싫어요 표시됨");
+        if (!ok) Toast.Failed(like ? "좋아요 실패" : "싫어요 실패");
+        else Toast.Show(like ? "좋아요 표시한 노래에 추가됨" : "싫어요 표시됨");
         if (ok && !like && PlayerService.Instance.Current?.VideoId == t.VideoId) _ = PlayerService.Instance.Next();
     }
 
@@ -383,12 +384,7 @@ public static class AccountMenu
         // 로그인 전엔 로그인이 가장 먼저 할 일
         if (!Auth.IsLoggedIn)
         {
-            m.Item("구글 계정으로 로그인", Icons.Person, async () =>
-            {
-                var lw = new LoginWindow();
-                lw.Activate();
-                if (await lw.Result) w.ReloadAll();
-            });
+            m.Item("구글 계정으로 로그인", Icons.Person, LoginWindow.Ask);
             m.Separator();
         }
         var p = PlayerService.Instance;
