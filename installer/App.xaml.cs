@@ -16,7 +16,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, a) => { Log(a.Exception.ToString()); };
         AppDomain.CurrentDomain.UnhandledException += (_, a) => Log(a.ExceptionObject.ToString() ?? "");
         Exit += (_, a) => Log($"종료 (코드 {a.ApplicationExitCode})");
-        // 앱 안 업데이트: --update --pid <앱> [--restart] — 창 없이 앱이 꺼지길 기다렸다 깔고 끝낸다
+        // 앱 안 업데이트: --update --pid <앱> [--restart] — 앱이 꺼지길 기다렸다 작은 진행 창(UpdateWindow)만 띄우고 깔고 끝낸다
         if (e.Args.Contains("--update"))
         {
             // StartupUri = null 은 ArgumentNullException 으로 죽는다 — 2.3.3 까지 앱 안 업데이트가 한 번도 안 깔리던 원인.

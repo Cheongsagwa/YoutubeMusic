@@ -13,6 +13,8 @@ public static class OneDialog
     private static XRect? _smoke;
 
     public static bool IsOpen => _open != null;
+    /// <summary>대화상자가 쓸 수 있는 높이 (창 위아래 여백을 뺀다)</summary>
+    internal static double Room => Math.Max(240, (_layer?.XamlRoot?.Size.Height ?? 800) - 80);
 
     public static void Attach(Grid root)
     {
@@ -21,6 +23,7 @@ public static class OneDialog
     }
 
     /// <summary>확인을 누르면 true. ready 에 '확인 누르기' 동작을 넘겨 준다 (입력 칸 Enter 용)</summary>
+    /// <summary>primary 가 "" 이면 아래 버튼 없이 오른쪽 위 X 로 닫는다 (보기만 하는 창)</summary>
     /// <summary>plain 이면 버튼 하나를 흰색 대신 회색으로 (진행 중 '취소' 처럼 강조할 게 아닌 버튼)</summary>
     public static Task<bool> Show(string title, FrameworkElement? content, string primary, string close = "취소", Action<Action>? ready = null, double width = 420, bool plain = false)
     {
@@ -35,13 +38,22 @@ public static class OneDialog
 
         var stack = new StackPanel { Spacing = 16 };
         var t = Theme.Text(title, 20, FontWeights.ExtraBold, Theme.OnSurface, 2);
-        stack.Children.Add(t);
+        if (primary.Length > 0) stack.Children.Add(t);
+        else if (title.Length > 0) // 제목까지 "" 이면 내용이 머리를 직접 그린다
+        {
+            var top = new Grid();
+            t.VerticalAlignment = VerticalAlignment.Center;
+            t.Margin = new Thickness(0, 0, 48, 0);
+            top.Children.Add(t);
+            top.Children.Add(CloseMark());
+            stack.Children.Add(top);
+        }
         if (content != null) stack.Children.Add(content);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         // close 가 "" 이면 확인 버튼 하나만 (알려 주기만 하는 창)
         if (close.Length > 0) buttons.Children.Add(Button(close, false, () => Finish(false)));
-        buttons.Children.Add(Button(primary, !plain, () => Finish(true)));
-        stack.Children.Add(buttons);
+        if (primary.Length > 0) buttons.Children.Add(Button(primary, !plain, () => Finish(true)));
+        if (primary.Length > 0) stack.Children.Add(buttons);
         _card = new Border
         {
             Width = width,
@@ -63,6 +75,15 @@ public static class OneDialog
         Anim.PopSpring(_card);
         ready?.Invoke(() => Finish(true));
         return tcs.Task;
+    }
+
+    /// <summary>오른쪽 위 X</summary>
+    internal static IconButton CloseMark()
+    {
+        var x = new IconButton(36) { Content = Theme.Icon(Icons.Close, 20, Colors.White, stroke: true), HorizontalAlignment = HorizontalAlignment.Right };
+        Tip.Set(x, "닫기");
+        x.Click += () => Finish(false);
+        return x;
     }
 
     /// <summary>그림 하나를 크게 (버튼 없이) — 아무 데나 누르거나 Esc 로 닫는다</summary>

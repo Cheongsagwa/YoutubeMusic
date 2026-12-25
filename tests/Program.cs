@@ -85,6 +85,12 @@ if (variant == "after")
         var ok = Got(stable, false, "2.5.15") == "2.5.16" && Got(stable, false, "2.5.16.1") == null && Got(Rel("v9.0.0.1-beta", true), false, "2.5.16") == null
             && Got(list, true, "2.5.16") == "2.5.16.2 베타" && Got(list, true, "2.5.16.1") == "2.5.16.2 베타" && Got(list, true, "2.5.16.2") == null
             && Got($"[{Rel("v2.5.17", false)},{Rel("v2.5.16.2-beta", true)}]", true, "2.5.16.2") == "2.5.17"
+            // 3.0 부터 시험판은 3.0.0a(태그 v3.0.0-beta) → 3.0.0b → 3.0.0 → 3.0.1a
+            && Got($"[{Rel("v3.0.0-beta", true)},{stable}]", true, "2.5.16.13") == "3.0.0a" && Got(Rel("v3.0.0-beta", true), true, "3.0.0a") == null
+            && Got($"[{Rel("v3.0.0b", true)},{Rel("v3.0.0-beta", true)}]", true, "3.0.0a") == "3.0.0b"
+            && Got($"[{Rel("v3.0.0-beta", true)},{Rel("v3.0.0", false)}]", true, "3.0.0a") == "3.0.0" && Got(Rel("v3.0.0", false), false, "3.0.0b") == "3.0.0"
+            && Got(Rel("v3.0.0", false), false, "2.5.16") == "3.0.0" && Got($"[{Rel("v3.0.0", false)},{Rel("v3.0.0b", true)}]", true, "3.0.0") == null
+            && Got(Rel("v3.0.0b", true), false, "2.5.16") == null && Got($"[{Rel("v3.0.1a", true)},{Rel("v3.0.0", false)}]", true, "3.0.0") == "3.0.1a"
             && Got($"[{Rel("v3.0.0", false, draft: true)},{Rel("v2.9.0", false, "other.zip")},{stable}]", true, "2.5.15") == "2.5.16";
         if (!ok) throw new Exception("업데이트 채널");
         Console.WriteLine("PASS | stable and beta update channels");

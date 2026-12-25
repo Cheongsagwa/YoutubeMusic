@@ -178,6 +178,8 @@ public sealed class FloatingBar : Grid
     private bool _wasPlaying;
     private long? _busySince;
     public event Action? OpenPlayer;
+    /// <summary>가사 한 줄을 눌렀을 때 — 재생 화면의 가사 탭으로</summary>
+    public event Action? OpenLyrics;
     private readonly DispatcherQueueTimer _tick; // 필드로 붙잡아 둬야 GC 에 수거되지 않는다
 
     public FloatingBar()
@@ -243,10 +245,11 @@ public sealed class FloatingBar : Grid
         var info = _info = new StackPanel { Width = 240, Margin = new Thickness(InfoGap, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         info.Children.Add(_title);
         info.Children.Add(_artist);
-        // 가수 이름을 누르면 아티스트 화면
+        // 가수 이름을 누르면 아티스트 화면 — 글자 오른쪽 빈 곳은 바의 나머지처럼 재생 화면을 연다
+        _artist.HandOnText();
         _artist.Tapped += (_, e) =>
         {
-            if (_p.Current?.ArtistId is not { } id) return;
+            if (_p.Current?.ArtistId is not { } id || e.GetPosition(_artist).X > _artist.TextWidth) return;
             e.Handled = true;
             App.MainWin?.OpenBrowse(id);
         };
@@ -256,6 +259,11 @@ public sealed class FloatingBar : Grid
         _lyric.Child = _lyricText;
         _lyric.VerticalAlignment = VerticalAlignment.Center;
         Anim.V(_lyric).Opacity = 0;
+        Anim.FadeBg(_lyric);
+        Anim.Pressable(_lyric);
+        _lyric.PointerEntered += (_, _) => _lyric.Background = Theme.B(Theme.ChipHover);
+        _lyric.PointerExited += (_, _) => _lyric.Background = Theme.B(Theme.Chip);
+        _lyric.Tapped += (_, e) => { e.Handled = true; OpenLyrics?.Invoke(); };
         mid.Children.Add(_art);
         mid.Children.Add(info);
         // 곡 이름 옆 ⋮ (pear 재생 바) — 곡 메뉴

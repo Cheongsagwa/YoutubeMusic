@@ -397,6 +397,8 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var file = IOPath.Combine(AppContext.BaseDirectory,"result.txt");
+        // 시험용 창이 메모리에서 치워지면 '마지막 창이 닫힘' 으로 앱이 결과 없이 꺼질 수 있다
+        DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         try {
             using var rt = new Microsoft.Graphics.Canvas.CanvasRenderTarget(Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice(), 52,52,96);
             var root = new Grid();
@@ -607,6 +609,9 @@ public partial class App : Application
                 Anim.SmoothCurve[0] != 0 || Anim.SmoothCurve[^1] != 1)
                 throw new Exception("motion settling");
             CheckRepeat();
+            CheckCredits();
+            CheckArtistTop();
+            CheckUpdateDialog();
             await CheckPlayingMark();
             var translation = await CheckTranslation();
             // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
@@ -755,6 +760,8 @@ public partial class App : Application
         await Layout();
         line.Text = "short"; await Layout();
         if (Of<bool>("_running")) throw new Exception("short text scrolls");
+        for (int i = 0; i < 30 && line.TextWidth is < 10 or > 100; i++) await Layout();
+        if (line.TextWidth is < 10 or > 100) throw new Exception($"text hit width {line.TextWidth}");
         line.Text = string.Concat(Enumerable.Repeat("long title ", 12)); await Layout();
         // 숨은 창에서는 Loaded 가 오지 않을 수 있다
         if (line.IsLoaded)
@@ -901,6 +908,105 @@ public partial class App : Application
             host.Children.Clear();
         }
     }
+    // 노래 크레딧: 대화상자 응답에서 역할 · 이름을 읽고, 담당자가 없으면(팟캐스트) null
+    static void CheckCredits()
+    {
+        string Reply(string sections) => "{\"onResponseReceivedActions\":[{\"openPopupAction\":{\"popup\":{\"dismissableDialogRenderer\":{\"title\":\"노래 크레딧\",\"metadata\":{\"musicMultiRowListItemRenderer\":{\"title\":{\"runs\":[{\"text\":\"T\"}]},\"subtitle\":{\"runs\":[{\"text\":\"A\"}]},\"secondTitle\":{\"runs\":[{\"text\":\"K\"}]}}}" + sections + "}}}}]}";
+        string Part(string role, string runs) => "{\"dismissableDialogContentSectionRenderer\":{\"title\":{\"runs\":[{\"text\":\"" + role + "\"}]},\"subtitle\":{\"runs\":[" + runs + "]}}}";
+        SongCredits? Read(string json) => InnerTube.ParseCredits(System.Text.Json.Nodes.JsonNode.Parse(json));
+        var c = Read(Reply(",\"sections\":[" + Part("R1", "{\"text\":\"N1\"},{\"text\":\"\\n\"},{\"text\":\"N2\"}") + "," + Part("R2", "") + "," + Part("R3", "{\"text\":\"N3 X\"},{\"text\":\"N4\"}") + "]"));
+        if (c is not { Heading: "노래 크레딧", Title: "T", Artist: "A", Kind: "K", Rows.Count: 2 } || c.Rows[0] != ("R1", "N1\nN2") || c.Rows[1] != ("R3", "N3 X\nN4")) throw new Exception("credits parse");
+        if (Read(Reply("")) != null || InnerTube.ParseCredits(null) != null) throw new Exception("empty credits");
+        var view = CreditsDialog.Build(c);
+        var host = new Grid { Width = 424, Height = 4000, Children = { view } };
+        var window = new Window { Content = host };
+        double Tall(FrameworkElement el) { host.Children.Clear(); host.Children.Add(el); host.Measure(new Size(424, 4000)); host.Arrange(new Rect(0, 0, 424, 4000)); host.UpdateLayout(); return ((Grid)el).RowDefinitions.Sum(r => r.ActualHeight); }
+        var plain = Tall(view);
+        // 두 역할은 같은 줄 · 같은 높이의 블록
+        var blocks = ((Grid)view).Children.Cast<Border>().ToList();
+        if (blocks.Count != 3 || Math.Abs(blocks[1].ActualHeight - blocks[2].ActualHeight) > 0.5 || Grid.GetRow(blocks[1]) != Grid.GetRow(blocks[2])) throw new Exception("credits blocks");
+        // 긴 제목은 잘리지 않고 줄이 늘어난다
+        var tall = CreditsDialog.Build(c with { Title = string.Join(" ", Enumerable.Repeat("Soundtrack", 40)) });
+        var grown = Tall(tall);
+        if (grown < plain + 100) throw new Exception($"credits title cut {plain} {grown}");
+        var song = (Grid)((Border)((Grid)tall).Children[0]).Child;
+        if (((StackPanel)song.Children[1]).Children.Cast<TextBlock>().Any(t => t.IsTextTrimmed)) throw new Exception("credits title trimmed");
+        host.Children.Clear();
+    }
+    // 업데이트 창: 상태마다 그려지고, 받는 중 숫자와 바꿔 끼우기가 맞다
+    static void CheckUpdateDialog()
+    {
+        var r = new Updater.Release("3.0.0a", string.Join("\n", Enumerable.Repeat("- note line", 30)), "u", 100L << 20, null, true);
+        if (r.Label != "3.0.0a" || new Updater.Release("2.5.16.13", "", "u", 1, null, true).Label != "2.5.16.13 베타") throw new Exception("update label");
+        var stage = new MorphBox();
+        var host = new Grid { Width = 388, Height = 1200, Children = { stage } };
+        var window = new Window { Content = host };
+        stage.VerticalAlignment = VerticalAlignment.Top;
+        double Tall() { host.Measure(new Size(388, 1200)); host.Arrange(new Rect(0, 0, 388, 1200)); host.UpdateLayout(); return stage.ActualHeight; }
+        var (view, report, installing) = UpdateDialog.Downloading(r);
+        var heights = new List<double>();
+        foreach (var page in new[] { UpdateDialog.Checking(), UpdateDialog.Latest(stage), UpdateDialog.Ready(stage, r), view, UpdateDialog.Failed("T", "W", "Y", () => { }) })
+        {
+            // 창에 붙기 전에는 바로 바뀐다 — 앞 화면이 남지 않는다
+            var box = new MorphBox { VerticalAlignment = VerticalAlignment.Top };
+            box.Swap(new Border()); box.Swap(page);
+            if (box.Children.Count != 1 || box.Shown != page || !double.IsNaN(box.Height)) throw new Exception("update swap");
+            host.Children.Clear(); host.Children.Add(box); stage = box;
+            heights.Add(Tall());
+        }
+        if (heights.Any(h => h < 120 || h > 640) || heights[2] <= heights[0]) throw new Exception("update heights " + string.Join(" ", heights));
+        report(50L << 20);
+        var texts = new List<string>();
+        void Read(DependencyObject o) { if (o is TextBlock t) texts.Add(t.Text); for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Read(VisualTreeHelper.GetChild(o, i)); }
+        Read(view);
+        if (!texts.Contains("50%") || !texts.Contains("50 / 100 MB")) throw new Exception("update progress " + string.Join("|", texts));
+        installing(); texts.Clear(); Read(view);
+        if (!texts.Contains("100%")) throw new Exception("update installing");
+        if (UpdateDialog.Left(4.2) != "약 5초" || UpdateDialog.Left(61) != "약 2분") throw new Exception("update time left");
+        if (UpdateDialog.Reason(new InvalidDataException()).What == UpdateDialog.Reason(new System.Net.Http.HttpRequestException()).What) throw new Exception("update reason");
+        host.Children.Clear();
+    }
+    // 아티스트 화면: 인기곡 판과 앨범 네 장의 위아래 끝이 같고, 좁으면 앨범은 아래 셸프로 돌아간다
+    static void CheckArtistTop()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var tracks = Enumerable.Range(0, 5).Select(i => new Track("t" + i, "T" + i, "A", "B", null, 30)).ToList();
+        Card Album(int i) => new("Album " + i, "앨범 • 1975", null, false, null, "OLAK" + i, "MPREb" + i, "MUSIC_PAGE_TYPE_ALBUM");
+        var albums = new Shelf("앨범", Enumerable.Range(0, 6).Select(Album).ToList()) { MoreBrowseId = "MPAD1" };
+        PageData Page(params Shelf[] shelves) => new(PageKind.Artist, "Q", null, null, null, null, null, null, tracks, "인기곡", "VL1", shelves.ToList(), null, null);
+        var page = Page(new Shelf("동영상", new List<Card> { new("V", "", null, true, "v", null, null) }), albums);
+        if (DetailView.TopAlbums(page) != albums || DetailView.TopAlbums(Page(albums with { Items = albums.Items.Take(3).ToList() })) != null) throw new Exception("artist albums");
+        var view = new DetailView("UCtest");
+        // 앨범 카드가 창에 붙으면 재생기를 듣는다 — 곡이 없는 시험용 재생기
+        if (PlayerService.Instance == null)
+        {
+            var idle = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PlayerService));
+            typeof(PlayerService).GetProperty("Queue")!.SetValue(idle, new List<Track>());
+            typeof(PlayerService).GetProperty("Index")!.SetValue(idle, -1);
+            typeof(PlayerService).GetProperty("Instance")!.SetValue(null, idle);
+        }
+        var top = (Grid)typeof(DetailView).GetMethod("BuildArtistTop", flags)!.Invoke(view, [page])!;
+        var below = new Border();
+        typeof(DetailView).GetField("_albumShelf", flags)!.SetValue(view, below);
+        var host = new Grid { Children = { top } };
+        var window = new Window { Content = host };
+        void Layout(double w) { for (int k = 0; k < 2; k++) { host.Width = w; host.Measure(new Size(w, 900)); host.Arrange(new Rect(0, 0, w, 900)); host.UpdateLayout(); } }
+        Rect Of(FrameworkElement el) => el.TransformToVisual(host).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+        foreach (var w in new[] { 1100d, 1900d })
+        {
+            Layout(w);
+            var left = Of((FrameworkElement)((StackPanel)top.Children[0]).Children[1]);
+            var right = Of((FrameworkElement)((StackPanel)top.Children[1]).Children[1]);
+            if (Math.Abs(left.Top - right.Top) > 0.5 || Math.Abs(left.Bottom - right.Bottom) > 0.5 || Math.Abs(left.Width - right.Width) > 1) throw new Exception($"artist top {left} {right}");
+            if (Math.Abs(right.Right - (w - 48)) > 1 || below.Visibility != Visibility.Collapsed) throw new Exception("artist top width");
+            foreach (var tile in ((Grid)((StackPanel)top.Children[1]).Children[1]).Children.Cast<Grid>())
+                if (Of((FrameworkElement)tile.Children[2]).Bottom > Of((FrameworkElement)tile.Children[3]).Top) throw new Exception("artist tile overlap");
+        }
+        Layout(700);
+        if (top.Children[1].Visibility != Visibility.Collapsed || below.Visibility != Visibility.Visible) throw new Exception("artist top narrow");
+        if (Math.Abs(Of((FrameworkElement)top.Children[0]).Width - 604) > 1) throw new Exception("artist songs narrow");
+        host.Children.Clear();
+    }
     // 재생 중 표시: 곡이 바뀌면 막대가 사라지고, 흐려지는 사이 다시 재생되면 남는다
     static async Task CheckPlayingMark()
     {
@@ -923,6 +1029,20 @@ public partial class App : Application
         if (large.Children.OfType<Equalizer>().Single().RenderTransform is not ScaleTransform mark || Math.Abs(mark.ScaleX - 1.4) > 0.001) throw new Exception("large playing mark");
         large.HideBars(true); large.HideBars(false);
         large.SetPlaying(false);
+        // 재생목록 카드: 그 목록의 곡이 나오는 동안만 (자동재생 구간 · 다른 목록 · 곡 하나는 아님), 다시 켜도 남는다
+        var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PlayerService));
+        void Set(string name, object? value) => typeof(PlayerService).GetProperty(name)!.SetValue(p, value);
+        Set("Queue", Enumerable.Range(0, 3).Select(i => new Track("s" + i, "A", "B", null, null, 30)).ToList());
+        Set("AutoStart", 2); Set("Index", 1);
+        if (p.PlayingFrom("PL1", "VLPL1")) throw new Exception("source without list");
+        Set("Sources", new List<string> { "PL1", "MPREb1" });
+        if (!p.PlayingFrom("PL1") || !p.PlayingFrom(null, "VLPL1") || !p.PlayingFrom(null, "MPREb1") || p.PlayingFrom("PL2", null) || p.PlayingFrom(null, null)) throw new Exception("source match");
+        Set("Index", 2);
+        if (p.PlayingFrom("PL1")) throw new Exception("source in autoplay");
+        Set("Radio", true);
+        if (!p.PlayingFrom("PL1")) throw new Exception("source in mix");
+        var saved = System.Text.Json.JsonSerializer.Deserialize<SessionState>(System.Text.Json.JsonSerializer.Serialize(new SessionState { Sources = p.Sources }))!;
+        if (saved.Sources?.SequenceEqual(p.Sources!) != true) throw new Exception("source restore");
     }
     // 재생목록 추천 칩: 불러오기에 실패하거나 빈 목록이 오면 곡을 그대로 두고 칩을 되돌린다
     static async Task CheckQueueChips()

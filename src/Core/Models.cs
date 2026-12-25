@@ -255,6 +255,9 @@ public sealed record CommentPage(List<Comment> Items, string? Count, string? Nex
     public string? Placeholder { get; init; }
 }
 
+/// <summary>노래 크레딧 — 역할(부른 사람 · 만든 사람 …)마다 이름</summary>
+public sealed record SongCredits(string Heading, string Title, string Artist, string Kind, string? Thumb, List<(string Role, string Names)> Rows);
+
 /// <summary>이어 듣기 — 닫을 때의 재생 목록 상태 (%LocalAppData%\OneMusic\session.json)</summary>
 public sealed class SessionState
 {
@@ -267,6 +270,8 @@ public sealed class SessionState
     /// <summary>알고리즘 칩 (고른 칩 표시 포함) — 예전엔 안 남겨서 다시 켜면 칩 줄이 사라졌다</summary>
     public List<QueueChip>? AutoChips { get; set; }
     public string? QueueTitle { get; set; }
+    /// <summary>목록이 온 곳 (PlayerService.Sources)</summary>
+    public List<string>? Sources { get; set; }
 
     private static readonly string FilePath = IOPath.Combine(Log.AppDataDir, "session.json");
 

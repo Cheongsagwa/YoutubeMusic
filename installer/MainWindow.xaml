@@ -77,40 +77,48 @@
                 <TextBlock x:Name="OptionsVersion" FontSize="15" Foreground="{StaticResource Secondary}" HorizontalAlignment="Center" Margin="0,6,0,0" />
                 </StackPanel>
 
-                <!-- One UI 설정 카드 -->
-                <Border Grid.Row="1" CornerRadius="24" Background="{StaticResource Card}" Margin="0,28,0,20" Padding="22,8" VerticalAlignment="Top">
-                    <StackPanel>
-                        <Grid Margin="0,12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="설치 위치" FontSize="16" FontWeight="Bold" Foreground="{StaticResource OnSurface}" />
-                                <TextBlock x:Name="PathText" FontSize="13" Foreground="{StaticResource Secondary}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
-                            </StackPanel>
-                            <Button Grid.Column="1" Content="변경" Style="{StaticResource ChipPill}" Click="OnBrowse" VerticalAlignment="Center" />
-                        </Grid>
-                        <Rectangle Height="1" Fill="{StaticResource Divider}" />
-                        <Grid Margin="0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="시작 메뉴 바로가기" FontSize="16" FontWeight="Bold" Foreground="{StaticResource OnSurface}" VerticalAlignment="Center" />
-                            <CheckBox x:Name="StartMenuToggle" Grid.Column="1" Style="{StaticResource OneToggle}" IsChecked="True" VerticalAlignment="Center" />
-                        </Grid>
-                        <Rectangle Height="1" Fill="{StaticResource Divider}" />
-                        <Grid Margin="0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="바탕 화면 바로가기" FontSize="16" FontWeight="Bold" Foreground="{StaticResource OnSurface}" VerticalAlignment="Center" />
-                            <CheckBox x:Name="DesktopToggle" Grid.Column="1" Style="{StaticResource OneToggle}" IsChecked="True" VerticalAlignment="Center" />
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                <!-- One UI 설정 카드 — 바로가기는 처음 설치할 때만 여기서 고른다 (업데이트는 건드리지 않는다) -->
+                <StackPanel Grid.Row="1" Margin="0,18,0,16" VerticalAlignment="Top">
+                    <StackPanel.Resources>
+                        <Style x:Key="RowIcon" TargetType="Path">
+                            <Setter Property="Width" Value="24" />
+                            <Setter Property="Height" Value="24" />
+                            <Setter Property="Stroke" Value="#C8C8CE" />
+                            <Setter Property="StrokeThickness" Value="1.8" />
+                            <Setter Property="StrokeLineJoin" Value="Round" />
+                            <Setter Property="StrokeStartLineCap" Value="Round" />
+                            <Setter Property="StrokeEndLineCap" Value="Round" />
+                            <Setter Property="VerticalAlignment" Value="Center" />
+                            <Setter Property="Margin" Value="0,0,14,0" />
+                        </Style>
+                    </StackPanel.Resources>
+                    <TextBlock Text="설치 위치" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Secondary}" Margin="6,0,0,8" />
+                    <Border CornerRadius="24" Background="{StaticResource Card}" Padding="20,2">
+                        <StackPanel>
+                            <DockPanel Margin="0,13">
+                                <Path Data="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" Style="{StaticResource RowIcon}" DockPanel.Dock="Left" />
+                                <Button DockPanel.Dock="Right" Content="변경" Style="{StaticResource ChipPill}" Click="OnBrowse" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PathText" FontSize="14" Foreground="{StaticResource OnSurface}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="바로가기 만들기" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Secondary}" Margin="6,18,0,8" />
+                    <Border CornerRadius="24" Background="{StaticResource Card}" Padding="20,2">
+                        <StackPanel>
+                            <DockPanel Margin="0,13">
+                                <Path Data="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z M12 16.5v3.5 M8 20h8" Style="{StaticResource RowIcon}" DockPanel.Dock="Left" />
+                                <CheckBox x:Name="DesktopToggle" DockPanel.Dock="Right" Style="{StaticResource OneToggle}" IsChecked="False" VerticalAlignment="Center" />
+                                <TextBlock Text="바탕 화면" FontSize="16" FontWeight="Bold" Foreground="{StaticResource OnSurface}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <Rectangle Height="1" Fill="{StaticResource Divider}" />
+                            <DockPanel Margin="0,13">
+                                <Path Data="M4.5 4.5h6v6h-6z M13.5 4.5h6v6h-6z M4.5 13.5h6v6h-6z M13.5 13.5h6v6h-6z" Style="{StaticResource RowIcon}" DockPanel.Dock="Left" />
+                                <CheckBox x:Name="StartMenuToggle" DockPanel.Dock="Right" Style="{StaticResource OneToggle}" IsChecked="True" VerticalAlignment="Center" />
+                                <TextBlock Text="시작 메뉴" FontSize="16" FontWeight="Bold" Foreground="{StaticResource OnSurface}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
                 <StackPanel Grid.Row="2">
                     <Button x:Name="InstallButton" Content="설치" Style="{StaticResource PrimaryPill}" Click="OnInstall" />

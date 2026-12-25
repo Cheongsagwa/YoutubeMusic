@@ -332,7 +332,7 @@ public static class TrackMenu
         var q = await InnerTube.Instance.GetQueue(videoId, playlistId, @params);
         if (q.Tracks.Count == 0) return;
         var start = videoId == null ? 0 : Math.Max(0, q.Tracks.FindIndex(x => x.VideoId == videoId));
-        await p.PlayList(q.Tracks, start, q.Title ?? title, q.AutomixPlaylistId, q.AutomixParams);
+        await p.PlayList(q.Tracks, start, q.Title ?? title, q.AutomixPlaylistId, q.AutomixParams, sources: new[] { playlistId });
     }
 
     private static async Task<bool> RunNode(JsonNode? ep, string text, Ctx ctx)

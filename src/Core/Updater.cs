@@ -8,7 +8,8 @@ namespace OneMusic.Core;
 
 /// <summary>
 /// 업데이트 확인 — GitHub 저장소의 최신 릴리스(태그 vX.Y.Z, 자산 YouTubeMusicSetup.exe)를 본다.
-/// 베타 채널이면 사전 배포(태그 vX.Y.Z.N-beta)까지 보고 그중 가장 새 버전을 고른다 — 다음 정식판(X.Y.Z+1)이 나오면 그쪽으로 넘어간다.
+/// 베타 채널이면 사전 배포(태그 vX.Y.Z.N-beta)까지 보고 그중 가장 새 버전을 고른다 — 정식판이 나오면 그쪽으로 넘어간다.
+/// 3.0 부터 시험판은 뒤에 글자를 붙인다: 3.0.0a → 3.0.0b → 3.0.0(정식) → 3.0.1a. 2.x 시험판은 네 자리(2.5.16.1)로 2.5.16 다음이었다.
 /// 새 버전이 있으면 알리기만 한다 (Found). 받고 까는 건 사용자가 '업데이트' 를 눌렀을 때만:
 /// 받기(Download) → 설치 프로그램을 --update --restart 로 띄우고 앱을 끈다 → 창 없이 깔고 다시 켠다.
 /// 설치가 되는 건 설치판(install.json 이 옆에 있는 exe)뿐 — 확인은 어디서나 된다
@@ -22,7 +23,8 @@ public static class Updater
 
     public sealed record Release(string Version, string Notes, string Url, long Size, string? Digest, bool Beta)
     {
-        public string Label => Beta ? $"{Version} 베타" : Version;
+        /// <summary>3.0.0a 는 글자로 이미 시험판인 게 보인다 — 예전 네 자리 버전에만 '베타' 를 붙인다</summary>
+        public string Label => Beta && !char.IsAsciiLetterLower(Version[^1]) ? $"{Version} 베타" : Version;
     }
 
     /// <summary>찾아 둔 새 버전 (없으면 null)</summary>
@@ -33,8 +35,11 @@ public static class Updater
 
     public static string Current { get; } = typeof(Updater).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
-    /// <summary>지금 깔린 게 베타인가 (네 자리 버전)</summary>
-    public static bool CurrentIsBeta => Version.TryParse(Current, out var v) && v.Revision > 0;
+    /// <summary>지금 깔린 게 베타인가 (3.0.0a, 예전엔 네 자리 버전)</summary>
+    public static bool CurrentIsBeta => Order(Current) is { } v && (v.Item4 > 0 || v.Item5 != Final);
+
+    /// <summary>방금 업데이트를 깔고 다시 켜졌나 (설치 프로그램이 --updated 를 붙여 켠다)</summary>
+    public static bool JustUpdated { get; } = Environment.GetCommandLineArgs().Contains("--updated");
 
     public static bool Installed => File.Exists(IOPath.Combine(AppContext.BaseDirectory, "install.json"));
 
@@ -68,7 +73,7 @@ public static class Updater
         catch { }
     }
 
-    /// <summary>지금 확인 (앱 정보의 '업데이트 확인') — 새 버전이면 그것, 최신이면 null. 확인 자체가 안 되면 예외</summary>
+    /// <summary>지금 확인 (프로필 메뉴의 '업데이트 확인') — 새 버전이면 그것, 최신이면 null. 확인 자체가 안 되면 예외</summary>
     public static async Task<Release?> CheckNow()
     {
         var beta = Settings.Current.BetaChannel;
@@ -102,8 +107,7 @@ public static class Updater
             if (r.TryGetProperty("draft", out var d) && d.GetBoolean()) continue;
             var pre = r.TryGetProperty("prerelease", out var p) && p.GetBoolean();
             if (pre && !beta) continue;
-            var tag = r.GetProperty("tag_name").GetString()?.TrimStart('v', 'V');
-            if (tag != null && tag.EndsWith("-beta")) tag = tag[..^5];
+            var tag = NameOf(r.GetProperty("tag_name").GetString());
             if (!Newer(tag, best?.Version ?? current)) continue;
             foreach (var a in r.GetProperty("assets").EnumerateArray())
             {
@@ -147,13 +151,13 @@ public static class Updater
                     progress.Report(got);
                 }
             }
-            if (new FileInfo(part).Length != r.Size) throw new IOException("크기가 다름");
+            if (new FileInfo(part).Length != r.Size) throw new InvalidDataException("크기가 다름");
             // GitHub 가 주는 sha256 과 맞춰 본다 (깨졌거나 바뀐 파일은 안 깐다)
             if (r.Digest is { } dgs && dgs.StartsWith("sha256:"))
             {
                 await using var fs = File.OpenRead(part);
                 var hash = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)).ToLowerInvariant();
-                if (hash != dgs[7..].ToLowerInvariant()) throw new IOException("해시가 다름");
+                if (hash != dgs[7..].ToLowerInvariant()) throw new InvalidDataException("해시가 다름");
             }
             File.Move(part, path, true);
             Log.Info($"업데이트 {r.Version} 받음");
@@ -180,5 +184,31 @@ public static class Updater
 
     /// <summary>a 가 b 보다 새 버전인가</summary>
     private static bool Newer(string? a, string b) =>
-        Version.TryParse(a, out var va) && Version.TryParse(b, out var vb) && va > vb;
+        Order(a) is { } va && Order(b) is { } vb && va.CompareTo(vb) > 0;
+
+    /// <summary>
+    /// 태그 → 버전 이름. 첫 시험판(3.0.0a)의 태그는 v3.0.0-beta 다 — 2.x 앱은 글자가 붙은 버전을 못 읽어서
+    /// 이렇게 내야 업데이트로 뜬다 (release.ps1). 그다음(3.0.0b …)은 v3.0.0b
+    /// </summary>
+    private static string? NameOf(string? tag)
+    {
+        tag = tag?.TrimStart('v', 'V');
+        if (tag == null || !tag.EndsWith("-beta")) return tag;
+        tag = tag[..^5];
+        return Version.TryParse(tag, out var v) && v.Major >= 3 ? tag + "a" : tag;
+    }
+
+    private const int Final = int.MaxValue;
+
+    /// <summary>비교용 숫자 — 마지막은 시험판 글자(a = 0), 글자가 없으면 정식이라 맨 뒤</summary>
+    private static (int, int, int, int, int)? Order(string? name)
+    {
+        var letter = Final;
+        if (name is { Length: > 1 } && name[^1] is >= 'a' and <= 'z')
+        {
+            letter = name[^1] - 'a';
+            name = name[..^1];
+        }
+        return Version.TryParse(name, out var v) ? (v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision), letter) : null;
+    }
 }

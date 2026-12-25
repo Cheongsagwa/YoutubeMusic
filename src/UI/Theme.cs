@@ -285,6 +285,13 @@ public static class Icons
     public const string Trash = "M5 7h14 M10 7V5.2h4V7 M6.8 7l.9 11.6a1.6 1.6 0 0 0 1.6 1.4h5.4a1.6 1.6 0 0 0 1.6-1.4L17.2 7 M10.2 10.5v6 M13.8 10.5v6";
     public const string Fullscreen = "M4.5 9V4.5H9 M15 4.5h4.5V9 M19.5 15v4.5H15 M9 19.5H4.5V15";
     public const string FullscreenExit = "M9 4.5V9H4.5 M15 4.5V9h4.5 M19.5 15H15v4.5 M4.5 15H9v4.5";
+    public const string Refresh = "M18.8 8.5A7.5 7.5 0 1 0 19.5 12 M19.2 4.2v4.4h-4.4";
+    public const string ArrowRight = "M5 12h14 M13 6l6 6-6 6";
+    public const string Package = "M12 3.5l7.5 4v9L12 20.5l-7.5-4v-9z M4.5 7.5L12 11.5l7.5-4 M12 11.5v9";
+    public const string Mic = "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z M5.8 11.5a6.2 6.2 0 0 0 12.4 0 M12 17.7v3";
+    public const string Note = "M9.5 17.5V6l9-2v11.5 M7 15a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5z M16 13a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5z";
+    public const string Tune = "M4 8h9 M17 8h3 M15 6a2 2 0 1 1 0 4a2 2 0 1 1 0-4z M4 16h3 M11 16h9 M9 14a2 2 0 1 1 0 4a2 2 0 1 1 0-4z";
+    public const string Building = "M5 20V5.5h9V20 M14 10h5V20 M3.5 20h17 M8 9h3 M8 12.5h3 M8 16h3";
     public const string Close = "M6.5 6.5l11 11 M17.5 6.5l-11 11";
     // 계정 메뉴 — 줄마다 다른 모양 (예전엔 스피커 하나를 네 줄이 같이 써서 구분이 안 됐다)
     /// <summary>출력 장치 (스피커 + 소리 물결)</summary>

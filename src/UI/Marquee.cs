@@ -56,6 +56,11 @@ public sealed class Marquee : Grid
         }
     }
 
+    /// <summary>눈에 보이는 글자 폭 — 오른쪽 빈 곳은 뺀다</summary>
+    internal double TextWidth => Math.Min(_label.ActualWidth, _viewport.ActualWidth);
+    /// <summary>글자 위에서만 손 모양 커서</summary>
+    internal void HandOnText() => Anim.Hand(_label);
+
     private double Over => _label.ActualWidth - _viewport.ActualWidth;
 
     // 글꼴이 바뀌는 구간마다 그라데이션이 반복되지 않도록 단색 글자 바깥에 마스크를 한 번만 씌운다.

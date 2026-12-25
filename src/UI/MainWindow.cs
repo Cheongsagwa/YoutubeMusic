@@ -292,6 +292,7 @@ public sealed class MainWindow : Window
             Margin = new Thickness(Theme.FloatGap, 0, Theme.FloatGap, Theme.FloatGap),
         };
         Bar.OpenPlayer += TogglePlayer;
+        Bar.OpenLyrics += ToggleLyrics;
         Root.Children.Add(Anim.ShadowFor(Bar, Bar.CornerRadius, 24));
         Root.Children.Add(Bar);
         Root.Children.Add(PlayerArt.Layer);
@@ -705,7 +706,12 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>앨범 · 플레이리스트 · 아티스트 상세 화면을 지금 화면 위에 연다 (뒤로 가면 원래 화면 · 스크롤 위치 그대로)</summary>
-    public void OpenBrowse(string browseId, string? @params = null) => OpenBrowse(browseId, @params, fromForward: false);
+    public void OpenBrowse(string browseId, string? @params = null)
+    {
+        // 노래 크레딧은 화면이 아니라 대화상자다
+        if (browseId.StartsWith("MPTC")) CreditsDialog.Show(browseId);
+        else OpenBrowse(browseId, @params, fromForward: false);
+    }
 
     private void OpenBrowse(string browseId, string? @params, bool fromForward, double offset = 0)
     {
@@ -864,6 +870,15 @@ public sealed class MainWindow : Window
     {
         if (PlayerOpen) ClosePlayer();
         else OpenPlayer();
+    }
+
+    /// <summary>바의 가사 한 줄 — 재생 화면을 가사 탭으로 연다. 이미 가사를 보고 있으면 닫는다</summary>
+    private void ToggleLyrics()
+    {
+        if (PlayerOpen && PlayerPage.OnLyrics) { ClosePlayer(); return; }
+        // 닫혀 있으면 탭부터 바꿔 둔다 — 열리면서 다른 탭이 비치지 않게
+        PlayerPage.ShowLyricsTab();
+        if (!PlayerOpen) OpenPlayer();
     }
 
     public void OpenPlayer()

@@ -887,6 +887,35 @@ public sealed class InnerTube
         return list;
     }
 
+    /// <summary>노래 크레딧 (browseId 가 MPTC 로 시작) — 화면이 아니라 대화상자로 온다. 크레딧이 없는 곡은 404 라 null</summary>
+    public async Task<SongCredits?> Credits(string browseId, CancellationToken ct = default) =>
+        ParseCredits(await Post("browse", new JsonObject { ["browseId"] = browseId }, ct).ConfigureAwait(false));
+
+    internal static SongCredits? ParseCredits(JsonNode? json)
+    {
+        var dialog = json.FindFirst("dismissableDialogRenderer");
+        var rows = new List<(string, string)>();
+        foreach (var s in dialog.P("sections").FindAll("dismissableDialogContentSectionRenderer"))
+        {
+            var (role, names) = (Words(s.P("title")), Names(s.P("subtitle")));
+            if (names.Length > 0) rows.Add((role, names));
+        }
+        if (rows.Count == 0) return null;
+        var song = dialog.P("metadata", "musicMultiRowListItemRenderer");
+        var heading = Words(dialog.P("title"));
+        return new SongCredits(heading.Length > 0 ? heading : "노래 크레딧", Words(song.P("title")), Words(song.P("subtitle")), Words(song.P("secondTitle")), song.P("thumbnail").BestThumb(), rows);
+    }
+
+    /// <summary>이름은 한 줄에 하나 — 구분 글자(줄바꿈 · 쉼표) 없이 조각만 이어 오면 조각마다 줄을 나눈다</summary>
+    private static string Names(JsonNode? n)
+    {
+        var parts = (n.P("runs") as JsonArray)?.Select(r => r.P("text").Str() ?? "").ToList();
+        return parts?.Count > 1 && parts.All(x => x.Trim() == x && x.Any(char.IsLetterOrDigit)) ? string.Join("\n", parts) : Words(n);
+    }
+
+    /// <summary>글자가 그냥 문자열로 올 때도 있다 (크레딧 대화상자 제목)</summary>
+    private static string Words(JsonNode? n) => (n is JsonValue ? n.Str() ?? "" : n.Text()).Trim();
+
     /// <summary>앨범 · 플레이리스트 · 아티스트 상세 화면 (머리 + 곡 목록 + 아래 셸프들)</summary>
     public async Task<PageData> BrowsePage(string browseId, CancellationToken ct = default)
     {

@@ -446,7 +446,8 @@ public sealed class PlayerView : Grid
         var views = new FrameworkElement[] { _queueTab, _lyricsTab, _comments, _relatedTab };
         for (var k = 0; k < views.Length; k++) views[k].Visibility = k == i ? Visibility.Visible : Visibility.Collapsed;
         _lyrics.Active = i == 1 && IsOpen;
-        if (_lastTab != i && Anim.Enabled)
+        // 닫힌 채로 바꾸면 화면이 열리는 움직임만 보이게 탭은 바로 바꾼다
+        if (_lastTab != i && Anim.Enabled && IsOpen)
         {
             Anim.SetTranslation(views[i], new Vector3(Math.Sign(i - _lastTab) * 32, 0, 0));
             Anim.V(views[i]).Opacity = 0;
@@ -458,7 +459,8 @@ public sealed class PlayerView : Grid
         if (i == 3) LoadRelated();
     }
 
-    public void ShowLyricsTab() => _tabs.Select(1);
+    internal bool OnLyrics => _tabs.Selected == 1;
+    public void ShowLyricsTab() { if (!OnLyrics) _tabs.Select(1); }
     public void SelectTab(int i) => _tabs.Select(i);
 
     public void Open()

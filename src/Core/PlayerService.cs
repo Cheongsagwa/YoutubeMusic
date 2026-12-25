@@ -36,6 +36,18 @@ public sealed class PlayerService
     public RepeatMode Repeat { get; private set; } = Settings.Current.Repeat;
     /// <summary>'재생 중인 트랙 출처' 에 보일 이름 (예: NEW YORK 믹스)</summary>
     public string? QueueTitle { get; private set; }
+    /// <summary>이 목록이 온 재생목록 · 앨범의 ID 들 (VL 은 뗀다) — 그 카드에 재생 중 표시를 한다. 곡 하나로 시작했으면 null</summary>
+    public List<string>? Sources { get; private set; }
+
+    private static List<string>? Keys(IEnumerable<string?>? ids)
+    {
+        var keys = ids?.OfType<string>().Where(x => x.Length > 0).Select(x => x.StartsWith("VL") ? x[2..] : x).Distinct().ToList();
+        return keys?.Count > 0 ? keys : null;
+    }
+
+    /// <summary>지금 곡이 이 재생목록 · 앨범에서 나오는지 (끝난 뒤 이어지는 자동재생 곡은 아니다)</summary>
+    internal bool PlayingFrom(params string?[] ids) =>
+        Current != null && Sources is { } from && (Radio || Index < AutoStart) && Keys(ids)?.Any(from.Contains) == true;
     /// <summary>
     /// 자동재생 구간이 시작하는 자리. Queue[..AutoStart] 는 사용자가 고른 곡(곡 하나 · 앨범 · 플레이리스트),
     /// Queue[AutoStart..] 는 '자동재생 사용 중' 아래에 보이는 비슷한 곡들 (칩으로 고른 알고리즘에 따라 바뀜)
@@ -562,6 +574,7 @@ public sealed class PlayerService
         Radio = !fromSearch;
         AutoChips = new();
         QueueTitle = null;
+        Sources = null;
         var version = ++_autoVersion;
         AutoLoading = true;
         QueueChanged?.Invoke();
@@ -594,11 +607,13 @@ public sealed class PlayerService
 
     /// <summary>앨범 · 플레이리스트를 튼다. automix 가 있으면 그 목록, 없으면 마지막 곡의 라디오를 자동재생 구간으로 붙인다</summary>
     public async Task PlayList(List<Track> list, int start = 0, string? title = null,
-        string? automixPlaylistId = null, string? automixParams = null, TrackPager? pager = null, bool shuffled = false)
+        string? automixPlaylistId = null, string? automixParams = null, TrackPager? pager = null, bool shuffled = false,
+        IEnumerable<string?>? sources = null)
     {
         if (list.Count == 0) return;
         SetPager(pager, shuffled);
         QueueTitle = title;
+        Sources = Keys(sources);
         Queue = new List<Track>(list);
         AutoStart = Queue.Count;
         AutoChips = new();
@@ -749,6 +764,7 @@ public sealed class PlayerService
         ShowAutoplayToggle = false;
         AutoChips = data.Chips;
         QueueTitle = data.Title ?? title;
+        Sources = Keys(new[] { playlistId });
         ++_autoVersion;
         AutoLoading = false;
         QueueChanged?.Invoke();
@@ -773,6 +789,7 @@ public sealed class PlayerService
         Radio = false;
         ShowAutoplayToggle = false;
         QueueTitle = null;
+        Sources = null;
         ++_autoVersion;
         Loading = false;
         QueueChanged?.Invoke();
@@ -1178,6 +1195,7 @@ public sealed class PlayerService
         ShowAutoplayToggle = ShowAutoplayToggle,
         AutoChips = AutoChips.ToList(),
         QueueTitle = QueueTitle,
+        Sources = Sources,
     };
 
     /// <param name="play">켜자마자 이어서 재생 (설정 PlayOnStart) — 아니면 멈춘 채로</param>
@@ -1192,6 +1210,7 @@ public sealed class PlayerService
         ShowAutoplayToggle = s.ShowAutoplayToggle;
         AutoChips = s.AutoChips ?? new();
         QueueTitle = s.QueueTitle;
+        Sources = s.Sources;
         var cts = _loadCts = new CancellationTokenSource();
         var audio = !VideoMode ? StreamResolver.Instance.OpenAudio(Queue[Index].VideoId, false, cts.Token) : null;
         QueueChanged?.Invoke();

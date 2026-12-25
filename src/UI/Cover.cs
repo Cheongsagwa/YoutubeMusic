@@ -99,8 +99,18 @@ public sealed class Cover : Grid
     /// </summary>
     internal void FollowPlaying(string? videoId)
     {
-        if (string.IsNullOrEmpty(videoId)) return;
-        void Update() => SetPlaying(PlayerService.Instance.Current?.VideoId == videoId);
+        if (!string.IsNullOrEmpty(videoId)) Follow(() => PlayerService.Instance.Current?.VideoId == videoId);
+    }
+
+    /// <summary>재생목록 · 앨범 그림 — 그 목록의 곡이 나오는 동안 같은 표시</summary>
+    internal void FollowSource(params string?[] ids)
+    {
+        if (ids.Any(x => !string.IsNullOrEmpty(x))) Follow(() => PlayerService.Instance.PlayingFrom(ids));
+    }
+
+    private void Follow(Func<bool> playing)
+    {
+        void Update() => SetPlaying(playing());
         Loaded += (_, _) =>
         {
             PlayerService.Instance.TrackChanged -= Update;

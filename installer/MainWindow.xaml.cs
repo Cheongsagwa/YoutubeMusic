@@ -117,9 +117,9 @@ public partial class MainWindow : Window
         Close();
     }
 
-    private void Launch()
+    private void Launch(string args = "")
     {
-        try { Process.Start(new ProcessStartInfo(Path.Combine(_dir, ExeName)) { UseShellExecute = true, WorkingDirectory = _dir }); }
+        try { Process.Start(new ProcessStartInfo(Path.Combine(_dir, ExeName), args) { UseShellExecute = true, WorkingDirectory = _dir }); }
         catch { }
     }
 
@@ -163,11 +163,12 @@ public partial class MainWindow : Window
     // ───── 설치 ─────
 
     /// <summary>
-    /// 앱 안 업데이트 (창 없음) — 앱(pid)이 꺼지길 기다렸다가, 지난번 바로가기 선택 그대로 같은 폴더에 깐다.
+    /// 앱 안 업데이트 (작은 진행 창만) — 앱(pid)이 꺼지길 기다렸다가, 바로가기는 건드리지 않고 같은 폴더에 깐다.
     /// 깔린 게 없으면 아무것도 안 한다 (앱 안 업데이트는 설치판에서만 온다)
     /// </summary>
     internal async Task<int> SilentUpdate(int? pid, bool restart)
     {
+        UpdateWindow? window = null;
         try
         {
             App.Log($"조용한 업데이트 시작 → {Version}");
@@ -177,10 +178,18 @@ public partial class MainWindow : Window
             {
                 try { using var p = Process.GetProcessById(id); await Task.Run(() => p.WaitForExit(30_000)); } catch { }
             }
-            var old = ReadInstallJson();
-            await Task.Run(() => Install(old?.startMenu ?? true, old?.desktop ?? true, new Progress<double>()));
+            // 창은 보여 주기일 뿐이라 못 띄워도 설치는 한다
+            try
+            {
+                if (!UpdateWindow.FullScreenApp()) { window = new UpdateWindow(Version); window.Show(); }
+            }
+            catch (Exception ex) { App.Log($"진행 창 없음: {ex.Message}"); window = null; }
+            IProgress<double> progress = window != null ? window : new Progress<double>();
+            await Task.Run(() => Install(null, null, progress));
+            progress.Report(1);
             App.Log("조용한 업데이트 끝");
-            if (restart) Launch();
+            if (restart) Launch("--updated");
+            if (window != null) await Task.Delay(700);
             return 0;
         }
         catch (Exception ex)
@@ -190,6 +199,7 @@ public partial class MainWindow : Window
             if (restart && _dir != null) Launch();
             return 1;
         }
+        finally { window?.Close(); }
     }
 
     private void OnInstall(object sender, RoutedEventArgs e)
@@ -198,13 +208,12 @@ public partial class MainWindow : Window
         Run(OptionsPage, StartMenuToggle.IsChecked == true, DesktopToggle.IsChecked == true);
     }
 
-    /// <summary>업데이트 — 지난번 바로가기 선택 그대로 같은 폴더에 새로 깐다</summary>
+    /// <summary>업데이트 — 바로가기는 건드리지 않고 같은 폴더에 새로 깐다</summary>
     private void OnUpdate(object sender, RoutedEventArgs e)
     {
-        var old = ReadInstallJson();
         ProgressTitle.Text = "업데이트하는 중…";
         DoneTitle.Text = "업데이트 완료";
-        Run(MaintainPage, old?.startMenu ?? true, old?.desktop ?? true);
+        Run(MaintainPage, null, null);
     }
 
     private async void OnUninstall(object sender, RoutedEventArgs e)
@@ -239,7 +248,7 @@ public partial class MainWindow : Window
         PopCheck();
     }
 
-    private async void Run(FrameworkElement from, bool startMenu, bool desktop)
+    private async void Run(FrameworkElement from, bool? startMenu, bool? desktop)
     {
         CloseButton.IsEnabled = false;
         Leave(from);
@@ -367,7 +376,8 @@ public partial class MainWindow : Window
         progress.Report(1);
     }
 
-    private void Install(bool startMenu, bool desktop, IProgress<double> progress)
+    /// <summary>바로가기는 처음 설치할 때 고른 대로만 — null(업데이트)이면 만들지도 지우지도 않는다 (지운 바로가기가 업데이트마다 되살아났다)</summary>
+    private void Install(bool? startMenu, bool? desktop, IProgress<double> progress)
     {
         progress.Report(0.01);
         CloseRunning();
@@ -405,16 +415,21 @@ public partial class MainWindow : Window
         if (!File.Exists(icon)) icon = exePath;
         var startLnk = StartLnk;
         var deskLnk = DeskLnk;
-        if (startMenu) Shortcut.Create(startLnk, exePath, icon, Name_, Aumid); else TryDelete(startLnk);
-        if (desktop) Shortcut.Create(deskLnk, exePath, icon, Name_, Aumid); else TryDelete(deskLnk);
+        void Link(string lnk, bool? make)
+        {
+            if (make == true) Shortcut.Create(lnk, exePath, icon, Name_, Aumid);
+            else if (make == false) TryDelete(lnk);
+        }
+        Link(startLnk, startMenu);
+        Link(deskLnk, desktop);
 
         progress.Report(0.96);
         File.WriteAllText(Path.Combine(_dir, "install.json"), JsonSerializer.Serialize(new
         {
             version = Version,
             installedAt = DateTime.Now.ToString("o"),
-            startMenu,
-            desktop,
+            startMenu = startMenu ?? File.Exists(startLnk),
+            desktop = desktop ?? File.Exists(deskLnk),
             files = installed,
         }, new JsonSerializerOptions { WriteIndented = true }));
 

@@ -399,6 +399,7 @@ public static class AccountMenu
         m.Separator();
         m.Item("설정", string.Join(" ", Icons.Settings.Select(x => x.Item1)),() => SettingsMenu.Show(at), keepOpen: true);
         m.Item("단축키", Icons.Keyboard, () => Shortcuts.ShowHelp(w));
+        m.Item("업데이트 확인", Icons.Refresh, () => UpdateDialog.Open(), value: Updater.Available != null ? "새 버전" : null);
         m.Item("앱 정보", Icons.Info, AboutDialog.Show);
         if (Auth.IsLoggedIn)
         {
@@ -508,16 +509,7 @@ public static class AboutDialog
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
             Toast.Show("버전 정보 복사됨");
         };
-        // 버전 줄 오른쪽에 업데이트 확인 (상태는 같은 자리에서 바뀐다)
-        var verRow = new Grid();
-        verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        verHit.VerticalAlignment = VerticalAlignment.Center;
-        verRow.Children.Add(verHit);
-        var slot = UpdateDialog.AboutSlot();
-        Grid.SetColumn(slot, 1);
-        verRow.Children.Add(slot);
-        head.Children.Add(verRow);
+        head.Children.Add(verHit);
         body.Children.Add(head);
         var legal = new StackPanel { Spacing = 6 };
         legal.Children.Add(Theme.Text(copyright, 13, FontWeights.Normal, Theme.Secondary));

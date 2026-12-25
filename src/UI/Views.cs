@@ -32,13 +32,13 @@ public static class Play
             if (c.PlaylistId != null)
             {
                 var q = await InnerTube.Instance.GetQueue(c.VideoId, c.PlaylistId);
-                if (q.Tracks.Count > 0) await p.PlayList(q.Tracks, 0, q.Title ?? c.Title, q.AutomixPlaylistId, q.AutomixParams);
+                if (q.Tracks.Count > 0) await p.PlayList(q.Tracks, 0, q.Title ?? c.Title, q.AutomixPlaylistId, q.AutomixParams, sources: new[] { c.PlaylistId, c.BrowseId });
                 return;
             }
             if (c.BrowseId != null)
             {
                 var list = await InnerTube.Instance.BrowseTracks(c.BrowseId);
-                if (list.Count > 0) await p.PlayList(list, 0, c.Title);
+                if (list.Count > 0) await p.PlayList(list, 0, c.Title, sources: new[] { c.BrowseId });
             }
         }
         catch (Exception e) { Log.Error("카드 재생 실패", e); }
@@ -1082,7 +1082,8 @@ public sealed class SearchView : ScrollPage
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var art = new Cover(it.Thumb, 100, 100, 178, it.Round ? 50 : 10);
-        art.FollowPlaying(it.Track?.VideoId);
+        if (it.Track != null) art.FollowPlaying(it.Track.VideoId);
+        else if (!it.Round) art.FollowSource(it.PlaylistId, it.BrowseId);
         g.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
         var name = Theme.Text(it.Title, 24, FontWeights.ExtraBold, Theme.OnSurface);
@@ -1202,7 +1203,8 @@ public sealed class SearchView : ScrollPage
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var art = new Cover(it.Thumb, 56, 56, 100, it.Round ? 28 : 6) { VerticalAlignment = VerticalAlignment.Center };
-        art.FollowPlaying(it.Track?.VideoId);
+        if (it.Track != null) art.FollowPlaying(it.Track.VideoId);
+        else if (!it.Round) art.FollowSource(it.PlaylistId, it.BrowseId);
         inner.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
         var name = Theme.Text(it.Title, 15, FontWeights.Bold, Theme.OnSurface);

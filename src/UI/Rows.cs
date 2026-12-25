@@ -344,8 +344,9 @@ public sealed class CardView : StackPanel
         // 16:9 를 정사각으로 자를 땐 가운데 기준(Cover), 높이에 맞게 더 크게 받아 흐리지 않게
         var cropWide = c.Wide && square;
         var img = new Cover(c.Thumb, w, size, (int)(cropWide ? size * 16 / 9 : w), radius, Color.FromArgb(20, 255, 255, 255));
-        // 노래 카드만 — 앨범 · 재생목록 카드의 videoId 는 첫 곡일 뿐이다
+        // 앨범 · 재생목록 카드의 videoId 는 첫 곡일 뿐이라, 목록이 어디서 왔는지로 본다
         if (IsSong(c)) img.FollowPlaying(c.VideoId);
+        else if (!round && c.PageType != "MUSIC_PAGE_TYPE_ARTIST") img.FollowSource(c.PlaylistId, c.BrowseId);
         // 마우스를 올리면: 위쪽만 어둡게(0.55 → 0, 45%) + 오른쪽 위 ⋮ + 오른쪽 아래 재생 (YT Music 카드 · pear 57)
         if (c.VideoId is { } videoId && c.PlaylistId == null && !DetailView.Opens(c))
         {
