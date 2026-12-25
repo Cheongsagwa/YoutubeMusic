@@ -580,6 +580,7 @@ public partial class App : Application
             if (trayTimer.IsRunning || idle.IsRunning) throw new Exception("tray did not pause");
             RenderLoop.Tray.Unwatch(trayTimer);
             RenderLoop.Check(false, true);
+            await CheckSlowClock();
             if (!idle.IsRunning) throw new Exception("timer did not resume");
             RenderLoop.Main.Unwatch(idle);
             if (idle.IsRunning) throw new Exception("timer leak");
@@ -667,6 +668,52 @@ public partial class App : Application
         var button = new Border();
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
+    }
+    // 다른 앱이 전체 화면이면 파도만 가라앉고 시간 · 재생 바는 계속 간다. 창이 숨었을 때만 멈춘다
+    static async Task CheckSlowClock()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var clock = new FrameClock();
+        int frames = 0;
+        EventHandler<object> count = (_, _) => frames++;
+        clock.Rendering += count;
+        clock.Slow(true);
+        await Task.Delay(600);
+        if (frames is < 5 or > 25) throw new Exception($"slow clock {frames}");
+        clock.Pause(true);
+        int held = frames;
+        await Task.Delay(150);
+        if (frames != held) throw new Exception("slow clock pause");
+        clock.Pause(false);
+        await Task.Delay(200);
+        if (frames == held) throw new Exception("slow clock resume");
+        clock.Rendering -= count;
+        held = frames;
+        await Task.Delay(100);
+        if (frames != held) throw new Exception("slow clock detach");
+
+        double at = 0.2;
+        var wave = new WaveSeekBar { Clock = clock, IsPlaying = () => true, Progress = () => at, Duration = () => 100 };
+        T Of<T>(string name) => (T)typeof(WaveSeekBar).GetField(name, flags)!.GetValue(wave)!;
+        var frame = typeof(WaveSeekBar).GetMethod("OnFrame", flags)!;
+        void Run() { for (int i = 0; i < 400; i++) { frame.Invoke(wave, [null, null]); System.Threading.Thread.SpinWait(20000); } }
+        typeof(WaveSeekBar).GetField("_amp", flags)!.SetValue(wave, 0.003f);
+        Run();
+        if (Of<float>("_amp") != 0 || !Of<DispatcherQueueTimer>("_idle").IsRunning) throw new Exception("wave should rest");
+        at = 0.6;
+        await Task.Delay(400);
+        if (Math.Abs(Of<double>("_idleProgress") - 0.6) > 0.001) throw new Exception("seek bar should move");
+        clock.Slow(false);
+        await Task.Delay(400);
+        if (!Of<bool>("_rendering")) throw new Exception("wave should return");
+        wave.SetActive(false);
+
+        RenderLoop.Apply(false, true);
+        if (RenderLoop.Main.IsPaused || !RenderLoop.Main.IsSlow) throw new Exception("full screen app");
+        RenderLoop.Apply(true, false);
+        if (!RenderLoop.Main.IsPaused) throw new Exception("hidden");
+        RenderLoop.Apply(false, false);
+        if (RenderLoop.Main.IsPaused || RenderLoop.Main.IsSlow) throw new Exception("back to normal");
     }
     // 넘치는 글자만 흐르고, 창이 숨으면 멈췄다가 돌아오면 다시 흐른다
     static async Task CheckMarquee()

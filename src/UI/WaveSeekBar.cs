@@ -207,6 +207,9 @@ public sealed class WaveSeekBar : Grid
         return true;
     }
 
+    /// <summary>다른 앱이 전체 화면인 동안엔 파도를 가라앉히고 재생 위치만 옮긴다</summary>
+    private bool Waving => IsPlaying() && Anim.Enabled && !Clock.IsSlow;
+
     /// <summary>
     /// 멈춰서 파도가 다 가라앉으면 프레임 구독을 끊고 0.25초마다 위치만 다시 그린다
     /// (프레임 구독이 있으면 앱 전체가 1초에 60번 다시 그려져서). 재생되면 다시 매 프레임
@@ -220,7 +223,7 @@ public sealed class WaveSeekBar : Grid
             _idle.Interval = TimeSpan.FromMilliseconds(250);
             _idle.Tick += (_, _) =>
             {
-                if ((IsPlaying() && Anim.Enabled) || _dragging) { StartRendering(); return; }
+                if (Waving || _dragging) { StartRendering(); return; }
                 if (IdleChanged()) _canvas.Invalidate();
             };
         }
@@ -249,7 +252,7 @@ public sealed class WaveSeekBar : Grid
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
         var dt = _lastTicks == 0 ? 1f / 60 : Math.Min((float)System.Diagnostics.Stopwatch.GetElapsedTime(_lastTicks, now).TotalSeconds, 0.05f);
         _lastTicks = now;
-        bool playing = IsPlaying() && Anim.Enabled;
+        bool playing = Waving;
         var target = playing ? 1f : 0f;
         _amp += (target - _amp) * (1 - MathF.Exp(-3 * dt / (playing ? Rise : Fall)));
         if (MathF.Abs(target - _amp) < 0.002f) _amp = target;
