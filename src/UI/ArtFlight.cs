@@ -13,7 +13,7 @@ internal sealed class ArtFlight
     /// <summary>날릴 그림을 이보다 오래 기다려야 하면 그만둔다 (뒤늦게 튀어나오지 않게)</summary>
     private const int LoadLimit = 250;
 
-    internal sealed record Start(Cover Cover, ArtSprite.Pose At, string Url, TextBlock? Name = null, TitleSprite.Label? Title = null);
+    internal sealed record Start(Cover Cover, ArtSprite.Pose At, string Url, TextBlock? Name = null, TitleSprite.Label? Title = null, float Light = 1);
 
     private static Cover? _offered;
     private static TextBlock? _offeredName;
@@ -36,7 +36,36 @@ internal sealed class ArtFlight
     private Action? _restore;
     private long _landsAt;
     private int _gen;
+    private double _titleTop;
+    private bool _shifted;
     internal bool Flying => _sprite.Flying;
+    /// <summary>
+    /// 풀어 둔 그림 한 장 — 뒤로 갈 때 앨범 화면이 사라지는 바로 그 프레임에 날리기 시작한다
+    /// (그때서야 풀면 두세 프레임 동안 그림도 화면도 없이 비어 보였다)
+    /// </summary>
+    private (string Url, LoadedImageSurface Image)? _kept;
+
+    private async void Keep(string url, LoadedImageSurface image)
+    {
+        var old = _kept?.Image;
+        _kept = (url, image);
+        if (old == null) return;
+        // 아직 날거나 흐려지는 중일 수 있다
+        await Task.Delay(OpenMs + BackMs);
+        old.Dispose();
+    }
+
+    /// <summary>이 화면에서 뒤로 갈 때 날릴 그림을 미리 풀어 둔다</summary>
+    internal async void Prepare(DetailView page, int wait = 0)
+    {
+        if (page.Origin == null || !Anim.Enabled) return;
+        await Task.Delay(wait);
+        if (!page.IsLoaded || page.Visibility != Visibility.Visible || page.ArtCover is not { ShownUrl: { } url } art || _kept?.Url == url) return;
+        var gen = _gen;
+        if (await Load(url, art.ActualWidth) is not { } image) return;
+        if (gen == _gen) Keep(url, image);
+        else image.Dispose();
+    }
 
     /// <summary>그림이 떠 있고 inside 안에 있을 때만 (재생 화면 안의 카드는 화면째 내려가므로 뺀다)</summary>
     internal Start? Capture(Cover? art, DependencyObject inside, TextBlock? name = null)
@@ -44,7 +73,7 @@ internal sealed class ArtFlight
         if (!Anim.Enabled || art is not { IsLoaded: true, ShownUrl: { } url } || art.ActualWidth < 1) return null;
         DependencyObject? up = art;
         while (up != null && up != inside) up = VisualTreeHelper.GetParent(up);
-        return up == null ? null : new Start(art, _sprite.PoseOf(art, art.Radius), url, name, _title.Of(name));
+        return up == null ? null : new Start(art, _sprite.PoseOf(art, art.Radius), url, name, _title.Of(name), art.Level);
     }
 
     /// <summary>카드 → 앨범 화면. box 는 스켈레톤의 그림 자리 (그림이 그 위에 앉으므로 비워 둔다)</summary>
@@ -59,7 +88,8 @@ internal sealed class ArtFlight
         var image = await Load(from.Url, box.ActualWidth);
         if (gen != _gen) { image?.Dispose(); return; }
         if (image == null || !box.IsLoaded) { image?.Dispose(); Cancel(); return; }
-        Open(page, box, from, image, image);
+        Keep(from.Url, image);
+        Open(page, box, from, image, null);
     }
 
     internal void Open(DetailView page, Border box, Start from, ICompositionSurface image, LoadedImageSurface? own)
@@ -72,31 +102,39 @@ internal sealed class ArtFlight
         if (from.Title is { } title && _title.Of(page.NameBox) is { } head)
         {
             _restore += Hide(page.NameBox!);
+            _titleTop = head.Top;
             _title.Fly(title, head, OpenMs);
         }
-        _sprite.Fly(image, own, from.At, _sprite.PoseOf(box, Theme.RadiusArt), OpenMs);
+        _sprite.Fly(image, own, from.At, _sprite.PoseOf(box, box.CornerRadius.TopLeft), OpenMs, (from.Light, 1));
         _landsAt = Anim.Now + OpenMs;
     }
 
     /// <summary>앨범 화면 → 카드. 카드가 보이는 자리(view)에 없으면 하지 않는다</summary>
-    internal async void Return(Start from, Cover card, TextBlock? name, Rect view)
+    /// <param name="opened">들어올 때 날린 그림의 주소</param>
+    internal async void Return(Start from, Cover card, TextBlock? name, Rect view, string? opened = null)
     {
         Cancel();
         if (!card.IsLoaded || card.ActualWidth < 1 || !Lands(_sprite.PoseOf(card, card.Radius).At, view)) return;
         var gen = _gen;
-        var title = _title.Of(name);
-        var image = await Load(from.Url, from.At.At.Width);
-        if (image == null) return;
-        if (gen != _gen || !card.IsLoaded) { image.Dispose(); return; }
+        var title = from.Title != null ? _title.Of(name) : null;
+        // 그림을 푸는 동안에도 카드는 비워 둔다 — 그림이 카드 자리에 먼저 보였다가 큰 그림 자리로 돌아가 날아오면 순간이동처럼 보인다
         _restore = Hide(card);
-        if (from.Title != null && title != null)
+        if (title != null) _restore += Hide(name!);
+        var image = _kept is { } kept && (kept.Url == from.Url || kept.Url == opened) ? kept.Image : null;
+        if (image == null)
         {
-            _restore += Hide(name!);
-            _title.Fly(from.Title, title, BackMs);
+            image = await Load(from.Url, from.At.At.Width);
+            if (gen != _gen) { image?.Dispose(); return; }
+            if (image == null || !card.IsLoaded) { image?.Dispose(); Cancel(); return; }
+            Keep(from.Url, image);
         }
-        _sprite.Fly(image, image, from.At, _sprite.PoseOf(card, card.Radius), BackMs);
+        if (title != null) _title.Fly(from.Title!, title, BackMs);
+        _sprite.Fly(image, null, from.At, _sprite.PoseOf(card, card.Radius), BackMs, (from.Light, card.Level));
         await Task.Delay(BackMs + 20);
-        if (gen == _gen) Cancel(fade: true);
+        if (gen != _gen) return;
+        // 같은 자리 · 같은 밝기라 바로 바꾼다 (겹쳐 흐리면 반투명한 두 장이 겹쳐 잠깐 밝아진다)
+        Cancel();
+        card.RaiseBars();
     }
 
     /// <summary>좌우로는 다 보이고, 위아래로는 가운데가 보이는지</summary>
@@ -138,13 +176,29 @@ internal sealed class ArtFlight
             return;
         }
         _restore = Hide(art);
-        if (_title.Flying && page.Heading is { } name) _restore += Hide(name);
+        if (_title.Flying && page.Heading is { } name)
+        {
+            _restore += Hide(name);
+            if (page.HeadInfo is { } info)
+            {
+                // 이름이 앉을 자리와 진짜 자리가 다르면 글자 칸을 회색 자리에 맞춰 두었다가, 앉은 뒤 함께 제자리로
+                info.UpdateLayout();
+                if (_title.Of(name) is { } real && Math.Abs(_titleTop - real.Top) > 1)
+                {
+                    _shifted = true;
+                    Anim.SetTranslation(info, new Vector3(0, (float)(_titleTop - real.Top), 0));
+                    _restore += () => Anim.Slide(info, Vector3.Zero, 420);
+                }
+            }
+        }
         var gen = _gen;
         var limit = Anim.Now + 1500;
         await Task.Delay((int)Math.Max(Anim.Medium, _landsAt - Anim.Now) + 20);
         while (gen == _gen && art.ShownUrl == null && Anim.Now < limit) await Task.Delay(50);
         if (gen == _gen && art.ShownUrl != null) await Task.Delay(Cover.FadeMs);
-        if (gen == _gen) Cancel(fade: true);
+        if (gen != _gen) return;
+        Cancel(fade: true);
+        Prepare(page);
     }
 
     private static Action Hide(UIElement el)
@@ -162,6 +216,7 @@ internal sealed class ArtFlight
         _restore = null;
         restore?.Invoke();
         _sprite.Remove(fade ? 160 : 0);
-        _title.Remove(fade ? 160 : 0);
+        _title.Remove(fade && !_shifted ? 160 : 0);
+        _shifted = false;
     }
 }

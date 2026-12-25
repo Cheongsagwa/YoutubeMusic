@@ -87,18 +87,27 @@ public sealed class DetailView : ScrollPage
         title.HorizontalAlignment = HorizontalAlignment.Center;
         return title;
     }
+    private static TextBlock ArtistName(string text)
+    {
+        var title = Theme.Text(text, 48, FontWeights.ExtraBold, Theme.OnSurface, 2);
+        title.LineHeight = 56;
+        return title;
+    }
+    /// <summary>아티스트 화면의 글자 칸 — 소개가 없으면 회색 자리와 높이가 달라, 이름이 앉은 뒤 이 칸을 함께 옮긴다</summary>
+    internal FrameworkElement? HeadInfo { get; private set; }
     /// <summary>그 카드의 그림 주소 — 스켈레톤의 그림 자리를 처음부터 맞는 모양으로 잡는다</summary>
     internal string? OriginUrl { get; set; }
     private static bool IsWide(string? url) => url?.Contains("ytimg.com") == true;
     /// <summary>큰 그림이 놓임 (그림이 없는 화면이거나 실패하면 null)</summary>
     internal event Action<Cover?>? ArtPlaced;
-    /// <summary>앨범 · 재생목록 화면이 될 주소인지 (아티스트는 그림 자리와 모양이 달라 뺀다)</summary>
-    internal static bool HasBigArt(string browseId) => browseId.StartsWith("MPRE") || browseId.StartsWith("VL");
+    /// <summary>앨범 · 재생목록 화면이나 아티스트 화면이 될 주소인지</summary>
+    internal static bool HasBigArt(string browseId) => browseId.StartsWith("MPRE") || browseId.StartsWith("VL") || IsArtist(browseId);
+    private static bool IsArtist(string browseId) => browseId.StartsWith("UC");
 
     /// <summary>스켈레톤을 치우고 상태 글자를 다시 쓸 수 있게</summary>
     private void Unskel()
     {
-        if (_skel != null) Skeleton.Leave(Body, _skel);
+        if (_skel != null) Skeleton.Leave(Body, _skel, this);
         _skel = null;
         _status.Visibility = Visibility.Visible;
     }
@@ -144,8 +153,11 @@ public sealed class DetailView : ScrollPage
         // 회색 자리 (스켈레톤)
         _status.Visibility = Visibility.Collapsed;
         Border? box = null;
-        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right, out box, wide: IsWide(OriginUrl),
-            name: NameBox = string.IsNullOrWhiteSpace(OriginTitle) ? null : BigName(OriginTitle));
+        var named = !string.IsNullOrWhiteSpace(OriginTitle);
+        if (Generic) _skel = Skeleton.Page(PageShape.Get(_browseId, Params));
+        else if (IsArtist(_browseId)) _skel = Skeleton.Artist(out box, NameBox = named ? ArtistName(OriginTitle!) : null);
+        else _skel = Skeleton.Detail(Left, Right, out box, wide: IsWide(OriginUrl), album: _browseId.StartsWith("MPRE"),
+            name: NameBox = named ? BigName(OriginTitle!) : null);
         ArtBox = box;
         Body.Children.Add(_skel);
         if (Generic)
@@ -182,23 +194,23 @@ public sealed class DetailView : ScrollPage
                 // 앨범 · 플레이리스트: pear(YT Music) 처럼 왼쪽 가운데 정렬 머리 + 오른쪽 곡 목록 카드
                 var two = BuildTwoColumn(page);
                 Body.Children.Add(two);
-                Anim.Appear(two);
+                Anim.Fill(two);
                 ArtPlaced?.Invoke(ArtCover);
             }
             else
             {
-                ArtPlaced?.Invoke(null);
                 var head = BuildHeader(page);
                 Body.Children.Add(head);
-                Anim.Appear(head);
+                Anim.Fill(HeadInfo!);
+                ArtPlaced?.Invoke(ArtCover);
             }
             if (page.Kind == PageKind.Artist && page.Tracks.Count > 0)
             {
                 var list = BuildArtistTop(page);
                 Body.Children.Add(list);
-                Anim.Appear(list, 80);
+                Anim.Fill(list, 60);
             }
-            var delay = 140;
+            var delay = 105;
             foreach (var s in page.Shelves)
             {
                 var shelf = ShelvesView.BuildShelf(s);
@@ -206,8 +218,8 @@ public sealed class DetailView : ScrollPage
                 // 두 칸 화면에선 곡 목록과 같은 줄에 맞춘다
                 if (page.Kind != PageKind.Artist) shelf.Margin = new Thickness(-Left, 0, 0, 0);
                 Body.Children.Add(shelf);
-                Anim.Appear(shelf, delay);
-                delay = Math.Min(delay + 60, 400);
+                Anim.Fill(shelf, delay);
+                delay = Math.Min(delay + 45, 180);
             }
             Body.Children.Add(BottomSpace());
             RestoreScroll();
@@ -232,21 +244,21 @@ public sealed class DetailView : ScrollPage
                 var t = Theme.Text(data.Title, 36, FontWeights.ExtraBold, Theme.OnSurface);
                 t.Margin = new Thickness(Left, 8, Right, 0);
                 Body.Children.Add(t);
-                Anim.Appear(t);
+                Anim.Fill(t);
             }
             if (data.Buttons.Count > 0)
             {
                 var b = ShelvesView.BuildButtons(data.Buttons);
                 Body.Children.Add(b);
-                Anim.Appear(b, 60);
+                Anim.Fill(b, 45);
             }
-            var delay = 100;
+            var delay = 60;
             foreach (var s in data.Shelves)
             {
                 var shelf = ShelvesView.BuildShelf(s);
                 Body.Children.Add(shelf);
-                Anim.Appear(shelf, delay);
-                delay = Math.Min(delay + 60, 400);
+                Anim.Fill(shelf, delay);
+                delay = Math.Min(delay + 45, 180);
             }
             if (data.Shelves.Count == 0 && data.Buttons.Count == 0)
             {
@@ -255,6 +267,7 @@ public sealed class DetailView : ScrollPage
             }
             Body.Children.Add(BottomSpace());
             RestoreScroll();
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => PageShape.Remember(_browseId, Params, data));
         }
         catch (Exception e)
         {
@@ -272,7 +285,8 @@ public sealed class DetailView : ScrollPage
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var size = artist ? 220 : 240;
-        var art = new Cover(page.Thumb, size, size, size, artist ? size / 2.0 : 22) { VerticalAlignment = VerticalAlignment.Top };
+        // 누른 사진이 그대로 커져 앉는다 — 화면 사진(넓은 배너)으로 바꾸면 앉자마자 다른 그림이 된다
+        var art = ArtCover = new Cover(artist ? OriginUrl ?? page.Thumb : page.Thumb, size, size, size, artist ? size / 2.0 : 22) { VerticalAlignment = VerticalAlignment.Top };
         g.Children.Add(art);
 
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 6, MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
@@ -280,9 +294,10 @@ public sealed class DetailView : ScrollPage
         var sub = artist ? (page.Subtitle == null ? "아티스트" : $"아티스트 • {page.Subtitle}")
             : page.Subtitle ?? (page.Kind == PageKind.Album ? "앨범" : "플레이리스트");
         info.Children.Add(Theme.Text(sub, 15, FontWeights.SemiBold, Theme.Secondary));
-        var title = Theme.Text(page.Title, artist ? 48 : 40, FontWeights.ExtraBold, Theme.OnSurface, 2);
-        title.LineHeight = artist ? 56 : 48;
-        info.Children.Add(title);
+        var title = ArtistName(page.Title);
+        if (!artist) (title.FontSize, title.LineHeight) = (40, 48);
+        info.Children.Add(Heading = title);
+        HeadInfo = info;
 
         if (page.Strapline != null)
         {
@@ -456,7 +471,7 @@ public sealed class DetailView : ScrollPage
             }
         }), true);
         Children.Add(sv);
-        Anim.Appear(side);
+        Anim.Fill(side);
         Body.Margin = new Thickness(Left + width + gap, 0, 0, 0);
     }
 
@@ -598,24 +613,29 @@ public sealed class DetailView : ScrollPage
     private Shelf? _topAlbums;
     private FrameworkElement? _albumShelf;
     private bool _albumsBeside;
-    private const double TopGap = 16, BesideMin = 800;
+    internal const double TopGap = 16, BesideMin = 800;
 
-    /// <summary>인기곡 옆에 놓을 앨범 셸프 — 앨범 카드가 네 장 이상인 첫 셸프</summary>
+    /// <summary>인기곡 옆에 놓을 앨범 셸프 — 앨범 · 싱글 카드가 두 장 이상인 첫 셸프 (곡이 하나뿐이면 판이 낮아 못 놓는다)</summary>
     internal static Shelf? TopAlbums(PageData page) =>
-        page.Tracks.Count < 4 ? null : page.Shelves.FirstOrDefault(s =>
-            s.Items.Count >= 4 && s.Items.Take(4).All(c => c.BrowseId?.StartsWith("MPRE") == true && Opens(c)));
+        page.Tracks.Count < 2 ? null : page.Shelves.FirstOrDefault(s =>
+            s.Items.Count >= 2 && s.Items.Take(TopCount(page, s)).All(c => c.BrowseId?.StartsWith("MPRE") == true && Opens(c)));
+    /// <summary>옆에 놓는 장수 — 네 장(두 줄), 앨범이나 곡이 모자라면 두 장(한 줄)</summary>
+    internal static int TopCount(PageData page, Shelf shelf) => page.Tracks.Count >= 4 && shelf.Items.Count >= 4 ? 4 : 2;
+    private int _topCount;
 
     /// <summary>옆에 다 나온 앨범을 아래에서 또 보이지 않게 — 더 볼 곳이 없는 앨범이 남으면 그대로 둔다</summary>
     private void HideDoubledShelf()
     {
         if (_albumShelf == null || _topAlbums == null) return;
-        var doubled = _albumsBeside && (_topAlbums.MoreBrowseId != null || _topAlbums.Items.Count == 4);
+        var doubled = _albumsBeside && (_topAlbums.MoreBrowseId != null || _topAlbums.Items.Count == _topCount);
         _albumShelf.Visibility = doubled ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private FrameworkElement BuildArtistTop(PageData page)
     {
-        var songs = BuildTracks(page);
+        _topAlbums = TopAlbums(page);
+        // 옆에 놓을 게 없으면 곡을 폭에 맞춰 두 줄로 (기록 화면과 같게) — 한 줄로 길게 늘어나지 않는다
+        var songs = BuildTracks(page, columns: _topAlbums == null);
         songs.Margin = new Thickness(0);
         songs.MaxWidth = double.PositiveInfinity;
         songs.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -623,8 +643,8 @@ public sealed class DetailView : ScrollPage
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
         g.Children.Add(songs);
-        if ((_topAlbums = TopAlbums(page)) is not { } shelf) { g.ColumnSpacing = 0; return g; }
-        var albums = BuildTopAlbums(shelf, page.Tracks.Count * 68 + 16);
+        if (_topAlbums is not { } shelf) { g.ColumnSpacing = 0; return g; }
+        var albums = BuildTopAlbums(shelf, page.Tracks.Count * 68 + 16, _topCount = TopCount(page, shelf));
         Grid.SetColumn(albums, 1);
         g.Children.Add(albums);
         void Fit(double width)
@@ -640,22 +660,24 @@ public sealed class DetailView : ScrollPage
         return g;
     }
 
-    /// <param name="height">왼쪽 인기곡 판의 높이 — 두 줄이 이 높이를 반씩 나눠 가진다</param>
-    private static FrameworkElement BuildTopAlbums(Shelf shelf, double height)
+    /// <param name="height">왼쪽 인기곡 판의 높이 — 줄들이 이 높이를 나눠 가진다</param>
+    private static FrameworkElement BuildTopAlbums(Shelf shelf, double height, int count)
     {
         var box = new StackPanel { Spacing = 12 };
         box.Children.Add(TopHead(shelf.Title, shelf.MoreBrowseId is { } more ? () => App.MainWin?.OpenBrowse(more, shelf.MoreParams) : null));
         var g = new Grid { Height = height, ColumnSpacing = 12, RowSpacing = 12 };
+        // 두 장은 판이 낮으면 옆으로, 높으면 위아래로 — 카드 높이가 네 장일 때와 비슷하게
+        bool two = count == 2, tall = height >= 4 * 68;
         for (var i = 0; i < 2; i++)
         {
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            if (!(two && tall) || i == 0) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (!two || tall || i == 0) g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         }
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < count; i++)
         {
-            var tile = AlbumTile(shelf.Items[i], (height - 12) / 2);
-            Grid.SetRow(tile, i / 2);
-            Grid.SetColumn(tile, i % 2);
+            var tile = AlbumTile(shelf.Items[i], two && !tall ? height : (height - 12) / 2, two && !tall ? 160 : 120);
+            Grid.SetRow(tile, two && tall ? i : i / 2);
+            Grid.SetColumn(tile, two && tall ? 0 : i % 2);
             g.Children.Add(tile);
         }
         box.Children.Add(g);
@@ -663,10 +685,10 @@ public sealed class DetailView : ScrollPage
     }
 
     /// <summary>앨범 한 장 — 위에 그림, 아래에 이름 · 종류. 마우스를 올리면 오른쪽 위에 재생</summary>
-    private static FrameworkElement AlbumTile(Card c, double height)
+    private static FrameworkElement AlbumTile(Card c, double height, double largest)
     {
         const double pad = 14;
-        var size = Math.Clamp(height - pad * 2 - 52, 48, 120);
+        var size = Math.Clamp(height - pad * 2 - 52, 48, largest);
         var g = new ClickGrid { Background = new SolidColorBrush(Colors.Transparent) };
         var radius = new CornerRadius(Theme.RadiusCard);
         g.Children.Add(new Border { CornerRadius = radius, Background = Theme.B(Color.FromArgb(14, 255, 255, 255)) });
@@ -725,16 +747,16 @@ public sealed class DetailView : ScrollPage
     }
 
     /// <summary>곡 목록 — 제목(아티스트 페이지의 '노래' · 모두 보기) + 유리 카드 안의 줄들</summary>
-    private FrameworkElement BuildTracks(PageData page)
+    private FrameworkElement BuildTracks(PageData page, bool columns = false)
     {
         var box = new StackPanel { Margin = new Thickness(Left, 24, Right, 0), Spacing = 12, MaxWidth = 1100 + Left, HorizontalAlignment = HorizontalAlignment.Left };
         if (page.Kind == PageKind.Artist)
             box.Children.Add(TopHead(page.TracksTitle ?? "노래", page.TracksMoreId is { } more ? () => App.MainWin?.OpenBrowse(more) : null));
-        var list = new StackPanel();
+        Panel list = columns ? new TrackColumns() : new StackPanel();
         for (var i = 0; i < page.Tracks.Count; i++)
         {
             var idx = i;
-            var r = new TrackRow(page.Tracks[i], divider: i < page.Tracks.Count - 1, subtitle: SubtitleFor(page, page.Tracks[i]));
+            var r = new TrackRow(page.Tracks[i], divider: !columns && i < page.Tracks.Count - 1, subtitle: SubtitleFor(page, page.Tracks[i]));
             r.Click += row => PlayFrom(page, page.Tracks, IndexOf(page, row.Track, idx));
             _rows.Add(r);
             list.Children.Add(r);

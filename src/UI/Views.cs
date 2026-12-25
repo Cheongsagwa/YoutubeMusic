@@ -171,7 +171,8 @@ public sealed class ShelvesView : ScrollPage
         finally { if (gen == _gen) _loadingMore = false; }
     }
 
-    private async Task AddShelves(List<Shelf> shelves, int gen)
+    /// <param name="shown">회색 자리에 채우는 중이면, 저장해 둔 홈으로 이미 보이던 셸프 수. 이어 받은 셸프는 -1</param>
+    private async Task AddShelves(List<Shelf> shelves, int gen, int shown = -1)
     {
         for (var i = 0; i < shelves.Count; i++)
         {
@@ -185,7 +186,8 @@ public sealed class ShelvesView : ScrollPage
             }
             var shelf = BuildShelf(shelves[i]);
             Body.Children.Add(shelf);
-            Anim.Appear(shelf, Math.Min(i * 60, 360));
+            if (shown < 0) Anim.Appear(shelf, Math.Min(i * 60, 360));
+            else if (i >= shown) Anim.Fill(shelf, Math.Min(i * 45, 180));
             if (i == 0 && _browseId == "FEmusic_home" && gen == 1 && !_loadingMore)
                 Log.Info($"성능: App 생성 → 홈 첫 줄 구성 {App.Startup.ElapsedMilliseconds} ms");
         }
@@ -268,8 +270,11 @@ public sealed class ShelvesView : ScrollPage
         }
         _status.Margin = new Thickness(Left, 32, 0, 0);
         // 회색 셸프 자리 (스켈레톤) — 내용이 오면 진짜 셸프로 바뀐다
-        var skel = Skeleton.Shelves(Left);
+        var (shapeId, shapeParam) = (history ? "FEmusic_history" : _chipBrowse ?? _browseId, history ? null : _chipParams);
+        var shape = PageShape.Get(shapeId, shapeParam);
+        var skel = Skeleton.Page(shape, chips: !keepChips);
         Body.Children.Add(skel);
+        var shown = 0;
         try
         {
             List<Shelf> shelves;
@@ -289,7 +294,10 @@ public sealed class ShelvesView : ScrollPage
                         {
                             var elements = rows.Select(row => BuildShelf(row)).ToArray();
                             Skeleton.Leave(Body, skel);
+                            // 칩은 저장해 두지 않는다 — 자리를 잡아 두어 나중에 밀리지 않게
+                            if (!keepChips && shape.Chips.Length > 0) Body.Children.Add(Skeleton.Chips(shape));
                             foreach (var element in elements) Body.Children.Add(element);
+                            shown = elements.Length;
                             Log.Info($"홈 캐시 표시 {App.Startup.ElapsedMilliseconds} ms");
                         }
                         catch { HomeCache.Clear(); }
@@ -330,10 +338,16 @@ public sealed class ShelvesView : ScrollPage
                 }
                 else _chipHost = new Grid { Children = { chipRow } };
                 Body.Children.Add(_chipHost);
+                Anim.Fill(_chipHost);
             }
             if (_sort != 0)
                 shelves = shelves.Select(sh => sh.Grid ? sh with { Items = _sort == 1 ? sh.Items.OrderBy(c => c.Title, StringComparer.CurrentCulture).ToList() : sh.Items.OrderByDescending(c => c.Title, StringComparer.CurrentCulture).ToList() } : sh).ToList();
-            if (buttons.Count > 0) Body.Children.Add(BuildButtons(buttons));
+            if (buttons.Count > 0)
+            {
+                var nav = BuildButtons(buttons);
+                Body.Children.Add(nav);
+                Anim.Fill(nav);
+            }
             if (shelves.Count == 0 && buttons.Count == 0)
             {
                 if (InnerTube.Instance.LoggedOut)
@@ -343,7 +357,7 @@ public sealed class ShelvesView : ScrollPage
                     {
                         _rotated = true;
                         // 복구하는 동안 빈 화면이면 고장 난 줄 안다 — 불러올 때와 같은 스켈레톤을 그대로 이어서 보여 준다 (살리면 ReloadAll 이 진짜 내용으로 바꾼다)
-                        var wait = Skeleton.Shelves(Left);
+                        var wait = Skeleton.Page(shape, chips: _chipHost == null);
                         Body.Children.Add(wait);
                         var back = await LoginWindow.Recover();
                         if (gen != _gen) return; // 그새 다른 화면을 불러왔다
@@ -362,7 +376,11 @@ public sealed class ShelvesView : ScrollPage
                 return;
             }
             _rotated = false;
-            await AddShelves(shelves, gen);
+            await AddShelves(shelves, gen, shown);
+            if (gen != _gen) return;
+            var seen = new HomeData(chips, shelves) { Buttons = buttons };
+            // 걸러 본 화면은 칩이 안 올 수 있다 — 그때는 칩 줄이 그대로 있으니 자리도 필요 없다
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => PageShape.Remember(shapeId, shapeParam, seen));
         }
         catch (Exception e)
         {
@@ -596,21 +614,18 @@ public sealed class ShelvesView : ScrollPage
         head.Children.Add(titles);
         if (s.List && s.Tracks is { Count: > 0 } listTracks)
         {
-            // 세로 곡 목록 (기록 · 보관함 노래): 둥근 카드 안의 줄들 (pear 14 · 48)
+            // 곡 목록 (기록 · 보관함 노래 · 오프라인 저장): 둥근 판 안에 폭에 맞춰 여러 칸
             if (s.Title.Length > 0) box.Children.Add(head);
-            var rows = new StackPanel();
-            TrackRow? last = null;
+            var rows = new TrackColumns();
             var known = new HashSet<string>();
             void AddRows(IEnumerable<Track> tracks)
             {
                 foreach (var t in tracks)
                 {
                     if (!known.Add(t.VideoId)) continue;
-                    if (last != null) last.Divider = true;
                     var tr = new TrackRow(t, divider: false, subtitle: t.Album != null ? $"{t.Artist} • {t.Album}" : null);
                     tr.Click += r => _ = PlayerService.Instance.PlaySong(r.Track);
                     rows.Children.Insert(rows.Children.Count - (rows.Children.LastOrDefault() is MoreSentinel ? 1 : 0), tr);
-                    last = tr;
                 }
             }
             AddRows(listTracks);
@@ -633,8 +648,6 @@ public sealed class ShelvesView : ScrollPage
                 Padding = new Thickness(8),
                 Child = rows,
                 Margin = new Thickness(Left, 0, Right, 0),
-                MaxWidth = 1100,
-                HorizontalAlignment = HorizontalAlignment.Left,
             });
             return box;
         }
@@ -934,7 +947,7 @@ public sealed class SearchView : ScrollPage
         _results.Children.Clear();
         var status = Theme.Text("", 15, FontWeights.SemiBold, Theme.Secondary);
         status.Margin = new Thickness(8, 8, 0, 0);
-        _results.Children.Add(Skeleton.Tracks(8));
+        _results.Children.Add(Skeleton.Search(chips: _chips.Children.Count == 0, filtered: _filter != null));
         try
         {
             var data = await InnerTube.Instance.Search(_query, _filter, cts.Token);
@@ -973,8 +986,8 @@ public sealed class SearchView : ScrollPage
             void Add(FrameworkElement el)
             {
                 _results.Children.Add(el);
-                if (delay < 400) Anim.Appear(el, delay, 8);
-                delay += 30;
+                Anim.Fill(el, delay);
+                delay = Math.Min(delay + 30, 180);
             }
             if (data.Top != null) Add(TopCard(data.Top));
             foreach (var it in data.TopMore) Add(Row(it, data.TopMore));

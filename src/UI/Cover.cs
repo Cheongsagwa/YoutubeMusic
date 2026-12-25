@@ -77,7 +77,8 @@ public sealed class Cover : Grid
     }
 
     private const float DimLevel = 0.6f;
-    private float Level => _dim || Playing ? DimLevel : 1;
+    /// <summary>지금 밝기 — 재생 중이거나 마우스를 올렸으면 어둡다</summary>
+    internal float Level => _dim || Playing ? DimLevel : 1;
 
     /// <summary>
     /// 그림 자체를 어둡게 (마우스를 올린 곡 줄) — 위에 둥근 검은 덮개를 따로 얹으면
@@ -118,6 +119,14 @@ public sealed class Cover : Grid
             Update();
         };
         Unloaded += (_, _) => PlayerService.Instance.TrackChanged -= Update;
+    }
+
+    /// <summary>가려 두었던 그림을 다시 보일 때 — 재생 표시가 툭 튀어나오지 않고 떠오르게</summary>
+    internal void RaiseBars()
+    {
+        if (!Playing || _bars == null || _barsAway) return;
+        Anim.V(_bars).Opacity = 0;
+        Anim.Opacity(_bars, 1, Anim.Medium);
     }
 
     private bool _barsAway;

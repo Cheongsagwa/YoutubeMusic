@@ -6,13 +6,15 @@ namespace OneMusic.UI;
 /// <summary>곡 한 줄 (검색 결과 · 다음 트랙) — 44px 둥근 아트, 곡명, 가수 • 길이</summary>
 public sealed class TrackRow : Grid
 {
-    private readonly Border _hover;
-    private readonly XRect _divider;
-    private readonly Grid _body;
+    private Border _hover = null!;
+    private XRect _divider = null!;
+    private Grid _body = null!;
+    private bool _split;
+    private Action? _fill;
     private Border? _swipeBg;
     private FrameworkElement? _swipeIcon;
     private bool _armed;
-    private readonly Grid _artBox;
+    private Grid _artBox = null!;
     private FrameworkElement? _playOverlay;
     private Cover? _cover;
     private Equalizer? _eq;
@@ -21,18 +23,37 @@ public sealed class TrackRow : Grid
 
     /// <param name="subtitle">둘째 줄 (기본: 가수). 플레이리스트에선 '가수 • 앨범'</param>
     /// <param name="number">앨범 수록곡처럼 앨범아트 대신 번호를 보일 때</param>
-    public TrackRow(Track t, bool divider = true, string? subtitle = null, int? number = null)
+    /// <param name="later">빈 칸만 만들어 두고 보일 때 Fill 로 채운다 (수백 곡 목록)</param>
+    public TrackRow(Track t, bool divider = true, string? subtitle = null, int? number = null, bool later = false)
     {
         Track = t;
-        StreamResolver.HoverPrefetch(this, () => t.VideoId);
         Height = 68;
+        _split = divider;
+        if (later) _fill = () => Build(t, subtitle, number);
+        else Build(t, subtitle, number);
+    }
+
+    internal bool Filled => _fill == null;
+    /// <summary>빈 칸이면 내용을 채운다</summary>
+    /// <returns>이번에 채웠는지</returns>
+    internal bool Fill()
+    {
+        if (_fill is not { } fill) return false;
+        _fill = null;
+        fill();
+        return true;
+    }
+
+    private void Build(Track t, string? subtitle, int? number)
+    {
+        StreamResolver.HoverPrefetch(this, () => t.VideoId);
         Background = new SolidColorBrush(Colors.Transparent);
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
         _hover = new Border { CornerRadius = new CornerRadius(14), Background = Theme.B(Theme.ChipHover) };
         Anim.V(_hover).Opacity = 0;
         Children.Add(_hover);
         _divider = new XRect { Height = 1, Fill = Theme.B(Theme.Divider), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 8, 0) };
-        Divider = divider;
+        Divider = _split;
         Children.Add(_divider);
 
         var g = _body = new Grid { Margin = new Thickness(8, 0, 8, 0) };
@@ -180,12 +201,17 @@ public sealed class TrackRow : Grid
     /// <summary>아래 구분선 (다음 트랙 목록은 줄을 다시 쓰므로 바꿀 수 있게)</summary>
     public bool Divider
     {
-        set => _divider.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        set
+        {
+            _split = value;
+            if (Filled) _divider.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     /// <summary>지금 재생 중인 곡 표시 — 아트 오른쪽 아래 이퀄라이저</summary>
     public void SetCurrent(bool current)
     {
+        if (current) Fill();
         if (current && _eq == null)
         {
             _eq = new Equalizer { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 4, 4) };
@@ -638,6 +664,38 @@ public static class Toast
 }
 
 /// <summary>가로로 채우다 넘치면 다음 줄로 (보관함 격자)</summary>
+/// <summary>곡 줄을 여러 칸에 왼쪽부터 차례로 — 칸이 너무 넓어져 곡명과 길이 사이가 비지 않게 폭에 따라 칸 수를 늘린다</summary>
+internal sealed partial class TrackColumns : Panel
+{
+    private const double Least = 420, Gap = 16, RowGap = 4;
+    internal static int Fit(double width) => double.IsInfinity(width) ? 1 : Math.Max(1, (int)((width + Gap) / (Least + Gap)));
+
+    protected override Size MeasureOverride(Size available)
+    {
+        var width = double.IsInfinity(available.Width) ? Least : available.Width;
+        return new Size(width, Place(width, (c, r) => { c.Measure(new Size(r.Width, double.PositiveInfinity)); return c.DesiredSize.Height; }));
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        Place(final.Width, (c, r) => { c.Arrange(new Rect(r.X, r.Y, r.Width, c.DesiredSize.Height)); return c.DesiredSize.Height; });
+        return final;
+    }
+
+    private double Place(double width, Func<UIElement, Rect, double> put)
+    {
+        var cols = Fit(width);
+        var w = Math.Max(0, (width - Gap * (cols - 1)) / cols);
+        double y = 0, tall = 0;
+        for (var i = 0; i < Children.Count; i++)
+        {
+            if (i > 0 && i % cols == 0) { y += tall + RowGap; tall = 0; }
+            tall = Math.Max(tall, put(Children[i], new Rect(i % cols * (w + Gap), y, w, 0)));
+        }
+        return y + tall;
+    }
+}
+
 public sealed class WrapPanel : Panel
 {
     public double HSpacing { get; set; } = 16;

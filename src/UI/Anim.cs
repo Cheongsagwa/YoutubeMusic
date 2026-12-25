@@ -179,6 +179,14 @@ public static class Anim
         v.StartAnimation("Opacity", Scalar(v.Compositor, to, SmoothCurve, ms, delayMs));
     }
 
+    /// <summary>회색 자리(스켈레톤)가 있던 곳에 내용이 제자리에서 나타난다 — 움직이지 않는다</summary>
+    internal static void Fill(UIElement el, int delayMs = 0)
+    {
+        if (!Enabled) return;
+        V(el).Opacity = 0;
+        PopupFade(V(el), 1, 360, delayMs);
+    }
+
     /// <summary>위치 이동 — 440ms ease (탭 알약 · 스위치 손잡이 · 재생 화면 올라오기)</summary>
     public static void Translate(UIElement el, Vector3 to, float damping = 0.8f, int periodMs = 60)
     {

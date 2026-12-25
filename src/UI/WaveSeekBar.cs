@@ -191,7 +191,7 @@ public sealed class WaveSeekBar : Grid
             AlbumColor.FromHsl(h, s, 0.74).WithAlpha(0.60)
         ];
     }
-    private float PadX => KnobRadius + 8;
+    internal const float PadX = KnobRadius + 8;
     private float TrackWidth => (float)Math.Max(0, ActualWidth - PadX * 2);
 
     private double Fraction(double x) => TrackWidth <= 0 ? 0 : Math.Clamp((x - PadX) / TrackWidth, 0, 1);

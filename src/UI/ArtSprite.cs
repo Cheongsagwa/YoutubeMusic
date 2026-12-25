@@ -60,8 +60,9 @@ internal sealed class ArtSprite
         }
     }
 
+    /// <param name="light">떠날 때 · 앉을 때의 밝기 (어두운 카드에서 떠나거나 어두운 카드에 앉을 때 뚝 바뀌지 않게)</param>
     /// <param name="own">다 쓰고 여기서 치울 그림 (빌려 온 그림이면 null)</param>
-    internal void Fly(ICompositionSurface surface, LoadedImageSurface? own, Pose from, Pose to, int ms)
+    internal void Fly(ICompositionSurface surface, LoadedImageSurface? own, Pose from, Pose to, int ms, (float From, float To)? light = null)
     {
         Remove();
         var gen = _gen;
@@ -97,6 +98,17 @@ internal sealed class ArtSprite
         s.StartAnimation("Size", size);
         shape.StartAnimation("Size", size);
         shape.StartAnimation("CornerRadius", corner);
+        if (light is { } l && (l.From < 1 || l.To < 1))
+        {
+            // 움직임이 큰 앞쪽에서 밝기도 함께 — 앉을 때는 이미 그 카드의 밝기다
+            var glow = c.CreateScalarKeyFrameAnimation();
+            glow.InsertKeyFrame(0, l.From, linear);
+            glow.InsertKeyFrame(0.45f, l.To, c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.2f, 1)));
+            glow.InsertKeyFrame(1, l.To, linear);
+            glow.Duration = offset.Duration;
+            s.Opacity = l.From;
+            s.StartAnimation("Opacity", glow);
+        }
         _start = Anim.Now;
         Rest(gen);
     }

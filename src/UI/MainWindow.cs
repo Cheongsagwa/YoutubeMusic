@@ -817,6 +817,7 @@ public sealed class MainWindow : Window
         _flight.Cancel();
         Cover? card = null;
         TextBlock? name = null;
+        var opened = _details[^1].OriginUrl;
         _details[^1].Origin?.TryGetTarget(out card);
         _details[^1].OriginName?.TryGetTarget(out name);
         var from = card != null ? _flight.Capture(_details[^1].ArtCover, _content, _details[^1].Heading) : null;
@@ -850,8 +851,9 @@ public sealed class MainWindow : Window
             var area = _content.TransformToVisual(_flight.Layer).TransformBounds(new Rect(0, 0, _content.ActualWidth, _content.ActualHeight));
             double top = ScrollPage.TopInset - 40, bottom = Theme.BarHeight + Theme.FloatGap;
             if (area.Height > top + bottom)
-                _flight.Return(from, card, name, new Rect(area.X, area.Y + top, area.Width, area.Height - top - bottom));
+                _flight.Return(from, card, name, new Rect(area.X, area.Y + top, area.Width, area.Height - top - bottom), opened);
         }
+        if (prev is DetailView under) _flight.Prepare(under, ArtFlight.BackMs + 300);
         SyncNavGlass();
         SyncPageBg();
     }

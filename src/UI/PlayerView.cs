@@ -119,6 +119,8 @@ public sealed class PlayerView : Grid
     /// <summary>곡마다 한 번 만든 줄을 다시 쓴다 (칩을 바꾸거나 곡을 넣을 때마다 수백 줄을 새로 만들지 않게)</summary>
     private readonly Dictionary<Track, TrackRow> _rowCache = new(ReferenceEqualityComparer.Instance);
     private bool _queueDirty;
+    private readonly DispatcherQueueTimer _fillTimer;
+    private int _seenFrom, _seenTo = -1;
     private readonly Grid _panel;
     private readonly Grid _left = new();
     public bool IsOpen { get; private set; }
@@ -221,6 +223,11 @@ public sealed class PlayerView : Grid
         _queueTab.Children.Add(autoRow);
         _queueScroll.Content = _queue;
         _queueMotion = new WheelMotion(_queueScroll);
+        _queueScroll.ViewChanged += (_, _) => FillSeen();
+        _queueScroll.SizeChanged += (_, _) => FillSeen();
+        _fillTimer = DispatcherQueue.CreateTimer();
+        _fillTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _fillTimer.Tick += (_, _) => FillNear();
         var queueViewport = EdgeMask.PanelViewport(_queueScroll);
         Grid.SetRow(queueViewport, 2);
         _queueTab.Children.Add(queueViewport);
@@ -468,6 +475,7 @@ public sealed class PlayerView : Grid
         if (IsOpen) return;
         ++_transition;
         IsOpen = true;
+        _openedAt = Environment.TickCount64;
         IsHitTestVisible = true;
         bool fresh = Visibility != Visibility.Visible;
         _artView.Settle();
@@ -485,10 +493,12 @@ public sealed class PlayerView : Grid
         Anim.Slide(this, Vector3.Zero, 300);
         Anim.Opacity(this, 1, 230);
         _lyrics.Active = _tabs.Selected == 1;
+        _jumping = fresh;
         if (_queueDirty) BuildQueue();
+        else FillSeen();
         if (_tabs.Selected == 2) _comments.Load(_p.Current?.VideoId);
         if (_tabs.Selected == 3) LoadRelated();
-        ScrollToCurrent();
+        ScrollToCurrent(fresh);
         // 영상 화면(스왑체인)은 부모의 이동 · 투명도를 안 따라서 화면이 다 올라온 뒤에 보인다
         if (_p.PlayingVideo && _fsHost == null)
         {
@@ -667,6 +677,48 @@ public sealed class PlayerView : Grid
     /// </summary>
     private void BuildQueue()
     {
+        BuildRows();
+        if (IsOpen) FillSeen();
+    }
+
+    /// <summary>
+    /// 보이는 줄만 바로 채운다 — 줄 하나에 4 ms 남짓이라, 수백 곡을 한꺼번에 만들면 재생 화면이 1초 가까이 늦게 열렸다.
+    /// 둘레의 줄은 FillNear 가 한 프레임에 하나씩 미리 채운다
+    /// </summary>
+    /// <param name="offset">스크롤이 곧 갈 자리 (없으면 지금 자리)</param>
+    private void FillSeen(double? offset = null)
+    {
+        if (!IsOpen) return;
+        var page = (int)(Math.Max(_queueScroll.ViewportHeight, 700) / RowStep) + 1;
+        // 목록 위에 칩 · 제목 줄이 있을 수 있어 앞으로 넉넉히
+        var first = _jumping ? _p.Index - 2 : (int)((offset ?? _queueScroll.VerticalOffset) / RowStep) - 4;
+        (_seenFrom, _seenTo) = (first, first + page + 5);
+        for (var i = Math.Max(0, _seenFrom); i <= Math.Min(_rows.Count - 1, _seenTo); i++) _rows[i].Fill();
+        if (!_fillTimer.IsRunning && NextNear() != null) _fillTimer.Start();
+    }
+
+    private const int RowStep = 70, Near = 24;
+    private TrackRow? NextNear()
+    {
+        for (var d = 1; d <= Near; d++)
+            foreach (var i in new[] { _seenTo + d, _seenFrom - d })
+                if (i >= 0 && i < _rows.Count && !_rows[i].Filled) return _rows[i];
+        return null;
+    }
+
+    private void FillNear()
+    {
+        // 화면이 열리는 움직임이 끝난 뒤에
+        if (IsOpen && Environment.TickCount64 - _openedAt < OpenMs) return;
+        if (IsOpen && NextNear() is { } row) row.Fill();
+        else _fillTimer.Stop();
+    }
+
+    /// <summary>화면을 열고 지금 곡 자리로 가기 전 — 스크롤 자리 대신 지금 곡 둘레를 채운다</summary>
+    private bool _jumping;
+    private long _openedAt;
+    private void BuildRows()
+    {
         // 닫혀 있으면 열 때 한 번에 (재생 화면 밖에서 목록이 바뀔 때마다 그리지 않게)
         if (!IsOpen)
         {
@@ -823,7 +875,7 @@ public sealed class PlayerView : Grid
     private TrackRow Row(Track t)
     {
         if (_rowCache.TryGetValue(t, out var row)) return row;
-        row = new TrackRow(t);
+        row = new TrackRow(t, later: true);
         row.Click += r => { if (!_justDragged && r.QueueIndex is { } i) _ = _p.PlayAt(i); };
         EnableDrag(row);
         _rowCache[t] = row;
@@ -1045,7 +1097,7 @@ public sealed class PlayerView : Grid
                 box.Children.Add(sv);
                 ShelvesView.RevealOnHover(box, arrows);
                 _relatedList.Children.Add(box);
-                Anim.Appear(box, Math.Min((_relatedList.Children.Count - 1) * 60, 240));
+                Anim.Fill(box, Math.Min((_relatedList.Children.Count - 1) * 45, 180));
             }
             _relatedList.Children.Add(new Border { Height = 16 });
         }
@@ -1060,9 +1112,10 @@ public sealed class PlayerView : Grid
         }
     }
 
-    private void ScrollToCurrent()
+    /// <param name="jump">화면을 여는 중 — 지나온 줄을 다 거치지 않고 바로 그 자리에서 시작한다</param>
+    private void ScrollToCurrent(bool jump = false)
     {
-        if (_p.Index < 0 || _p.Index >= _rows.Count) return;
+        if (_p.Index < 0 || _p.Index >= _rows.Count) { _jumping = false; FillSeen(); return; }
         _queueMotion.Stop();
         var row = _rows[_p.Index];
         DispatcherQueue.TryEnqueue(() =>
@@ -1073,9 +1126,13 @@ public sealed class PlayerView : Grid
                 var pt = row.TransformToVisual(_queue).TransformPoint(new Point(0, 0));
                 // 칩 줄(약 62px) 바로 아래 첫 곡이면 pt.Y - 60 이 2px 쯤 → 맨 위인데 위쪽 흐림이 켜졌다. 그만큼 가까우면 맨 위로
                 var y = pt.Y - 60;
-                _queueScroll.ChangeView(null, y < 24 ? 0 : y, null, false);
+                y = y < 24 ? 0 : y;
+                _queueScroll.ChangeView(null, y, null, jump);
+                _jumping = false;
+                if (jump) FillSeen(Math.Min(y, _queueScroll.ScrollableHeight));
             }
             catch { /* 아직 배치 전 */ }
+            finally { _jumping = false; }
         });
     }
 }

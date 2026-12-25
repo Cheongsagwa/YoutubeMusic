@@ -13,11 +13,35 @@ internal sealed class RoundGlass : Microsoft.UI.Xaml.Media.SystemBackdrop
     private static WC.Compositor? _c;
     private static object? _queue;
     private WC.CompositionEffectBrush? _brush;
-    private WC.ShapeVisual? _shape;
-    private WC.CompositionRoundedRectangleGeometry? _geo;
+    private WC.ContainerVisual? _shape, _body; // _body: 나타나고 사라질 때 크기 · 투명도가 바뀌는 덩어리
     private WC.CompositionVisualSurface? _surface;
     private Vector2 _size;
     private float _radius;
+    private (bool Open, Vector2 Anchor, int Ms)? _goal;
+
+    /// <summary>숨어 있을 때의 크기 — 앱 팝업이 닫힐 때와 같은 값</summary>
+    internal const float Small = 0.94f;
+
+    /// <summary>
+    /// 유리가 나타나거나 사라진다 — 지금 모습에서 이어서 움직인다 (닫히는 중에 다시 열어도 튀지 않게).
+    /// 창 안쪽 내용도 같은 값으로 함께 움직일 것 (유리와 내용은 서로 다른 컴포지터라 따로 건다)
+    /// </summary>
+    /// <param name="anchor">줄어드는 쪽 (0~1, 창 크기에 대한 비율)</param>
+    internal void Reveal(bool open, Vector2 anchor, int ms)
+    {
+        _goal = (open, anchor, ms);
+        if (_body == null) return;
+        var c = _c!;
+        _body.CenterPoint = new(anchor * _size, 0);
+        var ease = open ? c.CreateCubicBezierEasingFunction(new(0.18f, 0.82f), new(0.24f, 1)) : c.CreateCubicBezierEasingFunction(new(0.38f, 0), new(0.8f, 0.34f));
+        var fade = c.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1, open ? 1 : 0, ease);
+        var scale = c.CreateVector3KeyFrameAnimation();
+        scale.InsertKeyFrame(1, open ? Vector3.One : new(Small, Small, 1), ease);
+        fade.Duration = scale.Duration = TimeSpan.FromMilliseconds(ms);
+        _body.StartAnimation("Opacity", fade);
+        _body.StartAnimation("Scale", scale);
+    }
 
     internal static bool Supported { get; } = Environment.OSVersion.Version.Build >= 22000;
 
@@ -44,10 +68,35 @@ internal sealed class RoundGlass : Microsoft.UI.Xaml.Media.SystemBackdrop
     internal void Resize(float w, float h, float radius)
     {
         (_size, _radius) = (new(w, h), radius);
-        if (_geo == null) return;
-        _shape!.Size = _surface!.SourceSize = _size;
-        _geo.Size = _size;
-        _geo.CornerRadius = new(radius, radius);
+        if (_shape == null || w <= 0 || h <= 0) return;
+        _shape.Size = _surface!.SourceSize = _body!.Size = _size;
+        _body.Children.RemoveAll();
+        var c = _c!;
+        void Box(float x, float y, float bw, float bh, WC.CompositionBrush brush)
+        {
+            var box = c.CreateSpriteVisual();
+            box.Offset = new(x, y, 0);
+            box.Size = new(bw, bh);
+            box.Brush = brush;
+            _body.Children.InsertAtTop(box);
+        }
+        // ⚠️ 둥근 사각형 도형(ShapeVisual)을 마스크로 쓰면 가장자리가 0 아니면 100% 라 모서리가 계단진다 (크게 그려 줄여도 같다).
+        // 모서리 넷을 둥근 그라데이션으로 — 경계 1픽셀에서 이어지게 바뀐다. 모서리 칸은 픽셀에 딱 맞게 올림
+        var full = c.CreateColorBrush(Colors.White);
+        float r = MathF.Ceiling(radius), o = radius + 1;
+        Box(r, 0, w - 2 * r, h, full);
+        Box(0, r, r, h - 2 * r, full);
+        Box(w - r, r, r, h - 2 * r, full);
+        foreach (var (right, bottom) in new[] { (false, false), (true, false), (false, true), (true, true) })
+        {
+            var arc = c.CreateRadialGradientBrush();
+            arc.MappingMode = WC.CompositionMappingMode.Absolute;
+            arc.EllipseCenter = new(right ? r - radius : radius, bottom ? r - radius : radius);
+            arc.EllipseRadius = new(o, o);
+            arc.ColorStops.Add(c.CreateColorGradientStop((radius - 0.5f) / o, Colors.White));
+            arc.ColorStops.Add(c.CreateColorGradientStop((radius + 0.5f) / o, Color.FromArgb(0, 255, 255, 255)));
+            Box(right ? w - r : 0, bottom ? h - r : 0, r, r, arc);
+        }
     }
 
     protected override void OnTargetConnected(Microsoft.UI.Composition.ICompositionSupportsSystemBackdrop target, XamlRoot root)
@@ -62,11 +111,11 @@ internal sealed class RoundGlass : Microsoft.UI.Xaml.Media.SystemBackdrop
             }
             _c = new WC.Compositor();
         }
-        _geo = _c.CreateRoundedRectangleGeometry();
-        var sprite = _c.CreateSpriteShape(_geo);
-        sprite.FillBrush = _c.CreateColorBrush(Colors.White);
-        _shape = _c.CreateShapeVisual();
-        _shape.Shapes.Add(sprite);
+        _shape = _c.CreateContainerVisual();
+        _body = _c.CreateContainerVisual();
+        _body.Opacity = 0;
+        _body.Scale = new(Small, Small, 1);
+        _shape.Children.InsertAtTop(_body);
         _surface = _c.CreateVisualSurface();
         _surface.SourceVisual = _shape;
         var mask = _c.CreateSurfaceBrush(_surface);
@@ -104,14 +153,15 @@ internal sealed class RoundGlass : Microsoft.UI.Xaml.Media.SystemBackdrop
         _brush.SetSourceParameter("back", _c.CreateHostBackdropBrush());
         _brush.SetSourceParameter("mask", mask);
         Resize(_size.X, _size.Y, _radius);
+        if (_goal is { Open: true } g) Reveal(true, g.Anchor, g.Ms);
         target.SystemBackdrop = _brush;
     }
 
     protected override void OnTargetDisconnected(Microsoft.UI.Composition.ICompositionSupportsSystemBackdrop target)
     {
         target.SystemBackdrop = null;
-        _brush?.Dispose(); _surface?.Dispose(); _shape?.Dispose();
-        _brush = null; _geo = null;
+        _brush?.Dispose(); _surface?.Dispose(); _body?.Dispose(); _shape?.Dispose();
+        _brush = null; _shape = _body = null;
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct MARGINS { public int l, r, t, b; }

@@ -24,13 +24,15 @@ public sealed class CommentsView : Grid
     private FrameworkElement? _moreFailed;
     private StackPanel _composeActions = null!;
     private int _gen;
+    private FrameworkElement? _wait;
+    private readonly StackPanel _head = new() { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(4, 16, 8, 8) };
 
     public CommentsView()
     {
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(4, 16, 8, 8) };
+        var head = _head;
         _header.VerticalAlignment = VerticalAlignment.Center;
         head.Children.Add(_header);
         _sort.Content = Theme.Icon(Icons.SortLines, 22, Colors.White, stroke: true, strokeWidth: 1.8);
@@ -120,7 +122,30 @@ public sealed class CommentsView : Grid
         _compose.Visibility = Visibility.Collapsed;
         Fold.Hide(_composeActions);
         _input.Text = "";
+        Waiting(true);
         Reload(null);
+    }
+
+    /// <summary>개수 · 입력칸이 올 자리를 미리 비워 두고 회색으로 보인다 — 내용이 와도 목록이 밀리지 않게</summary>
+    private void Waiting(bool on)
+    {
+        if (on == (_wait != null)) return;
+        _head.MinHeight = on ? 36 : 0;
+        Anim.V(_head).Opacity = Anim.V(_compose).Opacity = on ? 0 : 1;
+        _head.IsHitTestVisible = _compose.IsHitTestVisible = _input.IsEnabled = !on;
+        // 자리만 잡는다. 쓸 수 있으면 응답을 받은 뒤 다시 켠다
+        _compose.Visibility = on && Auth.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+        if (on)
+        {
+            Children.Add(_wait = Skeleton.CommentTop(Auth.IsLoggedIn));
+            SetRowSpan(_wait, 3);
+            return;
+        }
+        var wait = _wait;
+        _wait = null;
+        Skeleton.Leave(this, wait);
+        Anim.Fill(_head);
+        Anim.Fill(_compose);
     }
 
     private async void Reload(string? token)
@@ -136,6 +161,7 @@ public sealed class CommentsView : Grid
         {
             var page = await InnerTube.Instance.Comments(videoId, token);
             if (gen != _gen) return;
+            Waiting(false);
             Skeleton.Leave(_list);
             _list.Children.Clear();
             // 요즘은 개수 글자에 '댓글'이 이미 들어 있다 ('댓글 24개') — 두 번 붙지 않게
@@ -161,13 +187,14 @@ public sealed class CommentsView : Grid
                 _list.Children.Add(status);
                 return;
             }
-            Add(page, _list);
+            Add(page, _list, fill: true);
             _scroll.ChangeView(null, 0, null, true);
         }
         catch (Exception e)
         {
             Log.Warn($"댓글 실패: {e.Message}");
             if (gen != _gen) return;
+            Waiting(false);
             Skeleton.Leave(_list);
             _list.Children.Clear();
             _list.Children.Add(Notice.Retry(Notice.Say("댓글을 불러오지 못함", e), () => Reload(token)));
@@ -246,7 +273,7 @@ public sealed class CommentsView : Grid
         finally { _list.Children.Remove(wait); _loading = false; }
     }
 
-    private void Add(CommentPage page, Panel into)
+    private void Add(CommentPage page, Panel into, bool fill = false)
     {
         _next = page.Next;
         var delay = 0;
@@ -254,7 +281,8 @@ public sealed class CommentsView : Grid
         {
             var row = Row(c, reply: false);
             into.Children.Add(row);
-            Anim.Appear(row, delay);
+            if (fill) Anim.Fill(row, delay);
+            else Anim.Appear(row, delay);
             delay = Math.Min(delay + 30, 240);
         }
     }

@@ -668,36 +668,12 @@ public static class Shimmer
 /// 불러오는 동안 보여 주는 회색 자리 (스켈레톤) — 카드 아트가 아직 안 온 회색 칸과 같은 색으로,
 /// 천천히 숨 쉬듯 밝아졌다 어두워진다. 내용이 오면 이 자리를 치우고 진짜 셸프가 나타난다
 /// </summary>
-public static class Skeleton
+public static partial class Skeleton
 {
     private static readonly Color Fill = Color.FromArgb(20, 255, 255, 255);
 
     private static Border Box(double w, double h, double r) =>
         new() { Width = w, Height = h, CornerRadius = new CornerRadius(r), Background = Theme.B(Fill), HorizontalAlignment = HorizontalAlignment.Left };
-
-    /// <summary>셸프 모양 (제목 줄 + 카드 줄) × rows</summary>
-    public static FrameworkElement Shelves(double left, int rows = 3, double size = 164)
-    {
-        var root = new StackPanel { IsHitTestVisible = false };
-        for (var r = 0; r < rows; r++)
-        {
-            var title = Box(r == 0 ? 260 : 200 + r * 30 % 90, 30, 9);
-            title.Margin = new Thickness(left, r == 0 ? 24 : 40, 0, 16);
-            root.Children.Add(title);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(left, 0, 0, 0) };
-            for (var i = 0; i < 10; i++)
-            {
-                var card = new StackPanel { Spacing = 8 };
-                card.Children.Add(Box(size, size, 18));
-                card.Children.Add(Box(size * 0.82, 14, 6));
-                card.Children.Add(Box(size * 0.52, 12, 6));
-                row.Children.Add(card);
-            }
-            root.Children.Add(new Border { Child = row, HorizontalAlignment = HorizontalAlignment.Stretch });
-        }
-        Pulse(root);
-        return root;
-    }
 
     /// <summary>
     /// 앨범 · 재생목록 화면 모양 — DetailView.BuildTwoColumn 과 같은 치수(왼쪽 360 칸 · 간격 48 · 아트 264 · 버튼 40/64 ·
@@ -708,7 +684,8 @@ public static class Skeleton
     /// <param name="art">큰 그림 자리</param>
     /// <param name="wide">16:9 표지</param>
     /// <param name="name">이미 아는 이름 — 회색 막대 대신 놓는다</param>
-    internal static FrameworkElement Detail(double left, double right, out Border art, int rows = 10, bool wide = false, TextBlock? name = null)
+    /// <param name="album">앨범이면 그림 대신 곡 번호</param>
+    internal static FrameworkElement Detail(double left, double right, out Border art, int rows = 10, bool wide = false, TextBlock? name = null, bool album = false)
     {
         var root = new Grid { IsHitTestVisible = false, Margin = new Thickness(left, 8, right, 0), ColumnSpacing = 48 };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360) });
@@ -728,7 +705,7 @@ public static class Skeleton
             head.Children.Add(sub);
         }
         var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
-        foreach (var d in new[] { 40.0, 40, 40, 64, 40, 40 }) btns.Children.Add(new Border { Width = d, Height = d, CornerRadius = new CornerRadius(d / 2), Background = Theme.B(Fill), VerticalAlignment = VerticalAlignment.Center });
+        foreach (var d in new[] { 40.0, 40, 64, 40 }) btns.Children.Add(new Border { Width = d, Height = d, CornerRadius = new CornerRadius(d / 2), Background = Theme.B(Fill), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(btns);
         root.Children.Add(head);
         var list = new StackPanel();
@@ -743,7 +720,7 @@ public static class Skeleton
         };
         for (var i = 0; i < rows; i++)
         {
-            list.Children.Add(Row(i, i < rows - 1));
+            list.Children.Add(Row(i, i < rows - 1, number: album));
         }
         Grid.SetColumn(panel, 1);
         root.Children.Add(panel);
@@ -752,14 +729,21 @@ public static class Skeleton
     }
 
     /// <summary>곡 한 줄 자리 (TrackRow 와 같은 치수)</summary>
-    private static Grid Row(int i, bool divider, double thumbW = 44, double thumbH = 44, double height = 68, double textScale = 1, bool time = true)
+    private static Grid Row(int i, bool divider, double thumbW = 44, double thumbH = 44, double height = 68, double textScale = 1, bool time = true, bool number = false)
     {
         var row = new Grid { Height = height, Padding = new Thickness(8, 0, 8, 0) };
         var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
-        inner.Children.Add(Box(thumbW, thumbH, Theme.RadiusThumb));
+        if (number)
+        {
+            var n = Box(12, 12, 5);
+            n.HorizontalAlignment = HorizontalAlignment.Center;
+            n.VerticalAlignment = VerticalAlignment.Center;
+            inner.Children.Add(new Grid { Width = thumbW, Height = thumbH, Children = { n } });
+        }
+        else inner.Children.Add(Box(thumbW, thumbH, Theme.RadiusThumb));
         var t = new StackPanel { Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
         t.Children.Add(Box((140 + i * 37 % 140) * textScale, 14, 6));
-        t.Children.Add(Box((90 + i * 23 % 110) * textScale, 12, 5));
+        if (!number) t.Children.Add(Box((90 + i * 23 % 110) * textScale, 12, 5));
         inner.Children.Add(t);
         row.Children.Add(inner);
         if (time)
@@ -798,14 +782,16 @@ public static class Skeleton
             var title = Box(150 - s * 30, 22, 8);
             title.Margin = new Thickness(4, 20, 0, 12);
             root.Children.Add(title);
-            var cols = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            for (var c = 0; c < 2; c++)
+            var cols = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(4, 0, 0, 0) };
+            // 첫 셸프는 곡, 그 아래는 동그란 재생목록 카드
+            if (s > 0) for (var c = 0; c < 4; c++) cols.Children.Add(CardBox(160, 160, 36, 80));
+            else for (var c = 0; c < 2; c++)
             {
-                var col = new StackPanel { Width = 204, Spacing = 16 };
+                var col = new StackPanel { Width = 196, Spacing = 16 };
                 for (var i = 0; i < 4; i++)
                 {
                     var row = Row(c * 4 + i, false, 48, 48, 48, 0.5, time: false);
-                    row.Padding = new Thickness(4, 0, 0, 0);
+                    row.Padding = new Thickness(0);
                     col.Children.Add(row);
                 }
                 cols.Children.Add(col);
@@ -852,11 +838,12 @@ public static class Skeleton
     /// 스켈레톤을 치우되 같은 자리에 그림만 남겨 흐린다 — 새 내용이 떠오르는 동안 겹쳐서 빈 화면이 깜빡이지 않게.
     /// 그림은 host 위에 GPU 로만 얹어서 새 내용의 자리를 밀지 않는다. skel 을 안 주면 host 안의 스켈레톤을 찾는다
     /// </summary>
-    internal static void Leave(Panel host, FrameworkElement? skel = null)
+    /// <param name="over">그림을 얹을 곳 — 새 내용이 host 의 자리를 옮기면 그대로 있는 바깥 칸을 준다</param>
+    internal static void Leave(Panel host, FrameworkElement? skel = null, Panel? over = null)
     {
         skel ??= host.Children.OfType<FrameworkElement>().FirstOrDefault(x => Equals(x.Tag, Mark));
         if (skel == null || !host.Children.Contains(skel)) return;
-        try { if (Anim.Enabled && skel.IsLoaded && skel.ActualWidth > 0) Ghost(host, skel); }
+        try { if (Anim.Enabled && skel.IsLoaded && skel.ActualWidth > 0) Ghost(over ?? host, skel); }
         catch (Exception e) { Log.Warn($"스켈레톤 전환 실패: {e.Message}"); }
         host.Children.Remove(skel);
     }
@@ -892,7 +879,7 @@ public static class Skeleton
         ghost.Opacity = 0.75f;
         ElementCompositionPreview.SetElementChildVisual(host, ghost);
         var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
-        Anim.PopupFade(ghost, 0, 260);
+        Anim.PopupFade(ghost, 0, 420);
         batch.End();
         batch.Completed += (_, _) =>
         {
