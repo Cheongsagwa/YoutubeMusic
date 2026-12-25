@@ -37,6 +37,9 @@ internal sealed class FrameClock
         timer.Stop();
     }
     private TaskCompletionSource? _resume;
+    internal bool IsPaused => _resume != null;
+    /// <summary>멈추거나 다시 돌 때 — 컴포지션에서 스스로 도는 움직임용</summary>
+    internal event Action<bool>? Paused;
     public Task Visible => _resume?.Task ?? Task.CompletedTask;
 
     public event EventHandler<object> Rendering
@@ -56,6 +59,7 @@ internal sealed class FrameClock
         if (pause) _resume ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
         else { var pending = _resume; _resume = null; pending?.TrySetResult(); }
         Refresh();
+        Paused?.Invoke(pause);
     }
 
     private void Refresh()

@@ -2,21 +2,21 @@ using Windows.UI.Text;
 
 namespace OneMusic.UI;
 
-/// <summary>재생 바 글자는 일반 목록과 같은 XAML TextBlock으로 그리고, 넘칠 때만 이동한다.</summary>
+/// <summary>재생 바 글자는 일반 목록과 같은 XAML TextBlock으로 그리고, 넘칠 때만 이동한다.
+/// 이동은 컴포지션(GPU)에서 모니터 주사율 그대로 — 예전엔 화면 스레드가 1픽셀씩 옮겨서 1초에 38번만 움직였고, 스레드가 바쁘면 멈칫했다</summary>
 public sealed class Marquee : Grid
 {
     internal FrameClock Clock { get; init; } = RenderLoop.Main;
     private const double Speed = 38, Edge = 22;
     private const double HoldStart = 2200, HoldEnd = 1400, Fade = 280;
     private readonly TextBlock _label;
-    private readonly TranslateTransform _move = new();
     private readonly RectangleGeometry _clip = new();
     private readonly Canvas _viewport = new();
     private SpriteVisual? _strip;
     private CompositionVisualSurface? _surface;
-    private CompositionColorGradientStop _left = null!, _leftSolid = null!, _rightSolid = null!, _right = null!;
-    private double _lastX = -1, _lastAlpha = -1;
-    private long _start, _lastFrame;
+    private CompositionColorGradientStop _leftSolid = null!, _rightSolid = null!;
+    /// <summary>X = 지금까지 왼쪽으로 옮긴 거리. 글자 위치와 양끝 흐림이 모두 이 값을 따라간다</summary>
+    private CompositionPropertySet? _at;
     private bool _running;
     private bool _active = true;
     internal void SetActive(bool active)
@@ -30,7 +30,6 @@ public sealed class Marquee : Grid
     {
         _label = Theme.Text("가A", size, weight, color);
         _label.TextTrimming = TextTrimming.None;
-        _label.RenderTransform = _move;
         _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Height = Math.Ceiling(_label.DesiredSize.Height);
         _label.Text = "";
@@ -73,16 +72,19 @@ public sealed class Marquee : Grid
             var mask = c.CreateLinearGradientBrush();
             mask.StartPoint = Vector2.Zero;
             mask.EndPoint = Vector2.UnitX;
-            mask.ColorStops.Add(_left = c.CreateColorGradientStop(0, Colors.Black));
-            mask.ColorStops.Add(_leftSolid = c.CreateColorGradientStop(0.1f, Colors.Black));
-            mask.ColorStops.Add(_rightSolid = c.CreateColorGradientStop(0.9f, Colors.Black));
-            mask.ColorStops.Add(_right = c.CreateColorGradientStop(1, Colors.Black));
+            mask.ColorStops.Add(c.CreateColorGradientStop(0, Colors.Transparent));
+            mask.ColorStops.Add(_leftSolid = c.CreateColorGradientStop(NoEdge, Colors.Black));
+            mask.ColorStops.Add(_rightSolid = c.CreateColorGradientStop(1 - NoEdge, Colors.Black));
+            mask.ColorStops.Add(c.CreateColorGradientStop(1, Colors.Transparent));
             var brush = c.CreateMaskBrush();
             brush.Source = image;
             brush.Mask = mask;
             _strip = c.CreateSpriteVisual();
             _strip.Brush = brush;
             ElementCompositionPreview.SetElementChildVisual(this, _strip);
+            _at = c.CreatePropertySet();
+            _at.InsertScalar("X", 0);
+            ElementCompositionPreview.SetIsTranslationEnabled(_label, true);
         }
         _surface!.SourceSize = _strip.Size = new Vector2((float)_viewport.ActualWidth, (float)_viewport.ActualHeight);
         _strip.IsVisible = true;
@@ -94,8 +96,6 @@ public sealed class Marquee : Grid
         Stop();
         ToolTipService.SetToolTip(this, Over > 0 ? Text : null);
         _clip.Rect = new Rect(0, 0, _viewport.ActualWidth, _viewport.ActualHeight);
-        _move.X = 0;
-        _lastX = _lastAlpha = -1;
         if (!_active || !IsLoaded || _viewport.ActualWidth <= 0 || _viewport.ActualHeight <= 0 || Over <= 0 || Text.Length == 0)
         {
             if (_strip != null)
@@ -106,54 +106,88 @@ public sealed class Marquee : Grid
             return;
         }
         PrepareStrip();
-        _start = Anim.Now;
         _running = true;
-        Draw(0, 1);
-        if (Anim.Enabled) Clock.Rendering += OnFrame;
+        Clock.Paused += OnPaused;
+        Follow();
+        Play();
     }
 
     private void Stop()
     {
         if (!_running) return;
         _running = false;
-        Clock.Rendering -= OnFrame;
+        Clock.Paused -= OnPaused;
+        Rest();
+        Anim.SetTranslation(_label, Vector3.Zero);
     }
 
-    private void Draw(double x, double alpha)
+    // 창이 숨거나 전체 화면 게임 중이면 멈추고, 돌아오면 처음부터
+    private void OnPaused(bool paused)
     {
-        var width = _viewport.ActualWidth;
-        if (width <= 0 || _strip == null) return;
-        var dpi = XamlRoot?.RasterizationScale ?? 1;
-        x = x >= Over ? Over : Math.Clamp(Math.Round(x * dpi) / dpi, 0, Math.Max(0, Over));
-        if (_lastAlpha != alpha)
+        if (paused) Rest(); else Play();
+    }
+
+    private void Rest()
+    {
+        if (_strip == null) return;
+        _at!.StopAnimation("X");
+        _at.InsertScalar("X", 0);
+        _strip.StopAnimation("Opacity");
+        _strip.Opacity = 1;
+    }
+
+    private const float NoEdge = 0.0001f;
+
+    /// <summary>글자와 양끝 흐림을 _at.X 에 묶는다 (끝에 가까워질수록 그쪽 흐림이 걷힌다)</summary>
+    private void Follow()
+    {
+        var c = _strip!.Compositor;
+        ExpressionAnimation On(string text)
         {
-            _strip.Opacity = (float)Math.Clamp(alpha, 0, 1);
-            _lastAlpha = alpha;
+            var e = c.CreateExpressionAnimation(text);
+            e.SetReferenceParameter("at", _at);
+            e.SetScalarParameter("edge", (float)Math.Min(Edge / _viewport.ActualWidth, 0.45));
+            e.SetScalarParameter("over", (float)Over);
+            e.SetScalarParameter("none", NoEdge);
+            return e;
         }
-        if (_lastX == x) return;
-        _lastX = x;
-        _move.X = -x;
-        double edge = Math.Min(Edge / width, 0.45);
-        _left.Color = x > 0 ? Colors.Transparent : Colors.Black;
-        _right.Color = x < Over ? Colors.Transparent : Colors.Black;
-        _leftSolid.Offset = (float)Math.Max(0.0001, edge * Math.Clamp(x / 8, 0, 1));
-        _rightSolid.Offset = 1 - (float)Math.Max(0.0001, edge * Math.Clamp((Over - x) / 8, 0, 1));
+        Anim.V(_label).StartAnimation("Translation", On("Vector3(-at.X, 0, 0)"));
+        _leftSolid.StartAnimation("Offset", On("Max(none, edge * Clamp(at.X / 8, 0, 1))"));
+        _rightSolid.StartAnimation("Offset", On("1 - Max(none, edge * Clamp((over - at.X) / 8, 0, 1))"));
     }
 
-    private void OnFrame(object? sender, object args)
+    /// <summary>한 바퀴: 처음에서 쉬고 → 끝까지 가고 → 쉬고 → 흐려졌다가 처음에서 다시 나타난다 (ms)</summary>
+    internal static (double Go, double Arrive, double Leave, double Back, double Total) Cycle(double over)
     {
-        var now = Anim.Now;
-        if (!_running || now == _lastFrame) return;
-        _lastFrame = now;
-        double over = Over;
-        if (over <= 0 || _viewport.ActualWidth <= 0) { Restart(); return; }
-        var move = Math.Max(900, over / Speed * 1000);
-        var end = HoldStart + move + HoldEnd;
-        var t = (now - _start) % (end + Fade * 2);
-        if (t < HoldStart) Draw(0, 1);
-        else if (t < HoldStart + move) Draw(over * Tween.Bezier(0.45, 0, 0.55, 1, (t - HoldStart) / move), 1);
-        else if (t < end) Draw(over, 1);
-        else if (t < end + Fade) Draw(over, 1 - (t - end) / Fade);
-        else Draw(0, (t - end - Fade) / Fade);
+        var arrive = HoldStart + Math.Max(900, over / Speed * 1000);
+        var leave = arrive + HoldEnd;
+        return (HoldStart, arrive, leave, leave + Fade, leave + Fade * 2);
+    }
+
+    private void Play()
+    {
+        if (!_running || !Anim.Enabled || Clock.IsPaused || _strip == null) return;
+        var c = _strip.Compositor;
+        var over = (float)Over;
+        var t = Cycle(over);
+        float At(double ms) => (float)(ms / t.Total);
+        var linear = c.CreateLinearEasingFunction();
+        var x = c.CreateScalarKeyFrameAnimation();
+        x.InsertKeyFrame(0, 0);
+        x.InsertKeyFrame(At(t.Go), 0, linear);
+        x.InsertKeyFrame(At(t.Arrive), over, c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1)));
+        x.InsertKeyFrame(At(t.Back), over, linear);
+        x.InsertKeyFrame(At(t.Back + 1), 0, linear); // 안 보이는 순간에 처음으로
+        x.InsertKeyFrame(1, 0, linear);
+        var alpha = c.CreateScalarKeyFrameAnimation();
+        alpha.InsertKeyFrame(0, 1);
+        alpha.InsertKeyFrame(At(t.Leave), 1, linear);
+        alpha.InsertKeyFrame(At(t.Back), 0, linear);
+        alpha.InsertKeyFrame(At(t.Back + 1), 0, linear);
+        alpha.InsertKeyFrame(1, 1, linear);
+        x.Duration = alpha.Duration = TimeSpan.FromMilliseconds(t.Total);
+        x.IterationBehavior = alpha.IterationBehavior = AnimationIterationBehavior.Forever;
+        _at!.StartAnimation("X", x);
+        _strip.StartAnimation("Opacity", alpha);
     }
 }

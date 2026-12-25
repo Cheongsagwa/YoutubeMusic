@@ -59,7 +59,7 @@ public sealed class FloatingBar : Grid
         Visibility = Visibility.Collapsed };
     private int _previousIndex = -1;
     private bool _lyricOpen;
-    private StackPanel _info = null!, _mid = null!;
+    private StackPanel _info = null!;
     private ColumnDefinition _midCol = null!;
     private double _lyricWidth = -1;
 
@@ -82,7 +82,9 @@ public sealed class FloatingBar : Grid
         double dw = w - _art.Width;
         double di = oldInfo - _info.Width;
         double dl = oldLyrics - _lyricWidth + (oldLyrics > 0 ? 12 : 0) - (_lyricWidth > 0 ? 12 : 0);
-        double start = -(dw + di + dl) / 2;
+        // 앨범아트를 비운 동안엔 곡 정보 칸이 그 자리까지 차지한다 (di 에 들어 있다)
+        double start = -((ArtAway ? 0 : dw) + di + dl) / 2;
+        Anim.V(_info).Clip = null;
         void SlideFrom(UIElement el, double dx)
         {
             if (Math.Abs(dx) < 0.1) return;
@@ -94,7 +96,6 @@ public sealed class FloatingBar : Grid
         v.Scale = new Vector3((float)(w / _art.Width), (float)(h / _art.Height), 1);
         v.StartAnimation("Scale", Anim.ScaleAnim(v.Compositor, Vector3.One, 420));
         SlideFrom(_art, start);
-        // 앨범아트를 비운 동안엔 곡 정보가 그 자리(묶음의 왼쪽 끝)에서 시작한다
         if (!ArtAway) start += dw;
         SlideFrom(_info, start);
         SlideFrom(_more, start + di);
@@ -102,23 +103,23 @@ public sealed class FloatingBar : Grid
     }
 
     private const double InfoGap = 14;
-    /// <summary>재생 화면이 열려 앨범아트가 큰 그림 자리로 간 상태 — 곡 정보 · ⋮ · 가사가 간격 그대로 그 자리로 옮겨 온다</summary>
+    /// <summary>재생 화면이 열려 앨범아트가 큰 그림 자리로 간 상태 — 곡 이름 · 가수 칸이 그 자리까지 넓어진다</summary>
     internal bool ArtAway { get; private set; }
     private double ArtSlot => _art.Visibility == Visibility.Visible ? _art.Width + InfoGap : 0;
-    private double _slideFrom;
+    private double _infoWidth = 240, _slideFrom;
     private long _slideAt;
     private int _slideMs = 1;
 
     /// <summary>
-    /// 앨범아트의 자리는 그대로 두고(닫을 때 그림이 돌아올 곳) 폭만 0 으로 쳐서 옆을 당겨 온다.
-    /// 당긴 만큼 오른쪽을 비워 묶음 전체 폭이 같으므로 앨범아트도, 가사 폭도 움직이지 않는다
+    /// 앨범아트의 자리는 그대로 두고(닫을 때 그림이 돌아올 곳) 폭만 0 으로 쳐서 곡 정보가 그 위까지 차지하게 한다.
+    /// 그만큼 곡 정보가 넓어져 묶음 전체 폭이 같으므로 앨범아트 · ⋮ · 가사는 움직이지 않는다
     /// </summary>
     private void PlaceInfo()
     {
         var slot = ArtAway ? ArtSlot : 0;
         _art.Margin = new Thickness(0, 0, slot > 0 ? -_art.Width : 0, 0);
         _info.Margin = new Thickness(slot > 0 ? 0 : InfoGap, 0, 0, 0);
-        _mid.Padding = new Thickness(0, 0, slot, 0);
+        _info.Width = _infoWidth + slot;
     }
 
     /// <param name="flying">앨범아트가 화면 사이를 날고 있나 — 그러면 보이고 숨기는 건 날리는 쪽이 맡는다</param>
@@ -134,11 +135,15 @@ public sealed class FloatingBar : Grid
         var from = now + (away ? ArtSlot : -ArtSlot);
         if (!Anim.Enabled || !IsLoaded) from = 0;
         (_slideFrom, _slideAt, _slideMs) = (from, Anim.Now, ms);
-        foreach (var el in new UIElement[] { _info, _more, _lyric })
-        {
-            Anim.SetTranslation(el, new Vector3((float)from, 0, 0));
-            if (from != 0) Anim.Slide(el, Vector3.Zero, ms);
-        }
+        Anim.SetTranslation(_info, new Vector3((float)from, 0, 0));
+        // 넓어진 칸이 오른쪽에서 밀려오는 동안 ⋮ 위로 넘치지 않게, 밀린 만큼 오른쪽 끝을 자른다
+        var v = Anim.V(_info);
+        var clip = v.Compositor.CreateInsetClip(-20, -20, 0, -20);
+        var right = v.Compositor.CreateExpressionAnimation("Max(0, info.Translation.X)");
+        right.SetReferenceParameter("info", v);
+        clip.StartAnimation("RightInset", right);
+        v.Clip = clip;
+        if (from != 0) Anim.Slide(_info, Vector3.Zero, ms);
     }
 
     private void Fit(bool animate)
@@ -149,9 +154,8 @@ public sealed class FloatingBar : Grid
         var (art, height) = ArtLayout.Fit(_displayAspect, avail);
         _art.Visibility = art > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (art > 0) { _art.Width = art; _art.Height = height; }
+        var infoW = _infoWidth = Math.Clamp(avail - art - gap - more, 0, 240);
         PlaceInfo();
-        var infoW = Math.Clamp(avail - art - gap - more, 0, 240);
-        _info.Width = infoW;
         var room = avail - art - gap - infoW - more - lyricGap;
         var lyric = _lyricOpen && room >= 140 ? Math.Min(300, room) : 0;
         if (Math.Abs(lyric - _lyricWidth) < 0.5) return;
@@ -232,7 +236,7 @@ public sealed class FloatingBar : Grid
         row.Children.Add(left);
 
         // ── 가운데 ──
-        var mid = _mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var mid = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Anim.Pressable(_art);
         _art.CanDrag = true;
         ArtDrop.Attach(_art, () => _p.Current);

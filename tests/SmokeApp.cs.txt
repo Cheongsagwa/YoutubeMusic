@@ -612,13 +612,14 @@ public partial class App : Application
             CheckChips();
             CheckArtFlight();
             CheckBarArt();
+            await CheckMarquee();
             await CheckQueueChips();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
             elapsedLabel.Text = "11:59:59 / 12:00:00";
             elapsedLabel.Measure(new Windows.Foundation.Size(double.PositiveInfinity, 50));
             if (elapsedLabel.DesiredSize.Width <= 108) throw new Exception("long track duration clipped");
             var perf = "playlist repeat, autoplay exclusion, edits, wrap, removal, undo, restore, " + CheckRendering(rt.Device) + CheckWaveEdges(rt.Device);
-            File.WriteAllText(file,"PASS "+translation+", "+perf+", zero-volume restore, wrap prefetch reset, buffer redraw, tray pause, volume return, search reopen, seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
+            File.WriteAllText(file,"PASS "+Marks+translation+", "+perf+", zero-volume restore, wrap prefetch reset, buffer redraw, tray pause, volume return, search reopen, seek tip, menu reopen, art failure + dedup, independent undo and 100 volume updates with stable width, timer renewal, undo takeover, bitmap and rapid artwork replacement + release");
             Environment.Exit(0);
         } catch(Exception e){File.WriteAllText(file,e.ToString()); Environment.Exit(1);}
     }
@@ -667,14 +668,44 @@ public partial class App : Application
         Anim.Pressable(button);
         if (typeof(UIElement).GetProperty("ProtectedCursor", flags)!.GetValue(button) == null) throw new Exception("hand cursor");
     }
-    // 재생 화면을 열면 곡 정보 · ⋮ · 가사가 폭과 간격 그대로 앨범아트 자리로 옮겨 오고, 닫으면 제자리로
+    // 넘치는 글자만 흐르고, 창이 숨으면 멈췄다가 돌아오면 다시 흐른다
+    static async Task CheckMarquee()
+    {
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var clock = new FrameClock();
+        var line = new Marquee(18, FontWeights.Bold, Colors.White) { Clock = clock, Width = 200 };
+        T Of<T>(string name) => (T)typeof(Marquee).GetField(name, flags)!.GetValue(line)!;
+        var host = new Grid { Width = 400, Height = 100, Children = { line } };
+        var window = new Window { Content = host };
+        async Task Layout() { host.Measure(new Size(400, 100)); host.Arrange(new Rect(0, 0, 400, 100)); host.UpdateLayout(); await Task.Delay(60); }
+        await Layout();
+        line.Text = "short"; await Layout();
+        if (Of<bool>("_running")) throw new Exception("short text scrolls");
+        line.Text = string.Concat(Enumerable.Repeat("long title ", 12)); await Layout();
+        // 숨은 창에서는 Loaded 가 오지 않을 수 있다
+        if (line.IsLoaded)
+        {
+            if (!Of<bool>("_running") || Of<SpriteVisual>("_strip") is not { IsVisible: true }) throw new Exception("long text still");
+            clock.Pause(true); clock.Pause(false);
+            line.SetActive(false);
+            if (Of<bool>("_running") || typeof(FrameClock).GetField("Paused", flags)!.GetValue(clock) != null) throw new Exception("marquee stop");
+            line.SetActive(true);
+            line.Text = "short"; await Layout();
+            if (Of<bool>("_running") || Of<SpriteVisual>("_strip").IsVisible) throw new Exception("marquee rest");
+        }
+        var t = Marquee.Cycle(380);
+        if (t != (2200d, 12200d, 13600d, 13880d, 14160d)) throw new Exception($"marquee cycle {t}");
+        Marks += line.IsLoaded ? "marquee run + pause, " : "marquee cycle only, ";
+    }
+    static string Marks = "";
+    // 재생 화면을 열면 곡 정보 칸만 앨범아트 자리까지 넓어지고(⋮ · 가사는 그대로), 닫으면 제자리로
     static void CheckBarArt()
     {
         var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var type = typeof(PlayerService);
         var old = PlayerService.Instance;
         var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
-        using var silent = new Windows.Media.Playback.MediaPlayer();
+        var silent = new Windows.Media.Playback.MediaPlayer(); // 바의 물결이 아직 읽고 있을 수 있어 바로 치우지 않는다
         foreach (var f in type.GetFields(flags)) if (f.FieldType == typeof(Windows.Media.Playback.MediaPlayer)) f.SetValue(p, silent);
         type.GetProperty("Queue")!.SetValue(p, new List<Track>());
         type.GetProperty("Instance")!.SetValue(null, p);
@@ -701,12 +732,13 @@ public partial class App : Application
                 var slot = before[1].X - before[0].X;
                 if (Math.Abs(away[1].X - before[0].X) > 0.6) throw new Exception($"title not in art place {away[1].X} {before[0].X}");
                 for (var i = 0; i < parts.Length; i++)
-                    if (Math.Abs(away[i].W - before[i].W) > 0.6 || Math.Abs(before[i].X - away[i].X - (i == 0 ? 0 : slot)) > 0.6)
+                    if (Math.Abs(away[i].W - before[i].W - (i == 1 ? slot : 0)) > 0.6 || Math.Abs(before[i].X - away[i].X - (i == 1 ? slot : 0)) > 0.6)
                         throw new Exception($"bar art shift {width} {i}: {before[i]} {away[i]}");
                 if (bar.Art.IsHitTestVisible) throw new Exception("hidden bar art takes clicks");
                 bar.SetArtAway(false, false, 1);
                 var back = At();
                 if (!back.SequenceEqual(before) || !bar.Art.IsHitTestVisible) throw new Exception("bar art return");
+                host.Children.Clear();
             }
         }
         finally { type.GetProperty("Instance")!.SetValue(null, old); }

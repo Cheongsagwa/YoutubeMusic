@@ -91,6 +91,13 @@ public sealed class PlayerView : Grid
     private double _artH = 648;
     /// <summary>아트 뒤 번지는 빛 (pear ambient-mode)</summary>
     private readonly AmbientGlow _glow = new();
+    /// <summary>아트의 그림자만 드리우는 받침 — 그림이 날아오는 동안 그림과 따로 서서히 짙어지게</summary>
+    private readonly Border _artShadow = new()
+    {
+        IsHitTestVisible = false, CornerRadius = new CornerRadius(Theme.RadiusCard),
+        Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 40),
+    };
+    private bool _haloShown = true;
     private readonly PillTabs _tabs = new("다음 트랙", "가사", "댓글", "관련 항목");
     private readonly StackPanel _queue = new();
     private readonly ScrollViewer _queueScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
@@ -151,13 +158,12 @@ public sealed class PlayerView : Grid
         EnablePullDown();
         _p.VideoChanged += OnVideo;
         _artBox.Children.Add(_glow);
+        _artBox.Children.Add(_artShadow);
         _artBox.Children.Add(_art);
         // 창 크기에 맞춰 아트 칸을 키우고 줄인다 (비율 유지). Viewbox 로 늘리면 읽어 둔 그림이 그대로 확대돼 흐려져서 칸 크기를 직접 바꾼다
         var artHolder = _artHolder;
         artHolder.Children.Add(_artBox);
         artHolder.SizeChanged += (_, _) => FitArt();
-        _art.Shadow = new ThemeShadow();
-        _art.Translation = new Vector3(0, 0, 40);
         Grid.SetRow(artHolder, 1);
         left.Children.Add(artHolder);
         Children.Add(left);
@@ -322,8 +328,10 @@ public sealed class PlayerView : Grid
         v.StopAnimation("Scale");
         v.Scale = Vector3.One;
         Anim.SetTranslation(_artBox, Vector3.Zero);
-        v.StopAnimation("Opacity");
-        v.Opacity = 0;
+        var a = Anim.V(_art);
+        a.StopAnimation("Opacity");
+        a.Opacity = 0;
+        FadeHalo(opening);
         var b = Anim.V(bar);
         b.StopAnimation("Opacity");
         b.Opacity = 0;
@@ -336,10 +344,10 @@ public sealed class PlayerView : Grid
     {
         if (opening)
         {
-            // 날아온 그림 밑에서 진짜 그림 · 번지는 빛이 먼저 떠오른다
+            // 날아온 그림 밑에서 진짜 그림이 먼저 떠오른다
             await Task.Delay(350);
             if (gen != _artGen) return;
-            Anim.Opacity(_artBox, 1, 180);
+            Anim.Opacity(_art, 1, 180);
             await Task.Delay(200);
         }
         else await Task.Delay(360);
@@ -353,16 +361,45 @@ public sealed class PlayerView : Grid
         if (_lender is not { } lender) return;
         _lender = null;
         var bar = App.MainWin?.Bar;
-        foreach (var el in new UIElement?[] { _artBox, bar?.Art })
+        foreach (var el in new UIElement?[] { _art, bar?.Art })
         {
             if (el == null) continue;
             var v = Anim.V(el);
             v.StopAnimation("Opacity");
             v.Opacity = el == bar?.Art && bar.ArtAway ? 0 : 1;
         }
+        if (!_haloShown) ShowHalo();
         App.MainWin?.PlayerArt.Remove(fade);
         if (fade > 0) await Task.Delay(fade + 40);
         if (_lender != lender) lender.GiveBack();
+    }
+
+    /// <summary>그림자와 번지는 빛 — 그림이 자리에 가까워질 때부터 천천히 나타나고(앉는 순간 한꺼번에 켜지면 튄다), 떠날 때는 바로 걷힌다</summary>
+    private void FadeHalo(bool show)
+    {
+        _haloShown = show;
+        foreach (var el in new UIElement[] { _glow, _artShadow })
+        {
+            var v = Anim.V(el);
+            var c = v.Compositor;
+            if (show) { v.StopAnimation("Opacity"); v.Opacity = 0; }
+            var a = c.CreateScalarKeyFrameAnimation();
+            a.InsertKeyFrame(1, show ? 1 : 0, c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1)));
+            a.Duration = TimeSpan.FromMilliseconds(show ? 620 : 140);
+            if (show) a.DelayTime = TimeSpan.FromMilliseconds(140);
+            v.StartAnimation("Opacity", a);
+        }
+    }
+
+    private void ShowHalo()
+    {
+        _haloShown = true;
+        foreach (var el in new UIElement[] { _glow, _artShadow })
+        {
+            var v = Anim.V(el);
+            v.StopAnimation("Opacity");
+            v.Opacity = 1;
+        }
     }
 
     private void ConnectArt(bool opening, bool fresh)
