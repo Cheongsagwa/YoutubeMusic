@@ -612,6 +612,7 @@ public partial class App : Application
             CheckCredits();
             CheckArtistTop();
             CheckUpdateDialog();
+            CheckTray();
             await CheckPlayingMark();
             var translation = await CheckTranslation();
             // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
@@ -933,6 +934,28 @@ public partial class App : Application
         if (((StackPanel)song.Children[1]).Children.Cast<TextBlock>().Any(t => t.IsTextTrimmed)) throw new Exception("credits title trimmed");
         host.Children.Clear();
     }
+    // 트레이 창: 내용이 창 안쪽 크기에 딱 맞고(잘림 · 남는 자리 없음) 양 끝 버튼이 안쪽에 있다
+    static void CheckTray()
+    {
+        var root = TrayMenu.Build();
+        T Of<T>(string name) => (T)typeof(TrayMenu).GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+        var host = new Grid { Width = 320, Height = 600, Children = { root } };
+        var window = new Window { Content = host };
+        root.VerticalAlignment = VerticalAlignment.Top;
+        double Tall() { host.Measure(new Size(320, 600)); host.Arrange(new Rect(0, 0, 320, 600)); host.UpdateLayout(); return root.ActualHeight; }
+        if (Math.Abs(Tall() - TrayMenu.HeightFor(true)) > 1) throw new Exception($"tray height {Tall()} {TrayMenu.HeightFor(true)}");
+        var controls = Of<Grid>("_controls");
+        foreach (var b in controls.Children.Cast<FrameworkElement>())
+        {
+            var x = b.TransformToVisual(root).TransformPoint(new Point(0, 0)).X;
+            if (x < 6 || x + b.ActualWidth > 314) throw new Exception($"tray button {x}");
+        }
+        var wave = Of<Grid>("_waveHost");
+        if (wave.ActualWidth < 200 || Of<TextBlock>("_pos").ActualWidth < 10) throw new Exception($"tray wave {wave.ActualWidth}");
+        Of<Grid>("_seek").Visibility = controls.Visibility = Visibility.Collapsed;
+        if (Math.Abs(Tall() - TrayMenu.HeightFor(false)) > 1) throw new Exception($"tray empty height {Tall()}");
+        host.Children.Clear();
+    }
     // 업데이트 창: 상태마다 그려지고, 받는 중 숫자와 바꿔 끼우기가 맞다
     static void CheckUpdateDialog()
     {
@@ -960,6 +983,10 @@ public partial class App : Application
             heights.Add(Tall());
         }
         if (heights.Any(h => h < 120 || h > 640) || heights[2] <= heights[0] || heights[1] <= heights[0]) throw new Exception("update heights " + string.Join(" ", heights));
+        // 긴 변경 사항은 잘리지 않고 끝까지 스크롤된다
+        stage.Swap(UpdateDialog.Ready(stage, r)); stage.Main.Settle(); stage.Rest.Settle(); stage.Title.Settle(); Tall();
+        ScrollViewer? Scroll(DependencyObject o) { if (o is ScrollViewer v) return v; for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) if (Scroll(VisualTreeHelper.GetChild(o, i)) is { } f) return f; return null; }
+        if (Scroll(stage.Rest) is not { } notes || notes.ViewportHeight > 10.5 * 22 + 1 || notes.ExtentHeight < 30 * 22 - 1 || Math.Abs(notes.ScrollableHeight - (notes.ExtentHeight - notes.ViewportHeight)) > 1) throw new Exception("update notes scroll");
         report(50L << 20);
         var texts = new List<string>();
         void Read(DependencyObject o) { if (o is TextBlock t) texts.Add(t.Text); for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Read(VisualTreeHelper.GetChild(o, i)); }

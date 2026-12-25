@@ -287,6 +287,7 @@ public static class Icons
     public const string Trash = "M5 7h14 M10 7V5.2h4V7 M6.8 7l.9 11.6a1.6 1.6 0 0 0 1.6 1.4h5.4a1.6 1.6 0 0 0 1.6-1.4L17.2 7 M10.2 10.5v6 M13.8 10.5v6";
     public const string Fullscreen = "M4.5 9V4.5H9 M15 4.5h4.5V9 M19.5 15v4.5H15 M9 19.5H4.5V15";
     public const string FullscreenExit = "M9 4.5V9H4.5 M15 4.5V9h4.5 M19.5 15H15v4.5 M4.5 15H9v4.5";
+    public const string Power = "M12 3.5v8 M7.6 6.4a7.6 7.6 0 1 0 8.8 0";
     public const string Refresh = "M18.8 8.5A7.5 7.5 0 1 0 19.5 12 M19.2 4.2v4.4h-4.4";
     public const string ArrowRight = "M5 12h14 M13 6l6 6-6 6";
     public const string Package = "M12 3.5l7.5 4v9L12 20.5l-7.5-4v-9z M4.5 7.5L12 11.5l7.5-4 M12 11.5v9";

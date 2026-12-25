@@ -147,7 +147,10 @@ public static class UpdateDialog
             text.TextWrapping = TextWrapping.Wrap;
             text.TextTrimming = TextTrimming.None;
             text.LineHeight = 22;
-            notes.Children.Add(new ScrollViewer { Content = text, MaxHeight = Math.Clamp(OneDialog.Room - 330, 80, 260), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
+            // 10줄까지, 넘으면 스크롤 — 다음 줄이 반쯤 걸쳐 보여 아래에 더 있는 걸 알 수 있다
+            var lines = Math.Clamp(Math.Floor((OneDialog.Room - 330) / text.LineHeight), 3, 10);
+            text.Margin = new Thickness(0, 0, 14, 0); // 스크롤바 자리
+            notes.Children.Add(new ScrollViewer { Content = text, MaxHeight = (lines + 0.5) * text.LineHeight, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
             parts.Add(Block(notes));
         }
         parts.Add(OneDialog.Button($"업데이트 · {r.Size / 1024d / 1024:0} MB", true, () => Install(stage, r)));

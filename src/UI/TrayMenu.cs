@@ -8,12 +8,15 @@ namespace OneMusic.UI;
 
 /// <summary>
 /// 트레이 아이콘 우클릭 — 앱과 같은 모양의 작은 창 (Win32 기본 메뉴는 앱과 너무 달라서).
-/// 위: 앨범아트 · 곡명 · 가수 / 가운데: 반복 · 이전 · 재생 · 다음 · 셔플 (재생 바와 같은 아이콘) / 아래: 창 열기 · 종료.
+/// 위: 앨범아트 · 곡명 · 가수 (누르면 앱 창) + 종료 / 가운데: 시간 · 진행 바 / 아래: 반복 · 이전 · 재생 · 다음 · 셔플. 곡이 없으면 위쪽만.
 /// 창은 한 번 만들어 두고 숨겼다 보였다 한다. 다른 곳을 누르면(창이 비활성) 숨는다
 /// </summary>
 public static class TrayMenu
 {
-    private const double W = 300, H = 318;
+    private const double W = 320, Pad = 16, HeadH = 56, WaveH = 44, ControlsH = 52, Gap = 6;
+    /// <summary>창 안쪽 높이 — 곡이 없으면 곡 정보 줄만</summary>
+    internal static double HeightFor(bool playing) => Pad * 2 + HeadH + (playing ? Gap + WaveH + Gap + ControlsH : 0);
+    private static PointInt32 _at;
     private static Window? _win;
     private static Grid _root = null!;
     private static readonly PlayerService _p = PlayerService.Instance;
@@ -23,9 +26,10 @@ public static class TrayMenu
     private static RepeatIcon _rep = null!;
     private static Grid _repeatIcon = null!;
     private static ShuffleIcon _shuf = null!;
-    private static StackPanel _controls = null!;
+    private static Grid _controls = null!, _seek = null!;
+    private static bool? _hadTrack;
     private static RepeatMode? _lastRepeat;
-    private static readonly Grid _waveHost = new() { Height = 44, Margin = new Thickness(0, 2, 0, 0) };
+    private static readonly Grid _waveHost = new() { Height = WaveH };
     private static WaveSeekBar? _wave;
     private static TextBlock _pos = null!, _dur = null!;
     private static Microsoft.UI.Dispatching.DispatcherQueueTimer? _tick;
@@ -45,6 +49,7 @@ public static class TrayMenu
         {
             if (_win == null) Create();
             _showing = true;
+            _at = cursor;
             RenderLoop.SetTrayVisible(true);
             _title.SetActive(true);
             _artist.SetActive(true);
@@ -128,33 +133,85 @@ public static class TrayMenu
         }
         win.Activated += (_, e) => { if (e.WindowActivationState == WindowActivationState.Deactivated) Hide(); };
 
-        _root = new Grid
+        _root = Build();
+        _root.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) Hide(); };
+        _tick = win.DispatcherQueue.CreateTimer();
+        _tick.Interval = TimeSpan.FromMilliseconds(200);
+        _tick.Tick += (_, _) => Tick();
+        win.Content = _root;
+
+        _p.TrackChanged += Refresh;
+        _p.StateChanged += Refresh;
+        _p.RepeatChanged += Refresh;
+    }
+
+    /// <summary>창의 내용 — 크기는 HeightFor 와 맞춘다</summary>
+    internal static Grid Build()
+    {
+        var root = new Grid
         {
             RequestedTheme = ElementTheme.Dark,
             Background = new SolidColorBrush(Colors.Transparent), // 블러가 보이게 — 색은 Blur 의 틴트가 낸다
-            Padding = new Thickness(8),
+            Padding = new Thickness(Pad),
         };
-        _root.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) Hide(); };
-        var stack = new StackPanel();
-        _root.Children.Add(stack);
+        var stack = new StackPanel { Spacing = Gap };
+        root.Children.Add(stack);
 
-        // ── 곡 ──
-        var head = new Grid { Height = 48, Margin = new Thickness(8, 8, 8, 0), ColumnSpacing = 12 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _art = new ArtView(10, 96) { Clock = RenderLoop.Tray, Width = 48, Height = 48 };
-        head.Children.Add(_art);
+        // ── 곡 정보 (누르면 앱 창) · 종료 ──
+        var top = new Grid { Height = HeadH, ColumnSpacing = 8 };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // 밝아지는 칸은 그림보다 6 넓다 — 그림 12 + 6 = 18 로 모서리가 나란하다
+        var open = new Grid { Margin = new Thickness(-6), Padding = new Thickness(6), CornerRadius = new CornerRadius(18), ColumnSpacing = 12, Background = new SolidColorBrush(Colors.Transparent) };
+        open.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        open.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _art = new ArtView(12, 112) { Clock = RenderLoop.Tray, Width = HeadH, Height = HeadH };
+        open.Children.Add(_art);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         _title = new Marquee(15, FontWeights.Bold, Theme.OnSurface) { Clock = RenderLoop.Tray };
         _artist = new Marquee(13, FontWeights.Normal, Theme.Secondary) { Clock = RenderLoop.Tray };
         info.Children.Add(_title);
         info.Children.Add(_artist);
         Grid.SetColumn(info, 1);
-        head.Children.Add(info);
-        stack.Children.Add(head);
+        open.Children.Add(info);
+        Anim.FadeBg(open);
+        Anim.Hand(open);
+        open.PointerEntered += (_, _) => open.Background = Theme.B(Theme.ChipHover);
+        open.PointerExited += (_, _) => open.Background = new SolidColorBrush(Colors.Transparent);
+        Anim.Pressable(open, 0.97f);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(open, "창 열기");
+        open.Tapped += (_, e) => { e.Handled = true; Hide(); TaskbarButtons.ShowMain(); };
+        top.Children.Add(open);
+        var quit = new IconButton(36) { Content = Theme.Icon(Icons.Power, 20, Colors.White, stroke: true, strokeWidth: 1.7), VerticalAlignment = VerticalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(quit, "종료");
+        quit.Click += () => { Hide(); App.MainWin?.Close(); };
+        Grid.SetColumn(quit, 1);
+        top.Children.Add(quit);
+        stack.Children.Add(top);
 
-        // ── 곡 컨트롤 (재생 바와 같은 아이콘 · 같은 움직임) ──
-        _controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 6, Height = 56, Margin = new Thickness(0, 12, 0, 4) };
+        // ── 시간 · 진행 바 ──
+        _seek = new Grid { Height = WaveH };
+        _seek.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _seek.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _seek.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _pos = Theme.Text("0:00", 12, FontWeights.SemiBold, Theme.Secondary);
+        _dur = Theme.Text("0:00", 12, FontWeights.SemiBold, Theme.Secondary);
+        foreach (var t in new[] { _pos, _dur })
+        {
+            // 숫자 폭을 같게 해서 초가 바뀔 때 막대가 흔들리지 않게
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
+            t.VerticalAlignment = VerticalAlignment.Center;
+            _seek.Children.Add(t);
+        }
+        Grid.SetColumn(_dur, 2);
+        CreateWave();
+        (_waveHost.Parent as Panel)?.Children.Remove(_waveHost);
+        Grid.SetColumn(_waveHost, 1);
+        _seek.Children.Add(_waveHost);
+        stack.Children.Add(_seek);
+
+        // ── 곡 컨트롤 (재생 바와 같은 아이콘 · 같은 움직임) — 양 끝 아이콘이 위 줄의 글자 끝에 맞는다 ──
+        _controls = new Grid { Height = ControlsH, Margin = new Thickness(-9, 0, -9, 0) };
         var repeat = new IconButton(40);
         _rep = new RepeatIcon(22, Colors.White) { Clock = RenderLoop.Tray };
         _repeatIcon = new Grid();
@@ -180,62 +237,18 @@ public static class TrayMenu
         Anim.V(_shuf).Opacity = 0.55f;
         _shuf.ActiveChanged += on => Anim.Opacity(_shuf, on ? 1 : 0.55f, on ? Anim.Fast : Anim.Medium);
         shuffle.Click += () => { _p.Shuffle(); _shuf.Run(); };
-        foreach (var b in new UIElement[] { repeat, prev, play, next, shuffle })
+        var buttons = new[] { repeat, prev, play, next, shuffle };
+        for (var i = 0; i < buttons.Length; i++)
         {
-            ((FrameworkElement)b).VerticalAlignment = VerticalAlignment.Center;
-            _controls.Children.Add(b);
+            // 버튼 사이만 늘어나게 — 버튼 칸은 제 크기, 사이 칸이 남는 폭을 나눠 갖는다
+            if (i > 0) _controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            buttons[i].VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(buttons[i], i * 2);
+            _controls.Children.Add(buttons[i]);
         }
         stack.Children.Add(_controls);
-
-        // ── 진행 바 · 시간 (글자는 파도 양 끝 손잡이 자리에 맞춘다) ──
-        CreateWave();
-        stack.Children.Add(_waveHost);
-        var times = new Grid { Margin = new Thickness(17, -4, 17, 0) };
-        _pos = Theme.Text("0:00", 12, FontWeights.SemiBold, Theme.Secondary);
-        _dur = Theme.Text("0:00", 12, FontWeights.SemiBold, Theme.Secondary);
-        _pos.TextLineBounds = _dur.TextLineBounds = TextLineBounds.Tight;
-        times.MinHeight = 16;
-        _pos.VerticalAlignment = _dur.VerticalAlignment = VerticalAlignment.Center;
-        _dur.HorizontalAlignment = HorizontalAlignment.Right;
-        times.Children.Add(_pos);
-        times.Children.Add(_dur);
-        stack.Children.Add(times);
-        _tick = win.DispatcherQueue.CreateTimer();
-        _tick.Interval = TimeSpan.FromMilliseconds(200);
-        _tick.Tick += (_, _) => Tick();
-
-        stack.Children.Add(new XRect { Height = 1, Fill = Theme.B(Theme.Divider), Margin = new Thickness(16, 6, 16, 6) });
-        stack.Children.Add(Row("창 열기", Icons.Fullscreen, () => { Hide(); TaskbarButtons.ShowMain(); }));
-        stack.Children.Add(Row("종료", Icons.Close, () => { Hide(); App.MainWin?.Close(); }));
-
-        win.Content = _root;
-
-        _p.TrackChanged += Refresh;
-        _p.StateChanged += Refresh;
-        _p.RepeatChanged += Refresh;
-    }
-
-    /// <summary>앱 메뉴(OneMenu)의 줄과 같은 모양</summary>
-    private static FrameworkElement Row(string text, string icon, Action click)
-    {
-        var g = new Grid { Height = 48, CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Colors.Transparent) };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 12, 0) };
-        row.Children.Add(Theme.Icon(icon, 20, Colors.White, stroke: true, strokeWidth: 1.7));
-        var t = Theme.Text(text, 15, FontWeights.SemiBold, Theme.OnSurface);
-        t.VerticalAlignment = VerticalAlignment.Center;
-        row.Children.Add(t);
-        g.Children.Add(row);
-        Anim.FadeBg(g);
-        g.PointerEntered += (_, _) => g.Background = Theme.B(Theme.ChipHover);
-        g.PointerExited += (_, _) => g.Background = new SolidColorBrush(Colors.Transparent);
-        Anim.Pressable(g, 0.96f);
-        g.Tapped += (_, e) =>
-        {
-            e.Handled = true;
-            try { click(); }
-            catch (Exception ex) { Log.Error("트레이 메뉴 동작 실패", ex); }
-        };
-        return g;
+        return root;
     }
 
     private static void Refresh()
@@ -246,9 +259,14 @@ public static class TrayMenu
         _artist.Text = t?.Artist ?? "";
         _art.Show(t?.Thumb);
         _pp.Set(_p.IsPlaying, _win.AppWindow.IsVisible);
-        // 곡이 없으면 컨트롤은 흐리게 · 누를 수 없게
-        _controls.Opacity = _waveHost.Opacity = t == null ? 0.4 : 1;
-        _controls.IsHitTestVisible = _waveHost.IsHitTestVisible = t != null;
+        _artist.Visibility = t == null ? Visibility.Collapsed : Visibility.Visible;
+        // 곡이 없으면 누를 게 없는 진행 바 · 컨트롤은 치우고 창도 줄인다
+        if (_hadTrack != (t != null))
+        {
+            _hadTrack = t != null;
+            _seek.Visibility = _controls.Visibility = t == null ? Visibility.Collapsed : Visibility.Visible;
+            Place(_at);
+        }
         var mode = _p.Repeat;
         if (mode == _lastRepeat) return;
         Anim.Opacity(_repeatIcon, mode == RepeatMode.Off ? 0.55f : 1f, 240);
@@ -263,12 +281,14 @@ public static class TrayMenu
         var work = AvoidTaskbar(DisplayArea.GetFromPoint(cursor, DisplayAreaFallback.Nearest).WorkArea);
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(_win!);
         var scale = TaskbarButtons.Dpi(hwnd) / 96.0;
-        int w = (int)Math.Round(W * scale), h = (int)Math.Round(H * scale), gap = (int)Math.Round(12 * scale);
+        // 창 테두리만큼 더해서 안쪽이 딱 W × HeightFor 가 되게
+        var aw = _win!.AppWindow;
+        int w = (int)Math.Round(W * scale) + aw.Size.Width - aw.ClientSize.Width, h = (int)Math.Round(HeightFor(_hadTrack == true) * scale) + aw.Size.Height - aw.ClientSize.Height, gap = (int)Math.Round(12 * scale);
         var x = Math.Clamp(cursor.X - w / 2, work.X + gap, work.X + work.Width - w - gap);
         // 작업 표시줄(작업 영역 밖)을 눌렀으면 작업 영역 바로 위에, 아니면 누른 자리 위에
         var y = cursor.Y >= work.Y + work.Height ? work.Y + work.Height - h - gap : cursor.Y - h;
         y = Math.Clamp(y, work.Y + gap, work.Y + work.Height - h - gap);
-        _win!.AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+        aw.MoveAndResize(new RectInt32(x, y, w, h));
     }
 
     /// <summary>
