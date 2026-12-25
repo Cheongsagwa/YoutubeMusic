@@ -20,12 +20,13 @@ public static class CreditsDialog
         }
         if (my != _gen) return;
         if (credits == null) { Toast.Show("크레딧 정보가 없는 곡"); return; }
-        await OneDialog.Show(credits.Heading, new ScrollViewer
+        var blocks = (Grid)Build(credits);
+        await OneDialog.Show(credits.Heading, EdgeMask.PanelViewport(new ScrollViewer
         {
-            Content = Build(credits),
+            Content = blocks,
             MaxHeight = OneDialog.Room - 110,
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-        }, "", close: "", width: 480);
+        }), "", close: "", width: 480, parts: blocks.Children);
     }
 
     /// <summary>곡 정보 블록 + 역할마다 한 블록 (두 칸씩, 하나 남으면 넓게)</summary>

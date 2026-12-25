@@ -24,8 +24,9 @@ public static class OneDialog
 
     /// <summary>확인을 누르면 true. ready 에 '확인 누르기' 동작을 넘겨 준다 (입력 칸 Enter 용)</summary>
     /// <summary>primary 가 "" 이면 아래 버튼 없이 오른쪽 위 X 로 닫는다 (보기만 하는 창)</summary>
+    /// <summary>parts — 내용 안에서 차례로 나타날 것들 (없으면 내용이 한 덩어리)</summary>
     /// <summary>plain 이면 버튼 하나를 흰색 대신 회색으로 (진행 중 '취소' 처럼 강조할 게 아닌 버튼)</summary>
-    public static Task<bool> Show(string title, FrameworkElement? content, string primary, string close = "취소", Action<Action>? ready = null, double width = 420, bool plain = false)
+    public static Task<bool> Show(string title, FrameworkElement? content, string primary, string close = "취소", Action<Action>? ready = null, double width = 420, bool plain = false, IEnumerable<UIElement>? parts = null)
     {
         if (_layer == null) return Task.FromResult(false);
         Cancel();
@@ -73,6 +74,10 @@ public static class OneDialog
         Anim.Opacity(_smoke, 1, Anim.Medium);
         _card.Measure(new Size(width, double.PositiveInfinity));
         Anim.PopSpring(_card);
+        // 카드가 떠오르는 동안 제목 → 내용 → 버튼이 살짝 늦게 따라온다. 칸이 많아도 여섯 번째부터는 같이
+        var step = 0;
+        foreach (var part in stack.Children.SelectMany(p => p == content && parts != null ? parts : [p]).ToList())
+            Anim.Appear(part, 50 + 35 * Math.Min(step++, 5), 18);
         ready?.Invoke(() => Finish(true));
         return tcs.Task;
     }

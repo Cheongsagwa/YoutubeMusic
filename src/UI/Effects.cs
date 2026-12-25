@@ -261,7 +261,9 @@ public static class EdgeMask
     }
 
     // 재생 패널은 중앙의 XAML을 그대로 표시하고 위아래 띠만 합성한다.
-    public static Grid PanelViewport(ScrollViewer sv)
+    /// <param name="head">위 흐림 띠</param>
+    /// <param name="tail">아래 흐림 띠</param>
+    public static Grid PanelViewport(ScrollViewer sv, float head = 44, float tail = 56)
     {
         var viewport = new Grid();
         var center = new Grid();
@@ -329,15 +331,15 @@ public static class EdgeMask
             var w = (float)sv.ActualWidth;
             var h = (float)sv.ActualHeight;
             var scale = (float)(sv.XamlRoot?.RasterizationScale ?? 1);
-            var a = EdgeAlpha(sv.VerticalOffset, 44);
-            var b = EdgeAlpha(sv.ScrollableHeight - sv.VerticalOffset, 56);
+            var a = EdgeAlpha(sv.VerticalOffset, head);
+            var b = EdgeAlpha(sv.ScrollableHeight - sv.VerticalOffset, tail);
             var state = new Vector4(w, h, scale, sv.ScrollableHeight <= 0 ? -1 : a * 256 + b);
             if (state == last) return;
             last = state;
             float Band(float dip) => sv.ScrollableHeight <= 0 || w <= 0 ? 0 :
                 MathF.Floor(Math.Min(dip, h * 0.45f) * scale) / scale;
-            var top = Band(44);
-            var bottom = Band(56);
+            var top = Band(head);
+            var bottom = Band(tail);
             middle.Offset = new Vector2(0, top);
             middle.Size = new Vector2(w, Math.Max(0, h - top - bottom));
             upper(w, 0, top, a);

@@ -302,17 +302,20 @@ public static class Anim
         v.StartAnimation("Scale", Vec(v.Compositor, Vector3.One, Ease, Medium, delayMs));
     }
 
-    /// <summary>대화상자 — pear: oneui-pop 을 morph 560ms 스프링으로 (가운데 기준)</summary>
+    /// <summary>
+    /// 대화상자 — 조금 아래에서 떠오르며 커진다. 먼저 빨리 또렷해져야 움직임이 보인다 (함께 천천히 나타나면 보일 때쯤 이미 다 커져 있다).
+    /// 떠오르기는 기준점을 카드 아래에 두어 낸다 — 그림자 받침이 크기 · 기준점은 따라가지만 위치 이동은 안 따라가서
+    /// </summary>
     public static void PopSpring(FrameworkElement el)
     {
         var v = V(el);
         var s = el.ActualSize;
         if (s.X <= 0) s = new Vector2((float)el.DesiredSize.Width, (float)el.DesiredSize.Height);
-        v.CenterPoint = new Vector3(s.X / 2, s.Y / 2, 0);
+        v.CenterPoint = new Vector3(s.X / 2, s.Y / 2 + 260, 0);
         v.Opacity = 0;
-        v.Scale = new Vector3(0.92f, 0.92f, 1);
-        v.StartAnimation("Opacity", Scalar(v.Compositor, 1, SmoothCurve, Medium, 0));
-        v.StartAnimation("Scale", Vec(v.Compositor, Vector3.One, Spring, Morph, 0));
+        v.Scale = new Vector3(0.88f, 0.88f, 1);
+        v.StartAnimation("Opacity", Scalar(v.Compositor, 1, SmoothCurve, 260, 0));
+        v.StartAnimation("Scale", Vec(v.Compositor, Vector3.One, Ease, Morph, 0));
     }
 
     /// <summary>

@@ -613,6 +613,7 @@ public partial class App : Application
             CheckArtistTop();
             CheckUpdateDialog();
             CheckTray();
+            await CheckDialogs();
             await CheckPlayingMark();
             var translation = await CheckTranslation();
             // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
@@ -934,6 +935,34 @@ public partial class App : Application
         if (((StackPanel)song.Children[1]).Children.Cast<TextBlock>().Any(t => t.IsTextTrimmed)) throw new Exception("credits title trimmed");
         host.Children.Clear();
     }
+    // 대화상자: 버튼 있는 창 · 칸이 차례로 나오는 창이 실제로 열리고 닫히며, 카드가 아래 기준점에서 떠오른다
+    static async Task CheckDialogs()
+    {
+        var root = new Grid { Width = 900, Height = 700 };
+        var window = new Window { Content = root };
+        var field = typeof(OneDialog).GetField("_layer", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var before = field.GetValue(null);
+        OneDialog.Attach(root);
+        void Layout() { root.Measure(new Size(900, 700)); root.Arrange(new Rect(0, 0, 900, 700)); root.UpdateLayout(); }
+        Layout();
+        var blocks = new StackPanel();
+        for (var i = 0; i < 8; i++) blocks.Children.Add(new Border { Height = 100 });
+        var tall = EdgeMask.PanelViewport(new ScrollViewer { Content = blocks, MaxHeight = 300 });
+        foreach (var show in new Func<Task<bool>>[] { () => OneDialog.Show("T", Theme.Text("C", 14, FontWeights.Normal, Colors.White), "OK"), () => OneDialog.Show("T", tall, "", close: "", parts: blocks.Children) })
+        {
+            var closed = show();
+            Layout();
+            var card = (Border)typeof(OneDialog).GetField("_card", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            if (!OneDialog.IsOpen || card.ActualHeight < 80) throw new Exception("dialog open");
+            if (Anim.V(card).CenterPoint.Y < card.ActualHeight / 2 + 200) throw new Exception("dialog rise origin");
+            await Task.Delay(60);
+            OneDialog.Cancel();
+            if (await closed || OneDialog.IsOpen) throw new Exception("dialog close");
+            await Task.Delay(260);
+        }
+        if (((Grid)field.GetValue(null)!).Children.Count != 0) throw new Exception("dialog leftovers");
+        field.SetValue(null, before);
+    }
     // 트레이 창: 내용이 창 안쪽 크기에 딱 맞고(잘림 · 남는 자리 없음) 양 끝 버튼이 안쪽에 있다
     static void CheckTray()
     {
@@ -987,6 +1016,9 @@ public partial class App : Application
         stage.Swap(UpdateDialog.Ready(stage, r)); stage.Main.Settle(); stage.Rest.Settle(); stage.Title.Settle(); Tall();
         ScrollViewer? Scroll(DependencyObject o) { if (o is ScrollViewer v) return v; for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) if (Scroll(VisualTreeHelper.GetChild(o, i)) is { } f) return f; return null; }
         if (Scroll(stage.Rest) is not { } notes || notes.ViewportHeight > 10.5 * 22 + 1 || notes.ExtentHeight < 30 * 22 - 1 || Math.Abs(notes.ScrollableHeight - (notes.ExtentHeight - notes.ViewportHeight)) > 1) throw new Exception("update notes scroll");
+        // 더 있는 쪽 끝만 흐리게: 두 띠가 켜져 있고 띠 높이가 32 · 44
+        var fades = (Microsoft.UI.Composition.ContainerVisual)ElementCompositionPreview.GetElementChildVisual(((Grid)((Grid)notes.Parent).Parent).Children[1]);
+        if (fades.Children.Count != 2 || fades.Children.Any(f => !f.IsVisible) || fades.Children.Sum(f => f.Size.Y) is < 74 or > 77) throw new Exception("update notes fade");
         report(50L << 20);
         var texts = new List<string>();
         void Read(DependencyObject o) { if (o is TextBlock t) texts.Add(t.Text); for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Read(VisualTreeHelper.GetChild(o, i)); }
