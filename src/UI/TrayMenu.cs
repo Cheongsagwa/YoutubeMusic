@@ -18,6 +18,7 @@ public static class TrayMenu
     internal static double HeightFor(bool playing) => Pad * 2 + HeadH + (playing ? Gap + WaveH + Gap + ControlsH : 0);
     private static PointInt32 _at;
     private static Window? _win;
+    private static RoundGlass? _glass;
     private static Grid _root = null!;
     private static readonly PlayerService _p = PlayerService.Instance;
     private static ArtView _art = null!;
@@ -120,12 +121,13 @@ public static class TrayMenu
 
     private static void Create()
     {
-        var win = _win = new Window { Title = "YouTube Music", SystemBackdrop = new Blur() };
+        var win = _win = new Window { Title = "YouTube Music" };
         var aw = win.AppWindow;
         aw.IsShownInSwitchers = false; // Alt+Tab · 작업 표시줄에 안 보이게
         if (aw.Presenter is OverlappedPresenter op)
         {
-            op.SetBorderAndTitleBar(true, false); // 윈11 둥근 모서리 · 그림자는 남기고 제목 줄만 없앤다
+            // 윈도우 11: 앱 유리를 직접 그려 둥글기까지 앱과 같게. 그 전: 윈도우 아크릴과 창틀을 쓴다
+            op.SetBorderAndTitleBar(!RoundGlass.Supported, false);
             op.IsResizable = false;
             op.IsMaximizable = false;
             op.IsMinimizable = false;
@@ -138,7 +140,18 @@ public static class TrayMenu
         _tick = win.DispatcherQueue.CreateTimer();
         _tick.Interval = TimeSpan.FromMilliseconds(200);
         _tick.Tick += (_, _) => Tick();
-        win.Content = _root;
+        if (RoundGlass.Supported)
+        {
+            RoundGlass.Prepare(WinRT.Interop.WindowNative.GetWindowHandle(win));
+            win.SystemBackdrop = _glass = new RoundGlass();
+            var edge = new Border { CornerRadius = new CornerRadius(Theme.RadiusFloat), BorderThickness = new Thickness(1), BorderBrush = Theme.B(Color.FromArgb(24, 255, 255, 255)), IsHitTestVisible = false };
+            win.Content = new Grid { Children = { _root, edge } };
+        }
+        else
+        {
+            win.SystemBackdrop = new Blur();
+            win.Content = _root;
+        }
 
         _p.TrackChanged += Refresh;
         _p.StateChanged += Refresh;
@@ -288,6 +301,7 @@ public static class TrayMenu
         // 작업 표시줄(작업 영역 밖)을 눌렀으면 작업 영역 바로 위에, 아니면 누른 자리 위에
         var y = cursor.Y >= work.Y + work.Height ? work.Y + work.Height - h - gap : cursor.Y - h;
         y = Math.Clamp(y, work.Y + gap, work.Y + work.Height - h - gap);
+        _glass?.Resize(w, h, (float)(Theme.RadiusFloat * scale));
         aw.MoveAndResize(new RectInt32(x, y, w, h));
     }
 
