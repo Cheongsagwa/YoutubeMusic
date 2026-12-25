@@ -1085,7 +1085,8 @@ public sealed class SearchView : ScrollPage
         art.FollowPlaying(it.Track?.VideoId);
         g.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4 };
-        text.Children.Add(Theme.Text(it.Title, 24, FontWeights.ExtraBold, Theme.OnSurface));
+        var name = Theme.Text(it.Title, 24, FontWeights.ExtraBold, Theme.OnSurface);
+        text.Children.Add(name);
         text.Children.Add(Theme.Text(it.Subtitle, 15, FontWeights.Normal, Theme.Secondary));
         Grid.SetColumn(text, 1);
         g.Children.Add(text);
@@ -1119,7 +1120,7 @@ public sealed class SearchView : ScrollPage
             Margin = new Thickness(0, 0, 0, 24),
         };
         if (it.Track is { } track) StreamResolver.HoverPrefetch(box, () => track.VideoId);
-        box.Tapped += (_, _) => ArtFlight.Offer(art, () => Open(it, new()));
+        box.Tapped += (_, _) => ArtFlight.Offer(art, name, () => Open(it, new()));
         box.RightTapped += (_, e) => { e.Handled = true; ShowMenu(box, it, e.GetPosition(null)); };
         return box;
     }
@@ -1204,7 +1205,8 @@ public sealed class SearchView : ScrollPage
         art.FollowPlaying(it.Track?.VideoId);
         inner.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
-        text.Children.Add(Theme.Text(it.Title, 15, FontWeights.Bold, Theme.OnSurface));
+        var name = Theme.Text(it.Title, 15, FontWeights.Bold, Theme.OnSurface);
+        text.Children.Add(name);
         text.Children.Add(Theme.Text(it.Subtitle, 14, FontWeights.Normal, Theme.Secondary));
         Grid.SetColumn(text, 1);
         inner.Children.Add(text);
@@ -1243,7 +1245,7 @@ public sealed class SearchView : ScrollPage
             if (overlay != null) { Anim.Opacity(overlay, 0, 200); art.Dim(false); }
         };
         Anim.Pressable(art);
-        g.Tapped += (_, _) => ArtFlight.Offer(art, () => Open(it, siblings));
+        g.Tapped += (_, _) => ArtFlight.Offer(art, name, () => Open(it, siblings));
         g.RightTapped += (_, e) =>
         {
             e.Handled = true;

@@ -323,6 +323,7 @@ public sealed class CardView : StackPanel
 {
     public Card Card { get; }
     public event Action<Card>? Click;
+    internal static bool IsSong(Card c) => c.VideoId != null && (c.PlaylistId == null || c.PlaylistId.StartsWith("RDAMVM"));
 
     /// <param name="square">16:9 아트도 가운데를 잘라 정사각으로 (격자가 흐트러지지 않게)</param>
     /// <param name="fixedHeight">제목 · 부제목 두 줄씩 자리를 늘 비워 둬서 아래 줄 카드 위치가 같게</param>
@@ -343,6 +344,8 @@ public sealed class CardView : StackPanel
         // 16:9 를 정사각으로 자를 땐 가운데 기준(Cover), 높이에 맞게 더 크게 받아 흐리지 않게
         var cropWide = c.Wide && square;
         var img = new Cover(c.Thumb, w, size, (int)(cropWide ? size * 16 / 9 : w), radius, Color.FromArgb(20, 255, 255, 255));
+        // 노래 카드만 — 앨범 · 재생목록 카드의 videoId 는 첫 곡일 뿐이다
+        if (IsSong(c)) img.FollowPlaying(c.VideoId);
         // 마우스를 올리면: 위쪽만 어둡게(0.55 → 0, 45%) + 오른쪽 위 ⋮ + 오른쪽 아래 재생 (YT Music 카드 · pear 57)
         if (c.VideoId is { } videoId && c.PlaylistId == null && !DetailView.Opens(c))
         {
@@ -393,7 +396,7 @@ public sealed class CardView : StackPanel
             Anim.Opacity(shade, 1, Anim.Medium);
             Anim.Opacity(more, 1, Anim.Fast);
             more.IsHitTestVisible = true;
-            if (play != null) { Anim.Opacity(play, 1, Anim.Fast); play.IsHitTestVisible = true; }
+            if (play != null) { Anim.Opacity(play, 1, Anim.Fast); play.IsHitTestVisible = true; img.HideBars(true); }
         };
         PointerExited += (_, _) =>
         {
@@ -402,10 +405,10 @@ public sealed class CardView : StackPanel
             Anim.Opacity(shade, 0, 800);
             Anim.Opacity(more, 0, Anim.Morph);
             more.IsHitTestVisible = false;
-            if (play != null) { Anim.Opacity(play, 0, Anim.Morph); play.IsHitTestVisible = false; }
+            if (play != null) { Anim.Opacity(play, 0, Anim.Morph); play.IsHitTestVisible = false; img.HideBars(false); }
         };
         Anim.Pressable(art);
-        Tapped += (_, _) => ArtFlight.Offer(img, () => Click?.Invoke(c));
+        Tapped += (_, _) => ArtFlight.Offer(img, title, () => Click?.Invoke(c));
         RightTapped += (_, e) =>
         {
             e.Handled = true;

@@ -303,7 +303,7 @@ public sealed class PlayerView : Grid
     private double _pulled;
     private int _artGen;
     private ArtView? _lender;
-    internal const int OpenMs = 490, CloseMs = 340;
+    internal const int OpenMs = 760, CloseMs = 600;
     internal bool ArtFlying => _lender != null;
 
     /// <summary>
@@ -344,13 +344,13 @@ public sealed class PlayerView : Grid
     {
         if (opening)
         {
-            // 날아온 그림 밑에서 진짜 그림이 먼저 떠오른다
-            await Task.Delay(350);
+            // 날아온 그림이 거의 앉으면 그 밑에서 진짜 그림이 먼저 떠오른다 (일찍 켜면 움직이는 그림 가장자리로 비친다)
+            await Task.Delay(OpenMs - 160);
             if (gen != _artGen) return;
             Anim.Opacity(_art, 1, 180);
             await Task.Delay(200);
         }
-        else await Task.Delay(360);
+        else await Task.Delay(CloseMs + 20);
         if (gen == _artGen) StopArt(140);
     }
 

@@ -8,7 +8,30 @@ namespace OneMusic.UI;
 internal sealed class ArtSprite
 {
     /// <summary>놓인 자리(이 층 기준)와 모서리 둥글기</summary>
-    internal sealed record Pose(Rect At, double Radius);
+    internal sealed record Pose(Rect At, double Radius)
+    {
+        /// <summary>날아가던 빠르기 (1ms 에 X · Y · 폭 · 높이 · 모서리) — 도중에 되돌려도 뚝 멈췄다 가지 않게</summary>
+        internal double[]? Speed { get; init; }
+        internal double[] Values => [At.X, At.Y, At.Width, At.Height, Radius];
+    }
+
+    // 감쇠비 0.86 — 끝에서 0.5% 쯤 넘쳤다 내려앉는다 (iOS 앱 열기처럼 살짝만).
+    // 8 = 끝날 때 남은 흔들림이 0.06% 아래 — 더 작게 잡으면 넘친 채로 끝나 마지막에 몇 픽셀 튄다
+    private const double Damping = 0.86, Omega = 8 / Damping;
+
+    /// <summary>스프링을 탄 자리 (t 는 0~1). 출발할 때의 빠르기까지 이어받는다</summary>
+    internal static Pose Along(Pose from, Pose to, double t, int ms)
+    {
+        if (t >= 1) return to;
+        t = Math.Max(0, t);
+        var wd = Omega * Math.Sqrt(1 - Damping * Damping);
+        var fade = Math.Exp(-Damping * Omega * t);
+        var rest = fade * (Math.Cos(wd * t) + Damping * Omega / wd * Math.Sin(wd * t));
+        var push = fade * Math.Sin(wd * t) / wd * ms;
+        double[] a = from.Values, b = to.Values;
+        var v = b.Select((end, i) => end + (a[i] - end) * rest + (from.Speed?[i] ?? 0) * push).ToArray();
+        return new(new Rect(v[0], v[1], Math.Max(1, v[2]), Math.Max(1, v[3])), Math.Max(0, v[4]));
+    }
 
     private readonly Canvas _layer = new() { IsHitTestVisible = false };
     internal FrameworkElement Layer => _layer;
@@ -25,12 +48,16 @@ internal sealed class ArtSprite
         new(el.TransformToVisual(_layer).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight)), radius);
 
     /// <summary>지금 보이는 자리 — 날아가는 도중에 되돌릴 때 여기서 출발한다</summary>
-    internal Pose? Now => _sprite == null ? null : Mix(_from, _to, Anim.SpringAt(1, (Anim.Now - _start) / (double)Math.Max(1, _ms)));
-
-    internal static Pose Mix(Pose a, Pose b, double k)
+    internal Pose? Now
     {
-        double L(double x, double y) => x + (y - x) * k;
-        return new(new Rect(L(a.At.X, b.At.X), L(a.At.Y, b.At.Y), L(a.At.Width, b.At.Width), L(a.At.Height, b.At.Height)), L(a.Radius, b.Radius));
+        get
+        {
+            if (_sprite == null) return null;
+            double at = Anim.Now - _start;
+            var now = Along(_from, _to, at / _ms, _ms);
+            var next = Along(_from, _to, (at + 1) / _ms, _ms).Values;
+            return now with { Speed = now.Values.Select((x, i) => next[i] - x).ToArray() };
+        }
     }
 
     /// <param name="own">다 쓰고 여기서 치울 그림 (빌려 온 그림이면 null)</param>
@@ -51,12 +78,12 @@ internal sealed class ArtSprite
         var offset = c.CreateVector3KeyFrameAnimation();
         var size = c.CreateVector2KeyFrameAnimation();
         var corner = c.CreateVector2KeyFrameAnimation();
-        var curve = Anim.SmoothCurve;
+        const int steps = 60;
         var linear = c.CreateLinearEasingFunction();
-        for (var i = 0; i < curve.Length; i++)
+        for (var i = 0; i <= steps; i++)
         {
-            var p = Mix(from, to, curve[i]);
-            var t = i / (float)(curve.Length - 1);
+            var t = i / (float)steps;
+            var p = Along(from, to, t, _ms);
             offset.InsertKeyFrame(t, new Vector3((float)p.At.X, (float)p.At.Y, 0), linear);
             size.InsertKeyFrame(t, SizeOf(p), linear);
             corner.InsertKeyFrame(t, new Vector2((float)p.Radius), linear);

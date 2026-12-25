@@ -75,6 +75,18 @@ public sealed class DetailView : ScrollPage
     internal Border? ArtBox { get; private set; }
     internal Cover? ArtCover { get; private set; }
     internal WeakReference<Cover>? Origin { get; set; }
+    /// <summary>카드 이름 — 스켈레톤에 큰 제목으로 미리 놓아 자리를 잡는다 (NameBox). 다 받은 뒤의 큰 제목은 Heading</summary>
+    internal WeakReference<TextBlock>? OriginName { get; set; }
+    internal string? OriginTitle { get; set; }
+    internal TextBlock? NameBox { get; private set; }
+    internal TextBlock? Heading { get; private set; }
+    private static TextBlock BigName(string text)
+    {
+        var title = Theme.Text(text, 32, FontWeights.ExtraBold, Theme.OnSurface, 2);
+        title.TextAlignment = TextAlignment.Center;
+        title.HorizontalAlignment = HorizontalAlignment.Center;
+        return title;
+    }
     /// <summary>그 카드의 그림 주소 — 스켈레톤의 그림 자리를 처음부터 맞는 모양으로 잡는다</summary>
     internal string? OriginUrl { get; set; }
     private static bool IsWide(string? url) => url?.Contains("ytimg.com") == true;
@@ -132,7 +144,8 @@ public sealed class DetailView : ScrollPage
         // 회색 자리 (스켈레톤)
         _status.Visibility = Visibility.Collapsed;
         Border? box = null;
-        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right, out box, wide: IsWide(OriginUrl));
+        _skel = Generic ? Skeleton.Shelves(Left) : Skeleton.Detail(Left, Right, out box, wide: IsWide(OriginUrl),
+            name: NameBox = string.IsNullOrWhiteSpace(OriginTitle) ? null : BigName(OriginTitle));
         ArtBox = box;
         Body.Children.Add(_skel);
         if (Generic)
@@ -332,10 +345,7 @@ public sealed class DetailView : ScrollPage
         var art = new Cover(page.Thumb, 264, wide ? 148 : 264, 264, Theme.RadiusArt) { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) };
         ArtCover = art;
         left.Children.Add(art);
-        var title = Theme.Text(page.Title, 32, FontWeights.ExtraBold, Theme.OnSurface, 2);
-        title.TextAlignment = TextAlignment.Center;
-        title.HorizontalAlignment = HorizontalAlignment.Center;
-        left.Children.Add(title);
+        left.Children.Add(Heading = BigName(page.Title));
 
         if (page.Strapline != null)
         {

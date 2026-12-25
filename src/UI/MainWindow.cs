@@ -711,7 +711,7 @@ public sealed class MainWindow : Window
     {
         _flight.Cancel();
         // 누른 카드의 그림 자리는 화면을 숨기기 전에 재 둔다
-        var from = @params == null && !fromForward && DetailView.HasBigArt(browseId) ? _flight.Capture(ArtFlight.Offered, _content) : null;
+        var from = @params == null && !fromForward && DetailView.HasBigArt(browseId) ? _flight.Capture(ArtFlight.Offered, _content, ArtFlight.OfferedName) : null;
         ClosePlayer();
         if (!fromForward) _forward.Clear();
         var current = _content.Children.OfType<FrameworkElement>().LastOrDefault(v => v.Visibility == Visibility.Visible);
@@ -741,6 +741,7 @@ public sealed class MainWindow : Window
         {
             d.Origin = new(from.Cover);
             d.OriginUrl = from.Url;
+            if (from.Name != null) (d.OriginName, d.OriginTitle) = (new(from.Name), from.Name.Text);
         }
         d.Load();
         if (from != null)
@@ -809,8 +810,10 @@ public sealed class MainWindow : Window
         if (_details.Count == 0) return;
         _flight.Cancel();
         Cover? card = null;
+        TextBlock? name = null;
         _details[^1].Origin?.TryGetTarget(out card);
-        var from = card != null ? _flight.Capture(_details[^1].ArtCover, _content) : null;
+        _details[^1].OriginName?.TryGetTarget(out name);
+        var from = card != null ? _flight.Capture(_details[^1].ArtCover, _content, _details[^1].Heading) : null;
         _forward.Add((_details[^1].BrowseId, _details[^1].Params, _details[^1].SavedOffset));
         _content.Children.Remove(_details[^1]);
         _details.RemoveAt(_details.Count - 1);
@@ -841,7 +844,7 @@ public sealed class MainWindow : Window
             var area = _content.TransformToVisual(_flight.Layer).TransformBounds(new Rect(0, 0, _content.ActualWidth, _content.ActualHeight));
             double top = ScrollPage.TopInset - 40, bottom = Theme.BarHeight + Theme.FloatGap;
             if (area.Height > top + bottom)
-                _flight.Return(from, card, new Rect(area.X, area.Y + top, area.Width, area.Height - top - bottom));
+                _flight.Return(from, card, name, new Rect(area.X, area.Y + top, area.Width, area.Height - top - bottom));
         }
         SyncNavGlass();
         SyncPageBg();

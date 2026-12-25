@@ -850,14 +850,56 @@ public partial class App : Application
             flight.Open(page, box, from, image, null);
             flight.Arrive(page, new Cover(null, 264, wide ? 264 : 148, 264, Theme.RadiusArt));
             if (flight.Flying || box.Background != fill) throw new Exception("art flight shape");
+            CheckTitleFlight(wide);
         }
         var a = new ArtSprite.Pose(new Rect(0, 100, 50, 50), 12);
         var b = new ArtSprite.Pose(new Rect(200, 0, 250, 150), 26);
-        var mid = ArtSprite.Mix(a, b, 0.5);
-        if (ArtSprite.Mix(a, b, 0) != a || ArtSprite.Mix(a, b, 1) != b || mid.At != new Rect(100, 50, 150, 100) || mid.Radius != 19) throw new Exception("art sprite path");
+        // 스프링: 양 끝이 맞고, 살짝(0.2~1%)만 넘치고, 끝에서 튀지 않고, 도중에 되돌리면 빠르기가 이어진다
+        var path = Enumerable.Range(0, 1001).Select(i => ArtSprite.Along(a, b, i / 1000.0, 600)).ToArray();
+        if (ArtSprite.Along(a, b, 0, 600) != a || path[^1] != b) throw new Exception("art sprite path");
+        if (path.Max(p => p.At.X) is < 200.4 or > 202) throw new Exception($"art sprite overshoot {path.Max(p => p.At.X)}");
+        if (Math.Abs(path[999].At.X - 200) > 0.2) throw new Exception("art sprite landing");
+        if (path.Any(p => Math.Abs(p.At.X / 200 - (p.At.Width - 50) / 200) > 0.001)) throw new Exception("art sprite together");
+        var turned = path[250] with { Speed = [1, 0, 0, 0, 0] };
+        var after = ArtSprite.Along(turned, a, 1 / 500.0, 500).At.X - turned.At.X;
+        if (after < 0.9) throw new Exception($"art sprite speed {after}");
         var view = new Rect(72, 80, 1100, 700);
         if (!ArtFlight.Lands(new Rect(100, 300, 164, 164), view) || ArtFlight.Lands(new Rect(1100, 300, 164, 164), view) || ArtFlight.Lands(new Rect(100, 750, 164, 164), view))
             throw new Exception("art flight view");
+    }
+    // 이름 전환: 카드 글자 자리 · 크기에서 출발해 큰 제목 자리 · 크기에 앉고, 치우면 가려 둔 제목이 돌아온다
+    static void CheckTitleFlight(bool wide)
+    {
+        foreach (var text in new[] { "드라이브", "아주 길어서 카드에서는 두 줄이 되는 재생목록 이름 모음" })
+        {
+            var flight = new ArtFlight();
+            var card = new Cover(null, 164, 164, 164, 18);
+            var small = Theme.Text(text, 14, FontWeights.Bold, Theme.OnSurface, 2);
+            var stack = new StackPanel { Width = 164, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(700, 400, 0, 0), Children = { card, small } };
+            var big = (TextBlock)typeof(DetailView).GetMethod("BigName", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, [small.Text])!;
+            var skeleton = Skeleton.Detail(48, 48, out var box, wide: wide, name: big);
+            var host = new Grid { Width = 1200, Height = 900, Children = { skeleton, stack, flight.Layer } };
+            var window = new Window { Content = host };
+            host.Measure(new Size(1200, 900)); host.Arrange(new Rect(0, 0, 1200, 900)); host.UpdateLayout();
+            Rect Of(FrameworkElement el) => el.TransformToVisual(host).TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+            var labels = new TitleSprite((Canvas)flight.Layer);
+            var (a, b) = (labels.Of(small)!, labels.Of(big)!);
+            var art = Of(box);
+            if (Math.Abs(b.Center - (art.X + art.Width / 2)) > 1 || Math.Abs(b.Top - (art.Bottom + 16)) > 1) throw new Exception($"title place {b.Center} {b.Top} {art}");
+            if (Math.Abs(a.Center - a.Ink / 2 - 700) > 1 || a.Ink > 165 || a.Size != 14 || b.Size != 32) throw new Exception($"title card {a}");
+            var page = new DetailView("VLtest");
+            typeof(DetailView).GetProperty("NameBox", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(page, big);
+            var image = LoadedImageSurface.StartLoadFromStream(new MemoryStream().AsRandomAccessStream());
+            flight.Open(page, box, new ArtFlight.Start(card, new(Of(card), 18), "", small, a), image, null);
+            var copies = ((Canvas)flight.Layer).Children.Cast<TextBlock>().ToList();
+            if (copies.Count != 2 || copies.Any(c => c.Text != small.Text) || Anim.V(big).Opacity != 0) throw new Exception("title flight start");
+            host.UpdateLayout();
+            // 두 장 모두 제자리에 놓였을 때 줄 수가 원래 글자와 같다
+            if (Math.Abs(copies[0].ActualHeight - small.ActualHeight) > 1 || Math.Abs(copies[1].ActualHeight - big.ActualHeight) > 1) throw new Exception($"title wrap {copies[0].ActualHeight} {small.ActualHeight} {copies[1].ActualHeight} {big.ActualHeight}");
+            flight.Cancel();
+            if (((Canvas)flight.Layer).Children.Count != 0 || Anim.V(big).Opacity != 1) throw new Exception("title flight cancel");
+            host.Children.Clear();
+        }
     }
     // 재생 중 표시: 곡이 바뀌면 막대가 사라지고, 흐려지는 사이 다시 재생되면 남는다
     static async Task CheckPlayingMark()
@@ -873,6 +915,14 @@ public partial class App : Application
         art.SetPlaying(false);
         await Task.Delay(400);
         if (Bars() != 0 || art.Children.Count != plain) throw new Exception("playing mark left");
+        // 큰 카드: 노래에만 표시하고, 마우스를 올린 동안은 재생 버튼에 자리를 내준다
+        Card Of(string? video, string? list) => new("T", "S", null, false, video, list, null);
+        if (!CardView.IsSong(Of("v", null)) || !CardView.IsSong(Of("v", "RDAMVMv")) || CardView.IsSong(Of("v", "PL1")) || CardView.IsSong(Of(null, "PL1"))) throw new Exception("song card");
+        var large = new Cover(null, 164, 164, 164, 18);
+        large.SetPlaying(true);
+        if (large.Children.OfType<Equalizer>().Single().RenderTransform is not ScaleTransform mark || Math.Abs(mark.ScaleX - 1.4) > 0.001) throw new Exception("large playing mark");
+        large.HideBars(true); large.HideBars(false);
+        large.SetPlaying(false);
     }
     // 재생목록 추천 칩: 불러오기에 실패하거나 빈 목록이 오면 곡을 그대로 두고 칩을 되돌린다
     static async Task CheckQueueChips()

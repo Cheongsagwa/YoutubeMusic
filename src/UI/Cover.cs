@@ -110,6 +110,14 @@ public sealed class Cover : Grid
         Unloaded += (_, _) => PlayerService.Instance.TrackChanged -= Update;
     }
 
+    private bool _barsAway;
+    /// <summary>마우스를 올리면 나오는 재생 버튼과 겹치지 않게 비켜 준다</summary>
+    internal void HideBars(bool away)
+    {
+        _barsAway = away;
+        if (Playing && _bars != null) Anim.Opacity(_bars, away ? 0 : 1, away ? Anim.Fast : Anim.Morph);
+    }
+
     internal async void SetPlaying(bool on)
     {
         if (Playing == on) return;
@@ -120,10 +128,17 @@ public sealed class Cover : Grid
             if (_bars == null)
             {
                 _bars = new Equalizer { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 5, 5) };
+                if (Width >= 120)
+                {
+                    // 큰 카드에선 표시도 크게
+                    _bars.Margin = new Thickness(0, 0, 14, 14);
+                    _bars.RenderTransformOrigin = new Point(1, 1);
+                    _bars.RenderTransform = new ScaleTransform { ScaleX = 1.4, ScaleY = 1.4 };
+                }
                 Anim.V(_bars).Opacity = 0;
                 Children.Add(_bars);
             }
-            Anim.Opacity(_bars, 1, 320);
+            Anim.Opacity(_bars, _barsAway ? 0 : 1, 320);
             return;
         }
         if (_bars is not { } bars) return;
