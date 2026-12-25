@@ -224,7 +224,7 @@ public sealed class ShelvesView : ScrollPage
     internal static FrameworkElement LoginCard()
     {
         var card = new StackPanel { Spacing = 14, Padding = new Thickness(28) };
-        var border = new Border { CornerRadius = new CornerRadius(Theme.RadiusCard), Background = Theme.Glass(0.4), Child = card, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 520, Margin = new Thickness(Left, 32, 0, 0) };
+        var border = new Border { CornerRadius = new CornerRadius(Theme.RadiusCard), Background = Theme.BarGlass(), Child = card, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 520, Margin = new Thickness(Left, 32, 0, 0) };
         card.Children.Add(Theme.Text("YouTube Music 로그인", 22, FontWeights.ExtraBold, Theme.OnSurface));
         var btn = new Border { CornerRadius = new CornerRadius(22), Background = Theme.B(Colors.White), Padding = new Thickness(24, 12, 24, 12), HorizontalAlignment = HorizontalAlignment.Left };
         SmoothShape.Pill(btn, Colors.White);

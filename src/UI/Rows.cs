@@ -469,7 +469,7 @@ public static class Toast
         {
             CornerRadius = new CornerRadius(22),
             MinHeight = 44,
-            Background = Theme.Glass(0.56, blur: 20),
+            Background = Theme.BarGlass(),
             Padding = new Thickness(20, 10, 20, 10),
             Child = content,
             HorizontalAlignment = HorizontalAlignment.Center,

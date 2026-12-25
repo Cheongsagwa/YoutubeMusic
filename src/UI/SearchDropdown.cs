@@ -26,7 +26,7 @@ public sealed class SearchDropdown
         _card = new Border
         {
             Width = 480,
-            CornerRadius = new CornerRadius(24),
+            CornerRadius = new CornerRadius(Theme.RadiusFloat),
             Background = Theme.BarGlass(),
             Child = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             HorizontalAlignment = HorizontalAlignment.Left,

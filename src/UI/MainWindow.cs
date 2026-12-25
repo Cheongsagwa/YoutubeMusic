@@ -491,7 +491,7 @@ public sealed class MainWindow : Window
     private Grid BuildGuide()
     {
         // pear: ytmusic-guide-renderer 도 유리 (--oneui-glass + blur)
-        var g = new Grid { Width = 240, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed, Background = Theme.BarGlass(), CornerRadius = new CornerRadius(0, 26, 26, 0) };
+        var g = new Grid { Width = 240, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed, Background = Theme.BarGlass(), CornerRadius = new CornerRadius(0, Theme.RadiusFloat, Theme.RadiusFloat, 0) };
         var sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Padding = new Thickness(8, 16, 8, Theme.BarHeight + Theme.FloatGap * 2) };
         var stack = new StackPanel { Spacing = 2 };
         var entries = new[] { ("홈", Icons.HomeOutline, Icons.HomeFilled), ("둘러보기", Icons.ExploreOutline, Icons.ExploreFilled), ("보관함", Icons.LibraryOutline, Icons.LibraryFilled) };

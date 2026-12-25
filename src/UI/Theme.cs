@@ -20,6 +20,8 @@ public static class Theme
     public const double RadiusArt = 16;
     public const double RadiusThumb = 10;
     public const double RadiusCard = 26;
+    /// <summary>떠 있는 창 — 플로팅 바 · 대화상자 · 메뉴 · 사이드 메뉴 · 검색 추천. 재생 창 패널만 32 (안쪽 탭 22 + 간격 12 에 맞춤)</summary>
+    public const double RadiusFloat = 28;
     public const double FloatGap = 12;
     public const double BarHeight = 96;
 
@@ -47,7 +49,7 @@ public static class Theme
         FallbackColor = (tint ?? GlassTint).WithAlpha(0.94),
     };
 
-    /// <summary>떠 있는 유리 — 플로팅 바 · 더보기 메뉴 · 상단 바 · 검색 추천 · 사이드 메뉴가 이 하나를 같이 쓴다</summary>
+    /// <summary>앱의 유리는 모두 이 하나를 쓴다 (바 · 메뉴 · 대화상자 · 알림 · 도움말 …). 예외: 재생 창 오른쪽 패널(넓은 바탕이라 더 옅게), 흰빛 유리(검색창 · 가사 버튼)</summary>
     public static Brush BarGlass() => Glass(0.5, Color.FromArgb(255, 40, 40, 44), blur: 20);
 
     /// <summary>흰빛 유리 (검색창 · 버튼 — pear button-glass: 흰 12% + 블러)</summary>

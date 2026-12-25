@@ -58,8 +58,8 @@ public static class OneDialog
         {
             Width = width,
             Padding = new Thickness(28, 24, 24, 20),
-            CornerRadius = new CornerRadius(28),
-            Background = Theme.Glass(0.78, Color.FromArgb(255, 46, 46, 48), blur: 44),
+            CornerRadius = new CornerRadius(Theme.RadiusFloat),
+            Background = Theme.BarGlass(),
             BorderBrush = Theme.B(Color.FromArgb(24, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Center,

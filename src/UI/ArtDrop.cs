@@ -25,7 +25,7 @@ internal static class ArtDrop
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0,0,0,Theme.BarHeight + 44),
-                Background = Theme.Glass(0.86), CornerRadius = new CornerRadius(22),
+                Background = Theme.BarGlass(), CornerRadius = new CornerRadius(22),
                 Padding = new Thickness(6), ColumnSpacing = 4
             };
             void Target(string name, Action action)

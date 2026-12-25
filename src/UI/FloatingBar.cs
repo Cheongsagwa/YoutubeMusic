@@ -55,7 +55,7 @@ public sealed class FloatingBar : Grid
     private readonly Grid _repeatIcon = new();
     private readonly MiniSlider _volSlider = new() { Width = 112 };
     private readonly Border _volumeFlyout = new() { CornerRadius = new CornerRadius(20), Padding = new Thickness(12,6,12,6),
-        Background = Theme.Glass(0.87, blur: 16), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+        Background = Theme.BarGlass(), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
         Visibility = Visibility.Collapsed };
     private int _previousIndex = -1;
     private bool _lyricOpen;
@@ -185,7 +185,7 @@ public sealed class FloatingBar : Grid
     public FloatingBar()
     {
         Height = Theme.BarHeight;
-        CornerRadius = new CornerRadius(28);
+        CornerRadius = new CornerRadius(Theme.RadiusFloat);
         Background = Theme.BarGlass();
         BorderBrush = Theme.B(Color.FromArgb(20, 255, 255, 255));
         BorderThickness = new Thickness(1);
