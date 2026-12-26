@@ -205,6 +205,7 @@ public sealed class PlayerView : Grid
         head.Children.Add(save);
         _queueTab.Children.Add(head);
         var autoRow = _autoRow = new Grid { Height = 52, Margin = new Thickness(8, 0, 8, 4), Padding = new Thickness(8, 0, 2, 0), Background = new SolidColorBrush(Colors.Transparent) };
+        autoRow.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(260) };
         var autoText = Theme.Text("자동재생", 14, FontWeights.Bold, Theme.OnSurface);
         autoText.VerticalAlignment = VerticalAlignment.Center;
         autoRow.Children.Add(autoText);
@@ -583,13 +584,8 @@ public sealed class PlayerView : Grid
         };
         Tip.Set(btn, exit ? "전체 화면 종료 (Esc)" : "전체 화면");
         btn.Click += ToggleFullScreen;
-        chrome.Children.Add(new Border
-        {
-            Width = 44, Height = 44, CornerRadius = new CornerRadius(22),
-            HorizontalAlignment = btn.HorizontalAlignment, VerticalAlignment = btn.VerticalAlignment, Margin = btn.Margin,
-            Background = Theme.B(Color.FromArgb(120, 0, 0, 0)),
-            IsHitTestVisible = false,
-        });
+        // 버튼 안에 넣어 버튼과 같이 숨는다 (노래일 땐 전체 화면이 없다)
+        btn.Children.Insert(0, new Border { CornerRadius = new CornerRadius(22), Background = Theme.B(Color.FromArgb(120, 0, 0, 0)) });
         chrome.Children.Add(btn);
         Anim.V(chrome).Opacity = 0;
         host.PointerEntered += (_, _) => { Anim.Opacity(chrome, 1, 180); btn.IsHitTestVisible = true; };
@@ -729,11 +725,14 @@ public sealed class PlayerView : Grid
         _source.Text = _p.QueueTitle ?? (_p.Current != null ? $"{_p.Current.Title} 믹스" : "");
         bool repeating = _p.Repeat != RepeatMode.Off;
         _autoRow.Opacity = repeating ? 0.55 : 1;
-        _autoplay.Set(_p.Autoplay, false);
-        if (!stale && FoldAutoplay(repeating)) return;
+        _autoplay.Set(_p.Autoplay, !stale);
+        bool wasRepeating = _shownRepeat;
+        _shownRepeat = repeating;
+        if (!stale && (FoldAutoplay() || repeating && !wasRepeating && FoldChips())) return;
         // 접히는 중인 자동재생 구간에 든 줄까지 모두 떼어 놓는다 (다시 쓰는 줄이라 다른 칸에 붙어 있으면 못 넣는다)
         foreach (var r in _rowCache.Values.Concat(_rows)) (r.Parent as Panel)?.Children.Remove(r);
         _autoSection = null;
+        _topChips = null;
         _queue.Children.Clear();
         _rows.Clear();
         var q = _p.Queue;
@@ -788,7 +787,11 @@ public sealed class PlayerView : Grid
         }
         if (!_p.ShowAutoplayToggle)
         {
-            if (_p.AutoChips.Count > 0) _queue.Children.Add(BuildAutoChips());
+            if (_p.AutoChips.Count > 0)
+            {
+                _queue.Children.Add(_topChips = BuildAutoChips());
+                if (wasRepeating && !stale) Fold.Grow(_topChips);
+            }
             var all = new StackPanel { Spacing = 2 };
             AddRows(0, q.Count, all);
             AddWait(all);
@@ -822,15 +825,31 @@ public sealed class PlayerView : Grid
     private StackPanel? _autoSection;
     private List<Track>? _autoSectionQueue;
 
-    /// <summary>자동재생만 껐으면 목록을 다시 그리지 않고 그 구간만 흐려지며 접는다 (켤 때 떠오르는 것과 짝)</summary>
-    private bool FoldAutoplay(bool repeating)
+    /// <summary>자동재생을 껐거나 반복을 켰으면 목록을 다시 그리지 않고 그 구간만 흐려지며 접는다 (켤 때 떠오르는 것과 짝)</summary>
+    private bool FoldAutoplay()
     {
-        if (_autoSection is not { } section || repeating || _p.Autoplay || !_p.ShowAutoplayToggle || _shownAutoplay != true ||
+        if (_autoSection is not { } section || _p.Autoplay || !_p.ShowAutoplayToggle || _shownAutoplay != true ||
             !Anim.Enabled || !section.IsLoaded || !ReferenceEquals(_autoSectionQueue, _p.Queue)) return false;
         _autoSection = null;
         _shownAutoplay = false;
         _rows.RemoveAll(r => section.Children.OfType<Panel>().Any(p => p.Children.Contains(r)));
         Fold.Remove(section);
+        return true;
+    }
+
+    private bool _shownRepeat;
+    /// <summary>목록 맨 위의 칩 줄 (자동재생 토글이 없는 라디오 · 믹스)</summary>
+    private FrameworkElement? _topChips;
+
+    /// <summary>라디오에서 반복을 켜면 곡은 그대로고 맨 위 칩 줄만 빠진다 — 그 줄만 접는다</summary>
+    private bool FoldChips()
+    {
+        if (_topChips is not { IsLoaded: true } chips || _p.ShowAutoplayToggle || !Anim.Enabled || _rows.Count != _p.QueueEnd) return false;
+        for (var i = 0; i < _rows.Count; i++)
+            if (_rows[i].QueueIndex != i || i != _p.Index && !ReferenceEquals(_rows[i].Track, _p.Queue[i])) return false;
+        _topChips = null;
+        _shownAutoplay = false;
+        Fold.Remove(chips);
         return true;
     }
 

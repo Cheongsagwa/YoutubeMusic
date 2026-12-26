@@ -42,6 +42,26 @@ internal static class Fold
         });
     }
 
+    /// <summary>펼치며 나타나기 (Remove 의 짝) — 높이가 늘며 아래 내용을 밀어 내린다</summary>
+    internal static void Grow(FrameworkElement el)
+    {
+        if (!Anim.Enabled) return;
+        el.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var to = el.DesiredSize.Height - el.Margin.Top - el.Margin.Bottom;
+        if (to < 1) return;
+        var clip = new RectangleGeometry();
+        el.Clip = clip;
+        el.Height = 0;
+        Anim.V(el).Opacity = 0;
+        Anim.Opacity(el, 1, 320);
+        Tween.Run(el, 320, Tween.Out, k =>
+        {
+            el.Height = k >= 1 ? double.NaN : to * k;
+            clip.Rect = new Rect(-100, 0, 20000, to * k);
+            if (k >= 1) el.Clip = null;
+        });
+    }
+
     /// <summary>줄을 접은 뒤 목록에서 뺀다</summary>
     internal static void Remove(FrameworkElement el, Action? done = null) => Close(el, () =>
     {

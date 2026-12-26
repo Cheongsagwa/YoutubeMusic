@@ -1386,9 +1386,38 @@ public partial class App : Application
             await Task.Delay(PlayerView.OpenMs + 900);
             var near = rows.Count(r => r.Filled);
             if (near <= filled.Count || near > 90) throw new Exception($"long queue near {near}");
+            // 라디오에서 반복을 켜면 맨 위 칩 줄만 접히고(곡 줄은 그대로), 끄면 높이가 늘며 나온다
+            object? View(string name) => typeof(PlayerView).GetField(name, flags)!.GetValue(view);
+            void Build(RepeatMode mode)
+            {
+                type.GetProperty("Repeat")!.SetValue(p, mode);
+                typeof(PlayerView).GetMethod("BuildRows", flags)!.Invoke(view, null);
+                Layout();
+            }
+            type.GetProperty("AutoChips")!.SetValue(p, new List<QueueChip> { new("전체", null, null, null, true), new("인기", null, null, null, false) });
+            var queue = (Panel)View("_queue")!;
+            Build(RepeatMode.Off);
+            var chips = (FrameworkElement)View("_topChips")!;
+            for (var i = 0; i < 20 && !chips.IsLoaded; i++) await Task.Delay(20);
+            double full = chips.ActualHeight;
+            var body = queue.Children[1];
+            Build(RepeatMode.All);
+            if (full < 30 || queue.Children.Count != 2 || queue.Children[1] != body || Fold.IsOpen(chips)) throw new Exception($"chips fold {full} {queue.Children.Count}");
+            for (var i = 0; i < 40 && queue.Children.Count != 1; i++) await Task.Delay(25);
+            if (queue.Children.Count != 1 || queue.Children[0] != body || rows.Count != 200) throw new Exception("chips not removed");
+            Build(RepeatMode.Off);
+            chips = (FrameworkElement)View("_topChips")!;
+            if (chips.ActualHeight > full * 0.6) throw new Exception($"chips jumped in {chips.ActualHeight}");
+            for (var i = 0; i < 40 && !double.IsNaN(chips.Height); i++) await Task.Delay(25);
+            Layout();
+            if (!double.IsNaN(chips.Height) || chips.Clip != null || Math.Abs(chips.ActualHeight - full) > 1) throw new Exception($"chips grow {chips.ActualHeight} / {full}");
+            // 전체 화면 버튼의 동그라미는 버튼 안에 있어 노래일 땐 같이 숨는다
+            var fs = (IconButton)View("_fsButton")!;
+            if (fs.Visibility != Visibility.Collapsed || fs.Children[0] is not Border || ((Panel)fs.Parent).Children.Count != 1) throw new Exception("full screen button on a song");
             view.Close();
             await Task.Delay(400);
             host.Children.Clear();
+            GC.KeepAlive(window);
         }
         finally { type.GetProperty("Instance")!.SetValue(null, old); }
     }
