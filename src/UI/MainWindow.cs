@@ -91,27 +91,7 @@ public sealed class MainWindow : Window
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         AppWindow.TitleBar.ButtonForegroundColor = Colors.White;
         AppWindow.TitleBar.ButtonHoverBackgroundColor = Color.FromArgb(30, 255, 255, 255);
-        AppWindow.Closing += (_, _) =>
-        {
-            SingleInstance.Stop();
-            Tween.Stop(_resizeKey);
-            var size = IsMini ? _normalSize : AppWindow.Size;
-            // 최소화한 채로 닫으면 창 크기가 손톱만 하게 저장돼서 다음에 그렇게 열렸다 → 그럴 땐 저장하지 않는다
-            var minimized = AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
-            if (!minimized && size.Width >= MinWidth && size.Height >= MinHeight)
-            {
-                Settings.Current.WindowWidth = size.Width;
-                Settings.Current.WindowHeight = size.Height;
-            }
-            Settings.Current.Save();
-            App.SaveSession();
-            // 이어 듣기: 지금 목록 · 위치를 남긴다
-            if (Settings.Current.ResumeSession && _startupHandled) Player.Snapshot().Save();
-            _startupHandled = true;
-            Notifier.Unregister();
-            TaskbarButtons.RemoveTray();
-            TrayMenu.Close();
-        };
+        AppWindow.Closing += (_, _) => Finish();
         var monitor = DispatcherQueue.CreateTimer();
         monitor.Interval = TimeSpan.FromSeconds(3);
         void UpdateRendering()
@@ -361,6 +341,40 @@ public sealed class MainWindow : Window
         HorizontalAlignment = HorizontalAlignment.Center,
         Source = new BitmapImage(new Uri(IOPath.Combine(AppContext.BaseDirectory, "Assets", "home-bg.png"))),
     };
+
+    /// <summary>앱을 끝낸다 (트레이 종료 · 업데이트). 코드로 닫으면 AppWindow.Closing 이 오지 않아서 저장을 먼저 한다</summary>
+    internal void Quit()
+    {
+        Finish();
+        Close();
+    }
+
+    private bool _finished;
+
+    /// <summary>끄기 직전 — 설정 · 로그인 · 듣던 자리를 남긴다</summary>
+    private void Finish()
+    {
+        if (_finished) return;
+        _finished = true;
+        SingleInstance.Stop();
+        Tween.Stop(_resizeKey);
+        var size = IsMini ? _normalSize : AppWindow.Size;
+        // 최소화한 채로 닫으면 창 크기가 손톱만 하게 저장돼서 다음에 그렇게 열렸다 → 그럴 땐 저장하지 않는다
+        var minimized = AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
+        if (!minimized && size.Width >= MinWidth && size.Height >= MinHeight)
+        {
+            Settings.Current.WindowWidth = size.Width;
+            Settings.Current.WindowHeight = size.Height;
+        }
+        Settings.Current.Save();
+        App.SaveSession();
+        // 이어 듣기: 지금 목록 · 위치를 남긴다
+        if (Settings.Current.ResumeSession && _startupHandled) Player.Snapshot().Save();
+        _startupHandled = true;
+        Notifier.Unregister();
+        TaskbarButtons.RemoveTray();
+        TrayMenu.Close();
+    }
 
     /// <summary>검색 알약 — 480×40, 반투명 흰 배경, 왼쪽 돋보기 (pear 테마와 같은 위치 x=172)</summary>
     private FrameworkElement BuildSearch()

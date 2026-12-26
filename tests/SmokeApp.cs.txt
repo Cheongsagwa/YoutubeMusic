@@ -351,6 +351,24 @@ public partial class App : Application
             p.CycleRepeat();
             if (!p.Autoplay || p.QueueEnd != 6 || list.Count != 6) throw new Exception("repeat restore");
         }
+        // 반복 중에 자동재생을 켜면 반복이 꺼진다 · 끄는 건 반복에 영향 없음
+        Set("ShowAutoplayToggle", true);
+        p.CycleRepeat();
+        p.Autoplay = false;
+        if (p.Repeat != RepeatMode.All || !Settings.Current.Autoplay) throw new Exception("autoplay off while repeating");
+        Settings.Current.Autoplay = false;
+        p.Autoplay = true;
+        if (p.Repeat != RepeatMode.Off || Settings.Current.Repeat != RepeatMode.Off || !p.Autoplay || p.QueueEnd != 6) throw new Exception("autoplay turns repeat off");
+        // 곡이 막 바뀌었으면(소스는 아직 앞 곡) 앞 곡의 위치를 남기지 않는다 · 이어 듣기 대기 중이면 그 자리
+        var saved = type.GetProperty("SavedPosition", flags)!;
+        void Field(string name, object? value) => type.GetField(name, flags)!.SetValue(p, value);
+        Field("_loadCts", new CancellationTokenSource());
+        silent.PlaybackSession.Position = TimeSpan.FromSeconds(50);
+        if ((double)saved.GetValue(p)! != 0) throw new Exception("stale saved position");
+        Field("_resumeAt", 42d);
+        if ((double)saved.GetValue(p)! != 42) throw new Exception("pending saved position");
+        Field("_resumeAt", 0d);
+        Field("_loadCts", null);
         Set("ShowAutoplayToggle", true);
         Set("Index", 3);
         p.CycleRepeat();

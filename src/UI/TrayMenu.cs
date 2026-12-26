@@ -217,7 +217,7 @@ public static class TrayMenu
         top.Children.Add(open);
         var quit = new IconButton(36) { Content = Theme.Icon(Icons.Power, 19, Theme.Secondary, stroke: true, strokeWidth: 1.7), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, -8, 0) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(quit, "종료");
-        quit.Click += () => { Hide(); App.MainWin?.Close(); };
+        quit.Click += () => { Hide(); App.MainWin?.Quit(); };
         Grid.SetColumn(quit, 1);
         top.Children.Add(quit);
         stack.Children.Add(top);

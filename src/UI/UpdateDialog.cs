@@ -85,7 +85,7 @@ public static class UpdateDialog
             installing();
             await Task.Delay(500);
             if (_stage != stage) return;
-            if (Updater.Apply(setup)) { App.MainWin?.Close(); return; }
+            if (Updater.Apply(setup)) { App.MainWin?.Quit(); return; }
             stage.Swap(Failed("업데이트 실패", "설치 프로그램을 열지 못함", "잠시 후 다시 시도 필요", () => Install(stage, r)));
         }
         catch (Exception e)

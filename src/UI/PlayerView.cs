@@ -567,24 +567,12 @@ public sealed class PlayerView : Grid
     }
 
     /// <summary>
-    /// 아트 · 영상 위에 마우스를 올리면 위쪽이 어둡게 번지고(YouTube 플레이어처럼) 오른쪽 위에 전체 화면 버튼.
+    /// 아트 · 영상 위에 마우스를 올리면 오른쪽 위에 전체 화면 버튼 — 밝은 그림에서도 보이게 버튼 뒤에만 반투명 동그라미.
     /// exit = 전체 화면 안에서 쓰는 것 (나가기 버튼, 모서리 없음)
     /// </summary>
     private Grid HoverChrome(FrameworkElement host, bool exit, out IconButton button)
     {
         var chrome = new Grid();
-        var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        shade.GradientStops.Add(new GradientStop { Color = Color.FromArgb(150, 0, 0, 0), Offset = 0 });
-        shade.GradientStops.Add(new GradientStop { Color = Color.FromArgb(60, 0, 0, 0), Offset = 0.5 });
-        shade.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1 });
-        chrome.Children.Add(new Border
-        {
-            Height = exit ? 160 : 128,
-            VerticalAlignment = VerticalAlignment.Top,
-            CornerRadius = exit ? new CornerRadius(0) : new CornerRadius(Theme.RadiusCard, Theme.RadiusCard, 0, 0),
-            Background = shade,
-            IsHitTestVisible = false,
-        });
         var btn = button = new IconButton(44)
         {
             Content = Theme.Icon(exit ? Icons.FullscreenExit : Icons.Fullscreen, 24, Colors.White, true),
@@ -595,6 +583,13 @@ public sealed class PlayerView : Grid
         };
         Tip.Set(btn, exit ? "전체 화면 종료 (Esc)" : "전체 화면");
         btn.Click += ToggleFullScreen;
+        chrome.Children.Add(new Border
+        {
+            Width = 44, Height = 44, CornerRadius = new CornerRadius(22),
+            HorizontalAlignment = btn.HorizontalAlignment, VerticalAlignment = btn.VerticalAlignment, Margin = btn.Margin,
+            Background = Theme.B(Color.FromArgb(120, 0, 0, 0)),
+            IsHitTestVisible = false,
+        });
         chrome.Children.Add(btn);
         Anim.V(chrome).Opacity = 0;
         host.PointerEntered += (_, _) => { Anim.Opacity(chrome, 1, 180); btn.IsHitTestVisible = true; };
@@ -733,7 +728,6 @@ public sealed class PlayerView : Grid
         _queueDirty = false;
         _source.Text = _p.QueueTitle ?? (_p.Current != null ? $"{_p.Current.Title} 믹스" : "");
         bool repeating = _p.Repeat != RepeatMode.Off;
-        _autoRow.IsHitTestVisible = !repeating;
         _autoRow.Opacity = repeating ? 0.55 : 1;
         _autoplay.Set(_p.Autoplay, false);
         if (!stale && FoldAutoplay(repeating)) return;

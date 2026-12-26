@@ -141,7 +141,14 @@ public sealed class PlayerService
         get => Repeat == RepeatMode.Off && Settings.Current.Autoplay;
         set
         {
-            if (Repeat != RepeatMode.Off) return;
+            if (Repeat != RepeatMode.Off)
+            {
+                // 반복 중에 켜면 반복을 끄고 자동재생으로 (둘은 같이 못 쓴다)
+                if (!value) return;
+                Settings.Current.Autoplay = true;
+                SetRepeat(RepeatMode.Off);
+                return;
+            }
             Settings.Current.Autoplay = value;
             PrepareUpcoming();
             QueueChanged?.Invoke();
@@ -398,7 +405,8 @@ public sealed class PlayerService
             // 노래 ↔ 동영상 전환이면 듣던 자리에서 이어서
             if (_resumeAt > 1)
             {
-                _mp.PlaybackSession.Position = TimeSpan.FromSeconds(_resumeAt);
+                // 곡 길이를 넘는 자리로 가면 열자마자 끝나 버린다 → 처음부터
+                if (Duration <= 0 || _resumeAt < Duration - 1) _mp.PlaybackSession.Position = TimeSpan.FromSeconds(_resumeAt);
                 _resumeAt = 0;
             }
             StateChanged?.Invoke();
@@ -915,9 +923,12 @@ public sealed class PlayerService
         await Load();
     }
 
-    public void CycleRepeat()
+    public void CycleRepeat() =>
+        SetRepeat(Repeat switch { RepeatMode.Off => RepeatMode.All, RepeatMode.All => RepeatMode.One, _ => RepeatMode.Off });
+
+    private void SetRepeat(RepeatMode mode)
     {
-        Repeat = Repeat switch { RepeatMode.Off => RepeatMode.All, RepeatMode.All => RepeatMode.One, _ => RepeatMode.Off };
+        Repeat = mode;
         Settings.Current.Repeat = Repeat;
         Settings.Current.SaveSoon();
         RepeatChanged?.Invoke();
@@ -1185,11 +1196,14 @@ public sealed class PlayerService
         return Snapshot(start);
     }
 
+    /// <summary>곡이 막 바뀌어 아직 안 열렸으면 재생기의 위치는 앞 곡 것이다 — 새 곡에 붙여 저장하지 않는다</summary>
+    private double SavedPosition => _resumeAt > 0 ? _resumeAt : _sourceLoad == _loadCts ? Position : 0;
+
     private SessionState Snapshot(int start) => new()
     {
         Queue = Queue.Skip(start).Take(500).ToList(),
         Index = Index - start,
-        Position = Position,
+        Position = SavedPosition,
         AutoStart = Math.Max(0, AutoStart - start),
         Radio = Radio,
         ShowAutoplayToggle = ShowAutoplayToggle,
