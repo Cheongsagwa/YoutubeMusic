@@ -455,8 +455,35 @@ public sealed class MainWindow : Window
         return pill;
     }
 
+    private int _tab;
+
+    /// <summary>
+    /// 재생목록을 고치던 화면을 떠나려 하면 먼저 묻는다 — true 면 지금은 멈추고, 떠나기로 하면 go 를 이어서 한다.
+    /// 바뀐 게 없으면 묻지 않는다
+    /// </summary>
+    private bool Held(Action go)
+    {
+        if (_details.Count == 0 || !_details[^1].EditDirty) return false;
+        Ask(_details[^1], go);
+        return true;
+    }
+
+    private async void Ask(DetailView view, Action go)
+    {
+        try { if (await view.AskLeave()) Move(go); }
+        catch (Exception e) { Log.Error("수정 화면 떠나기 실패", e); }
+    }
+
     private void ShowTab(int i)
     {
+        if (Held(() => _rail.Select(i)))
+        {
+            // 떠나기 전까지는 왼쪽 탭 표시도 그대로
+            var was = _tab;
+            DispatcherQueue.TryEnqueue(() => { _rail.Select(was, notify: false); SyncGuide(was); });
+            return;
+        }
+        _tab = i;
         var views = new ShelvesView[] { Home, Explore, Library };
         // 이미 보고 있는 탭을 다시 누르면 맨 위로
         if (_details.Count == 0 && !PlayerOpen && Search.Visibility != Visibility.Visible && views[i].Visibility == Visibility.Visible)
@@ -700,6 +727,7 @@ public sealed class MainWindow : Window
 
     public void ShowSearch(string q)
     {
+        if (Held(() => ShowSearch(q))) return;
         _submitted = q;
         _drop?.Hide();
         var recent = Settings.Current.RecentSearches;
@@ -726,7 +754,8 @@ public sealed class MainWindow : Window
         else
         {
             var (art, name) = (ArtFlight.Offered, ArtFlight.OfferedName); // 부른 쪽이 돌아가면 사라진다
-            Move(() => OpenNow(browseId, @params, fromForward: false, art: art, name: name));
+            void Open() { if (!Held(Open)) OpenNow(browseId, @params, fromForward: false, art: art, name: name); }
+            Move(Open);
         }
     }
 
@@ -855,7 +884,7 @@ public sealed class MainWindow : Window
 
     private void ForwardNow()
     {
-        if (_forward.Count == 0 || OneDialog.IsOpen || OneMenu.IsOpen || _playerPage is { IsFullScreen: true }) return;
+        if (_forward.Count == 0 || OneDialog.IsOpen || OneMenu.IsOpen || _playerPage is { IsFullScreen: true } || Held(ForwardNow)) return;
         var (id, p, y) = _forward[^1];
         _forward.RemoveAt(_forward.Count - 1);
         OpenNow(id, p, fromForward: true, offset: y);
@@ -893,7 +922,7 @@ public sealed class MainWindow : Window
 
     private void BackNow()
     {
-        if (_details.Count == 0) return;
+        if (_details.Count == 0 || Held(BackNow)) return;
         _flight.Cancel();
         EndLeave();
         Cover? card = null;

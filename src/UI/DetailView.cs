@@ -386,19 +386,13 @@ public sealed partial class DetailView : ScrollPage
             t.HorizontalAlignment = HorizontalAlignment.Center;
             t.Margin = new Thickness(0, -4, 0, 0);
             left.Children.Add(t);
+            if (line == page.SecondSubtitle) _countLine = t;
         }
 
-        // 버튼: (보관함 저장) · 셔플 · ▶(64 흰 동그라미) · ⋮ — 자주 누르는 것만 밖에, 다운로드 · 모두 좋아요 · 공유는 ⋮ 안으로
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
-        // 보관함에 저장 (+ ↔ ✓) — YT 머리 버튼 그대로
-        if (page.LibraryToggle is { } lib) buttons.Children.Add(LibraryButton(page, lib));
-        if (page.Tracks.Count > 1) buttons.Children.Add(Circle(40, false, Icons.Shuffle, true, "셔플", () => PlayAll(true)));
-        if (page.Tracks.Count > 0) buttons.Children.Add(Circle(64, true, Icons.Play, false, "재생", () => PlayAll(false)));
-        FrameworkElement? moreBtn = null;
-        moreBtn = Circle(40, false, Icons.More, false, "더보기", () =>
-            TrackMenu.ShowCard(moreBtn!, AsCard(page), moreBtn!.TransformToVisual(null).TransformPoint(new Point(-112, 46)), PageRows(page, moreBtn!)));
-        buttons.Children.Add(moreBtn);
-        left.Children.Add(buttons);
+        // 수정하는 동안 [취소] [완료] 로 바뀌어도 아래 소개가 움직이지 않게 높이를 잡아 둔다
+        _buttons = new Grid { Height = 64, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
+        _buttons.Children.Add(HeadButtons(page));
+        left.Children.Add(_buttons);
         if (page.Description != null)
         {
             var d = Theme.Text(page.Description, 14, FontWeights.Normal, Theme.Secondary, 4);
@@ -436,9 +430,37 @@ public sealed partial class DetailView : ScrollPage
             };
             g.Children.Add(card);
             // 앨범은 곡이 적고 순서에 뜻이 있어 두지 않는다
-            if (!album && page.Tracks.Count > 1) g.Children.Add(FindBar());
+            if (!album && page.Tracks.Count > 1) g.Children.Add(_findBar = FindBar());
         }
         return g;
+    }
+
+    /// <summary>
+    /// 머리 버튼: (보관함 저장) · 셔플 · ▶(64 흰 동그라미) · (수정) · ⋮ — 자주 누르는 것만 밖에, 다운로드 · 모두 좋아요 · 공유는 ⋮ 안으로.
+    /// 수정은 고칠 수 있는 재생목록에만 — 큰 버튼 좌우로 두 개씩 놓인다
+    /// </summary>
+    private FrameworkElement HeadButtons(PageData page)
+    {
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        // 보관함에 저장 (+ ↔ ✓) — YT 머리 버튼 그대로. 수정 뒤에 다시 그려도 누른 상태가 남게 한 번만 만든다
+        if (page.LibraryToggle is { } lib)
+        {
+            _library ??= LibraryButton(page, lib);
+            buttons.Children.Add(_library);
+        }
+        if (page.Tracks.Count > 1) buttons.Children.Add(Circle(40, false, Icons.Shuffle, true, "셔플", () => PlayAll(true)));
+        if (page.Tracks.Count > 0) buttons.Children.Add(Circle(64, true, Icons.Play, false, "재생", () => PlayAll(false)));
+        if (CanEdit(page))
+        {
+            FrameworkElement? pencil = null;
+            pencil = Circle(40, false, Icons.Pencil, true, "수정", () => BeginEdit(pencil!));
+            buttons.Children.Add(pencil);
+        }
+        FrameworkElement? moreBtn = null;
+        moreBtn = Circle(40, false, Icons.More, false, "더보기", () =>
+            TrackMenu.ShowCard(moreBtn!, AsCard(page), moreBtn!.TransformToVisual(null).TransformPoint(new Point(-112, 46)), PageRows(page, moreBtn!)));
+        buttons.Children.Add(moreBtn);
+        return buttons;
     }
 
     /// <summary>뒤로 가기와 왼쪽 칸을 스크롤 밖에 고정한다 — 창이 낮아 넘칠 때만 자기 혼자 스크롤, 아니면 휠은 곡 목록으로</summary>
@@ -814,6 +836,11 @@ public sealed partial class DetailView : ScrollPage
         _rows.Remove(row);
         page.Tracks.RemoveAll(t => t.VideoId == removedVideoId);
         _known.Remove(removedVideoId);
+        if (_edit != null)
+        {
+            _edit.Rows.Remove(row);
+            _edit.Order.Remove(row.Track.SetIds![0]);
+        }
         Fold.Remove(row);
         if (_order != 0 || _find.Length > 0) Arrange(false);
         else if (_rows.Count > 0) _rows[^1].Divider = false;
@@ -821,7 +848,9 @@ public sealed partial class DetailView : ScrollPage
 
     private void OnPlaylistDeleted(string playlistId)
     {
-        if (Shows(playlistId)) BackRequested?.Invoke();
+        if (!Shows(playlistId)) return;
+        _edit = null; // 없어진 목록의 수정은 저장할지 묻지 않는다
+        BackRequested?.Invoke();
     }
 
     /// <summary>나머지 묶음이 오면 곡 목록 카드 끝에 줄을 붙인다 (앨범은 번호 이어서)</summary>
@@ -842,7 +871,12 @@ public sealed partial class DetailView : ScrollPage
         var album = page.Kind == PageKind.Album;
         foreach (var t in add)
         {
-            if (!_known.Add(t.VideoId)) continue;
+            if (!_known.Add(t.VideoId))
+            {
+                // 앞 묶음에 이미 있는 곡 — 줄은 하나지만 뺄 때 같이 빠지게 번호를 기억한다
+                if (t.SetIds is { } again) (_again.TryGetValue(t.VideoId, out var ids) ? ids : _again[t.VideoId] = new()).AddRange(again);
+                continue;
+            }
             if (_rows.Count > 0) _rows[^1].Divider = true;
             page.Tracks.Add(t);
             var idx = page.Tracks.Count - 1;

@@ -10,6 +10,8 @@ public sealed class TrackPager
     private Task<List<Track>>? _running;
     public string? Token { get; private set; }
     public bool HasMore => Token != null;
+    /// <summary>받다가 실패해서 뒤가 잘렸는지 (목록 전체가 있어야 하는 수정에서 본다)</summary>
+    public bool Failed { get; private set; }
     /// <summary>새 묶음을 받으면 (화면 줄 · 재생 목록에 붙인다)</summary>
     public event Action<List<Track>>? Loaded;
 
@@ -40,6 +42,7 @@ public sealed class TrackPager
         {
             Log.Warn($"곡 목록 이어 받기 실패: {e.Message}");
             Token = null;
+            Failed = true;
             return new();
         }
     }

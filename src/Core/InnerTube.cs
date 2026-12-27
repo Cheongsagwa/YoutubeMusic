@@ -943,7 +943,7 @@ public sealed class InnerTube
         // 곡 목록: 앨범 · 아티스트는 musicShelfRenderer, 플레이리스트는 musicPlaylistShelfRenderer
         var list = json.FindFirst("musicPlaylistShelfRenderer") ?? json.FindFirst("musicShelfRenderer");
         var tracks = (list.P("contents") as JsonArray ?? new JsonArray()).Select(i => i.P("musicResponsiveListItemRenderer"))
-            .OfType<JsonNode>().Select(ParseResponsive).OfType<Track>().DistinctBy(t => t.VideoId).ToList();
+            .OfType<JsonNode>().Select(ParseResponsive).OfType<Track>().GroupBy(t => t.VideoId).Select(Merge).ToList();
         var albumArtist = strap.Text();
         var albumArtistId = ArtistOf(strap);
         if (kind == PageKind.Album)
@@ -1011,7 +1011,7 @@ public sealed class InnerTube
             json = await Post($"browse?ctoken={Uri.EscapeDataString(token)}&continuation={Uri.EscapeDataString(token)}&type=next", new JsonObject(), ct);
             items = json.FindAll("musicResponsiveListItemRenderer").ToList();
         }
-        var tracks = items.Select(ParseResponsive).OfType<Track>().DistinctBy(t => t.VideoId)
+        var tracks = items.Select(ParseResponsive).OfType<Track>().GroupBy(t => t.VideoId).Select(Merge)
             .Select(t => t.Thumb == null && thumb != null ? t with { Thumb = thumb } : t).ToList();
         var next = json.FindFirst("continuationItemRenderer").FindFirst("continuationCommand").P("token").Str()
                    ?? json.FindFirst("musicPlaylistShelfContinuation").P("continuations", 0, "nextContinuationData", "continuation").Str()
@@ -1124,6 +1124,9 @@ public sealed class InnerTube
             ["actions"] = new JsonArray(new JsonObject { ["action"] = "ACTION_SET_PLAYLIST_NAME", ["playlistName"] = name }),
         }, ct);
 
+    /// <summary>내 재생목록의 순서 바꾸기 · 곡 빼기를 한 번에</summary>
+    internal Task<bool> EditPlaylist(string playlistId, IEnumerable<PlaylistStep> steps) => EditPlaylist(PlaylistEdit.Body(playlistId, steps));
+
     public async Task<bool> EditPlaylist(JsonNode endpoint, CancellationToken ct = default)
     {
         var body = (endpoint.DeepClone() as JsonObject) ?? new JsonObject();
@@ -1139,7 +1142,14 @@ public sealed class InnerTube
         return subtitle;
     }
 
-    private static Track? ParseResponsive(JsonNode item)
+    /// <summary>같은 곡이 여러 번 들어 있으면 한 줄로 — 뺄 때 다 뺄 수 있게 번호는 모두 남긴다</summary>
+    internal static Track Merge(IEnumerable<Track> same)
+    {
+        var all = same.ToList();
+        return all.Count == 1 ? all[0] : all[0] with { SetIds = all.SelectMany(t => t.SetIds ?? []).Distinct().ToArray() };
+    }
+
+    internal static Track? ParseResponsive(JsonNode item)
     {
         var videoId = item.P("playlistItemData", "videoId").Str()
                       ?? item.P("overlay").FindFirst("videoId").Str()
@@ -1173,12 +1183,14 @@ public sealed class InnerTube
         var thumb = item.P("thumbnail").BestThumb();
         var rest = cols?.Skip(1).ToList() ?? new List<JsonNode?>();
         var idx = item.P("customIndexColumn", "musicCustomIndexColumnRenderer");
+        var setId = item.P("playlistItemData", "playlistSetVideoId").Str() ?? item.P("menu").FindFirst("setVideoId").Str();
         return new Track(videoId, title, artist, album, thumb, duration,
             rest.Select(ArtistOf).FirstOrDefault(x => x != null), rest.Select(AlbumOf).FirstOrDefault(x => x != null))
         {
             Rank = idx.P("text").Text() is { Length: > 0 } rank ? rank : null,
             Trend = idx.P("icon", "iconType").Str(),
             Menu = ParseMenu(item.P("menu", "menuRenderer")),
+            SetIds = setId != null ? [setId] : null,
             VideoType = item.FindFirst("musicVideoType").Str(),
         };
     }

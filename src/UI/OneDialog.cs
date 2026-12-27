@@ -140,10 +140,10 @@ public static class OneDialog
         _layer.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>대화상자 버튼 (흰 = 주 동작, 회색 = 나머지). 작은 건 height 34 — 대화상자 안 줄에 넣을 때</summary>
+    /// <summary>대화상자 버튼 (흰 = 주 동작, 회색 = 나머지). 작은 건 height 34 — 대화상자 안 줄에 넣을 때, 40 은 화면의 동그라미 버튼 자리</summary>
     internal static FrameworkElement Button(string text, bool primary, Action click, double height = 44)
     {
-        var label = Theme.Text(text, height < 44 ? 13 : 15, FontWeights.Bold, primary ? Colors.Black : Theme.OnSurface);
+        var label = Theme.Text(text, height < 40 ? 13 : 15, FontWeights.Bold, primary ? Colors.Black : Theme.OnSurface);
         label.VerticalAlignment = VerticalAlignment.Center;
         label.HorizontalAlignment = HorizontalAlignment.Center;
         var idle = primary ? Colors.White : Theme.Chip;
@@ -152,7 +152,7 @@ public static class OneDialog
         {
             Height = height,
             MinWidth = height < 44 ? 0 : 96,
-            Padding = new Thickness(height < 44 ? 16 : 20, 0, height < 44 ? 16 : 20, 0),
+            Padding = new Thickness(height < 40 ? 16 : height < 44 ? 25 : 20, 0, height < 40 ? 16 : height < 44 ? 25 : 20, 0),
             CornerRadius = new CornerRadius(height / 2),
             Background = Theme.B(idle),
             Child = label,

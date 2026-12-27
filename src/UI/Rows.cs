@@ -18,6 +18,9 @@ public sealed class TrackRow : Grid
     private FrameworkElement? _playOverlay;
     private Cover? _cover;
     private Equalizer? _eq;
+    private FrameworkElement _text = null!, _dur = null!, _more = null!;
+    private FrameworkElement? _grip, _shade;
+    private IconButton? _minus;
     public Track Track { get; }
     public event Action<TrackRow>? Click;
 
@@ -72,7 +75,7 @@ public sealed class TrackRow : Grid
         {
             _cover = new Cover(t.Thumb, 44, 44, 78, Theme.RadiusThumb, Color.FromArgb(20, 255, 255, 255));
             _artBox.Children.Add(_cover);
-            Loaded += (_, _) => _artBox.CanDrag = QueueIndex == null;
+            Loaded += (_, _) => _artBox.CanDrag = QueueIndex == null && !Editing;
             ArtDrop.Attach(_artBox, () => QueueIndex == null ? Track : null);
             // 마우스를 올리면 아트를 어둡게(pear 80: 검은 38% 덮개 느낌) + 재생 아이콘.
             // 둥근 검은 덮개를 따로 얹으면 아트와 덮개 가장자리가 겹쳐 모서리가 깨져 보여서, 아트 자체를 어둡게 한다 (Cover.Dim)
@@ -86,7 +89,7 @@ public sealed class TrackRow : Grid
         // 빈 부제("")면 곡명 한 줄만 (앨범 화면에서 가수가 앨범 가수와 같을 때)
         if ((subtitle ?? t.Artist).Length > 0) text.Children.Add(Theme.Text(subtitle ?? t.Artist, 14, FontWeights.Normal, Theme.Secondary));
         Grid.SetColumn(text, 1);
-        g.Children.Add(text);
+        g.Children.Add(_text = text);
         var dur = Theme.Text(t.DurationText, 14, FontWeights.Normal, Theme.Secondary);
         dur.VerticalAlignment = VerticalAlignment.Center;
         dur.HorizontalAlignment = HorizontalAlignment.Right;
@@ -97,8 +100,8 @@ public sealed class TrackRow : Grid
         Anim.V(more).Opacity = 0;
         more.IsHitTestVisible = false;
         var right = new Grid { MinWidth = 36, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(dur);
-        right.Children.Add(more);
+        right.Children.Add(_dur = dur);
+        right.Children.Add(_more = more);
         Grid.SetColumn(right, 2);
         g.Children.Add(right);
         Children.Add(g);
@@ -106,6 +109,7 @@ public sealed class TrackRow : Grid
         PointerEntered += (_, _) =>
         {
             Anim.Opacity(_hover, 1, 160);
+            if (Editing) return;
             Anim.Opacity(dur, 0, 120);
             Anim.Opacity(more, 1, 160);
             more.IsHitTestVisible = true;
@@ -120,12 +124,78 @@ public sealed class TrackRow : Grid
             if (_playOverlay != null) Anim.Opacity(_playOverlay, 0, 200);
             _cover?.Dim(false);
         };
-        Tapped += (_, _) => Click?.Invoke(this);
+        Tapped += (_, _) => { if (!Editing) Click?.Invoke(this); };
         RightTapped += (_, e) =>
         {
             e.Handled = true;
-            TrackMenu.Show(this, Track, QueueIndex, e.GetPosition(null));
+            if (!Editing) TrackMenu.Show(this, Track, QueueIndex, e.GetPosition(null));
         };
+    }
+
+    /// <summary>재생목록 수정 중 — 앞에 잡는 두 줄, 길이 자리에 ⊖. 누르기 · 메뉴 · 아트 끌기는 쉰다</summary>
+    internal bool Editing { get; private set; }
+    internal event Action<TrackRow>? RemoveAsked;
+    internal const double GripWidth = 36;
+
+    /// <param name="slide">보이는 줄이면 아트 · 글자가 밀리며 자리를 낸다</param>
+    internal void SetEdit(bool on, bool slide)
+    {
+        if (Editing == on) return;
+        Fill();
+        Editing = on;
+        if (_grip == null)
+        {
+            var bars = Theme.Icon(Icons.Grip, 22, Theme.Secondary, stroke: true, strokeWidth: 2);
+            bars.VerticalAlignment = VerticalAlignment.Center;
+            bars.HorizontalAlignment = HorizontalAlignment.Left;
+            // 손가락으로는 여기를 잡아야 끌린다 (다른 데는 화면이 굴러간다)
+            var grip = new Grid { Width = GripWidth, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.Transparent), ManipulationMode = ManipulationModes.None };
+            grip.Children.Add(bars);
+            Grid.SetColumnSpan(grip, 2);
+            _body.Children.Add(_grip = grip);
+            _minus = new IconButton(36) { Content = Theme.Icon(Icons.MinusCircle, 22, Colors.White, stroke: true, strokeWidth: 2), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Tip.Set(_minus, "재생목록에서 삭제");
+            _minus.Click += () => RemoveAsked?.Invoke(this);
+            Grid.SetColumn(_minus, 2);
+            _body.Children.Add(_minus);
+        }
+        _grip.Visibility = _minus!.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        _dur.Visibility = _more.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        _artBox.Margin = new Thickness(on ? GripWidth : 0, 0, 0, 0);
+        _artBox.CanDrag = !on && _cover != null && QueueIndex == null;
+        if (!on && _eq == null) Anim.Opacity(_hover, 0, 240);
+        ProtectedCursor = InputSystemCursor.Create(on ? InputSystemCursorShape.SizeNorthSouth : InputSystemCursorShape.Hand);
+        if (!slide || !Anim.Enabled) return;
+        foreach (var el in new[] { _artBox, _text })
+        {
+            Anim.SetTranslation(el, new Vector3((float)(on ? -GripWidth : GripWidth), 0, 0));
+            Anim.TranslateTo(el, Vector3.Zero, 320);
+        }
+        if (on) { Anim.Fill(_grip, 60); Anim.Fill(_minus, 60); }
+        else Anim.Fill(_dur, 60);
+    }
+
+    /// <summary>수정 화면에서 잡은 줄 — 밑의 줄이 비치지 않게 속을 채우고 그림자를 둔다</summary>
+    internal void LiftCard(bool on)
+    {
+        Lift(on);
+        if (on) _hover.Background = Theme.B(Color.FromArgb(255, 0x58, 0x58, 0x5D));
+        if (on && _shade == null)
+        {
+            _shade = new Border { IsHitTestVisible = false };
+            var c = Anim.V(this).Compositor;
+            var shadow = c.CreateDropShadow();
+            shadow.BlurRadius = 24;
+            shadow.Offset = new Vector3(0, 6, 0);
+            shadow.Color = Color.FromArgb(110, 0, 0, 0);
+            var sprite = c.CreateSpriteVisual();
+            sprite.RelativeSizeAdjustment = Vector2.One;
+            sprite.Shadow = shadow;
+            ElementCompositionPreview.SetElementChildVisual(_shade, sprite);
+            Anim.V(_shade).Opacity = 0;
+            Children.Insert(0, _shade);
+        }
+        if (_shade != null) Anim.Opacity(_shade, on ? 1 : 0, on ? 120 : 240);
     }
 
     /// <summary>순서 바꾸려고 잡은 줄 — 살짝 떠오르며 커지고 배경이 밝아진다</summary>

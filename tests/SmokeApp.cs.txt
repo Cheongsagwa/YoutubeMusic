@@ -672,6 +672,7 @@ public partial class App : Application
             await CheckMarquee();
             await CheckQueueChips();
             await CheckLongQueue();
+            await CheckEdit();
             await CheckGhost();
             await CheckArtReturn();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
@@ -1354,6 +1355,94 @@ public partial class App : Application
         Same(Titles(page.Tracks), Shown());
         if (((Grid)typeof(DetailView).GetMethod("BuildTwoColumn", flags)!.Invoke(new DetailView("MPREtest"), [Page(PageKind.Album)])!).Children.Count != 1) throw new Exception("find bar on album");
         host.Children.Clear();
+    }
+    // 재생목록 수정: 보낼 일 계산 · 버튼 자리 · 끌기 · 빼기 · 취소 · 저장 실패 뒤 다시 저장
+    static async Task CheckEdit()
+    {
+        void Same(string got, string want) { if (got != want) throw new Exception($"edit: {got} != {want}"); }
+        var rnd = new Random(7);
+        for (var n = 0; n < 400; n++)
+        {
+            var from = Enumerable.Range(0, rnd.Next(0, 14)).Select(i => "s" + i).ToList();
+            var want = from.OrderBy(_ => rnd.Next()).ToList();
+            var steps = PlaylistEdit.Moves(from, want);
+            if (steps.Count >= Math.Max(1, from.Count)) throw new Exception("edit moves too many");
+            PlaylistEdit.Apply(from, steps);
+            Same(string.Join(",", from), string.Join(",", want));
+        }
+        if (PlaylistEdit.Moves(["a", "b", "c", "d"], ["d", "a", "b", "c"]) is not [{ SetId: "d", Before: "a" }]) throw new Exception("edit single move");
+        Same(PlaylistEdit.Body("PL1", [new("a", Removed: "v"), new("b", Before: "c"), new("d")]).ToJsonString(),
+            """{"playlistId":"PL1","actions":[{"action":"ACTION_REMOVE_VIDEO","setVideoId":"a","removedVideoId":"v"},{"action":"ACTION_MOVE_VIDEO_BEFORE","setVideoId":"b","movedSetVideoIdSuccessor":"c"},{"action":"ACTION_MOVE_VIDEO_BEFORE","setVideoId":"d"}]}""");
+        Same(DetailView.CountText("트랙 30개 • 1시간 39분", 2, 41 * 60), "트랙 28개 • 58분");
+        Same(DetailView.CountText("트랙 1,200개 • 50시간 이상", 1, 200), "트랙 1,199개 • 50시간 이상");
+
+        const string flex = "\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"T\"}]}}}]";
+        var direct = InnerTube.ParseResponsive(System.Text.Json.Nodes.JsonNode.Parse("{\"playlistItemData\":{\"videoId\":\"v\",\"playlistSetVideoId\":\"S1\"}," + flex + "}")!)!;
+        var menu = InnerTube.ParseResponsive(System.Text.Json.Nodes.JsonNode.Parse("{\"playlistItemData\":{\"videoId\":\"v\"},\"menu\":{\"menuRenderer\":{\"items\":[{\"menuServiceItemRenderer\":{\"text\":{\"runs\":[{\"text\":\"삭제\"}]},\"serviceEndpoint\":{\"playlistEditEndpoint\":{\"actions\":[{\"setVideoId\":\"S2\",\"action\":\"ACTION_REMOVE_VIDEO\"}]}}}}]}}," + flex + "}")!)!;
+        Same(string.Join(",", InnerTube.Merge([direct, menu]).SetIds!), "S1,S2");
+
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var view = new DetailView("VLPLtest");
+        object? Field(string name) => typeof(DetailView).GetField(name, flags)!.GetValue(view);
+        object? Call(string name, params object[] args) => typeof(DetailView).GetMethod(name, flags)!.Invoke(view, args);
+        var remove = new List<YtMenuItem> { new("재생목록에서 삭제", null, "{\"playlistEditEndpoint\":{\"actions\":[{\"action\":\"ACTION_REMOVE_VIDEO\"}]}}") };
+        List<Track> Songs(bool mine) => "abcdef".Select(c => new Track("v" + c, c.ToString(), "가수", null, null, 60) { SetIds = ["s" + c], Menu = mine ? remove : null }).ToList();
+        PageData Page(bool mine) => new(PageKind.Playlist, "P", null, null, null, "트랙 6개 • 6분", null, null, Songs(mine), null, null, new List<Shelf>(), null, null) { LibraryToggle = new YtMenuItem("보관함에 저장", null, null) { Toggle = true } };
+        var page = Page(true);
+        typeof(DetailView).GetField("_page", flags)!.SetValue(view, page);
+        var body = (StackPanel)typeof(ScrollPage).GetField("Body", flags)!.GetValue(view)!;
+        body.Children.Add((UIElement)Call("BuildTwoColumn", page)!);
+        var window = new Window { Content = view };
+        view.Measure(new Size(1200, 900)); view.Arrange(new Rect(0, 0, 1200, 900)); view.UpdateLayout();
+        var buttons = (Grid)Field("_buttons")!;
+        var sizes = ((StackPanel)buttons.Children[0]).Children.OfType<FrameworkElement>().Select(b => b.Width.ToString()).ToList();
+        Same(string.Join(",", sizes), "40,40,64,40,40");
+        var other = new DetailView("VLother");
+        var others = (StackPanel)typeof(DetailView).GetMethod("HeadButtons", flags)!.Invoke(other, [Page(false)])!;
+        if (others.Children.Count != 4) throw new Exception("edit button on someone else's playlist");
+
+        var rows = (List<TrackRow>)Field("_rows")!;
+        var list = (StackPanel)Field("_trackList")!;
+        string Now() => string.Concat(rows.Select(r => r.Track.Title));
+        string Shown() => string.Concat(list.Children.OfType<TrackRow>().Where(r => rows.Contains(r)).Select(r => r.Track.Title));
+        string Count() => ((TextBlock)Field("_countLine")!).Text;
+        async Task Enter() { Call("EnterEdit"); for (var n = 0; n < 50 && rows.Any(r => !r.Editing); n++) await Task.Delay(20); if (rows.Any(r => !r.Editing)) throw new Exception("edit rows"); }
+        void Drag(int from, double steps)
+        {
+            Call("BeginDrag", rows[from]); Call("Drag", rows[from], steps * 68); Call("EndDrag");
+            Same(Shown(), Now());
+        }
+        await Enter();
+        if (((StackPanel)buttons.Children[0]).Children.Count != 2 || view.EditDirty) throw new Exception("edit buttons");
+        Drag(0, 2); Same(Now(), "bcadef");
+        Drag(5, -99); Same(Now(), "fbcade");
+        var gone = rows[2]; Call("RemoveRow", gone); Same(Now(), "fbade"); Same(Count(), "트랙 5개 • 5분");
+        Drag(1, 1); Same(Now(), "fabde");
+        Same(string.Concat(page.Tracks.Select(t => t.Title)), "abcdef");
+        Call("LeaveEdit"); for (var n = 0; n < 50 && rows.Any(r => r.Editing); n++) await Task.Delay(20);
+        Same(Now(), "abcdef"); Same(Shown(), "abcdef"); Same(Count(), "트랙 6개 • 6분");
+        if (gone.Height != 68) throw new Exception("edit restored row height " + gone.Height);
+        if (view.Editing || rows.Any(r => r.Editing || r.Visibility != Visibility.Visible) || ((StackPanel)buttons.Children[0]).Children.Count != 5) throw new Exception("edit cancel");
+
+        var send = DetailView.SendEdit;
+        try
+        {
+            var server = "sa,sb,sc,sd,se,sf".Split(',').ToList();
+            var works = false; var calls = 0;
+            DetailView.SendEdit = async (id, steps) => { await Task.Yield(); Same(id, "PLtest"); calls++; if (works) PlaylistEdit.Apply(server, steps); return works; };
+            await Enter();
+            Call("RemoveRow", rows[1]); Drag(4, -4); Same(Now(), "facde");
+            if (await (Task<bool>)Call("SaveEdit")! || !view.EditDirty || Now() != "facde") throw new Exception("edit failure lost changes");
+            works = true;
+            if (!await (Task<bool>)Call("SaveEdit")! || view.Editing || calls != 2) throw new Exception("edit save");
+            Same(string.Join(",", server), "sf,sa,sc,sd,se");
+            Same(string.Concat(page.Tracks.Select(t => t.Title)), "facde"); Same(Shown(), "facde"); Same(Count(), "트랙 5개 • 5분");
+            await Enter();
+            if (!await (Task<bool>)Call("SaveEdit")! || calls != 2) throw new Exception("edit sent nothing-changed");
+        }
+        finally { DetailView.SendEdit = send; }
+        window.Content = null;
+        GC.KeepAlive(window);
     }
     // 회색 자리의 잔상: 내용이 놓이며 본문 칸이 오른쪽으로 옮겨 가도 제자리에서 사라진다
     static async Task CheckGhost()

@@ -14,6 +14,9 @@ public sealed record Track(
     /// <summary>YT Music 이 이 곡에 주는 ⋮ 메뉴 (항목 이름 · 순서 · 동작 그대로)</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public List<YtMenuItem>? Menu { get; init; }
+    /// <summary>재생목록 안에서 이 줄의 번호 (순서 바꾸기 · 빼기에 쓴다). 같은 곡이 여러 번 들었으면 뒤에 나머지 번호</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string[]? SetIds { get; init; }
     /// <summary>차트 순위 · 오르내림 (ARROW_DROP_UP · ARROW_DROP_DOWN · ARROW_CHART_NEUTRAL)</summary>
     public string? Rank { get; init; }
     public string? Trend { get; init; }

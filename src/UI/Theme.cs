@@ -255,6 +255,8 @@ public static class Icons
     /// <summary>좋아요 · 싫어요 — YouTube 현재(Cairo) 아이콘. 채움 도형이라 Theme.Icon 이 이 표시를 보고 따로 그린다</summary>
     public const string ThumbUp = "@thumb_up";
     public const string ThumbDown = "@thumb_down";
+    public const string Pencil = "M4.5 19.5l.9-4L15.9 5a2.1 2.1 0 0 1 3 3L8.5 18.6z M13.8 7.1l3 3";
+    public const string Grip = "M5 9h14 M5 15h14";
     public const string MinusCircle = "M12 3.6a8.4 8.4 0 1 1 0 16.8a8.4 8.4 0 1 1 0-16.8z M8 12h8";
     public const string Share = "M14 5l6 6-6 6 M20 11h-7.5c-4 0-7.5 3-8 8";
     public const string Check = "M6 12.5l4 4 8-9";

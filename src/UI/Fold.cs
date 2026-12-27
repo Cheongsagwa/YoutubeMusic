@@ -3,8 +3,8 @@ namespace OneMusic.UI;
 /// <summary>접으며 사라지기 — 흐려지는 동안 높이도 함께 줄어 아래 내용이 툭 튀지 않고 따라 올라온다</summary>
 internal static class Fold
 {
-    // 닫히는 중인 것과 원래 여백
-    private static readonly Dictionary<FrameworkElement, Thickness> Closing = new();
+    // 닫히는 중인 것과 원래 여백 · 높이 (줄처럼 높이가 정해진 것은 다시 펼 때 그 높이로)
+    private static readonly Dictionary<FrameworkElement, (Thickness Margin, double Height)> Closing = new();
 
     /// <summary>닫히는 중이면 이미 닫힌 것으로 친다 (그때 다시 누르면 펼친다)</summary>
     internal static bool IsOpen(FrameworkElement el) => el.Visibility == Visibility.Visible && !Closing.ContainsKey(el);
@@ -27,7 +27,8 @@ internal static class Fold
         }
         var from = el.ActualHeight;
         if (!Anim.Enabled || !el.IsLoaded || from < 1) { End(); return; }
-        var m = Closing[el] = el.Margin;
+        var m = el.Margin;
+        Closing[el] = (m, el.Height);
         el.IsHitTestVisible = false;
         var clip = new RectangleGeometry();
         el.Clip = clip;
@@ -78,10 +79,10 @@ internal static class Fold
 
     private static void Reset(FrameworkElement el)
     {
-        if (!Closing.Remove(el, out var margin)) return;
+        if (!Closing.Remove(el, out var was)) return;
         Tween.Stop(el);
-        el.Height = double.NaN;
-        el.Margin = margin;
+        el.Height = was.Height;
+        el.Margin = was.Margin;
         el.Clip = null;
         el.IsHitTestVisible = true;
         var v = Anim.V(el);
