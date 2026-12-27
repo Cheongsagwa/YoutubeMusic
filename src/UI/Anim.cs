@@ -7,6 +7,17 @@ public static class Anim
 {
     public static Visual V(UIElement el) => ElementCompositionPreview.GetElementVisual(el);
 
+    /// <summary>
+    /// 화면에 붙어 있는 동안만 on (이벤트 듣기 등), 빠지면 off.
+    /// ⚠️ 만드는 도중 부모가 바뀌면(가로 셸프) Unloaded 가 늦게 와서, 받았을 때는 이미 다시 붙어 있다 (IsLoaded = true).
+    /// 그 신호로 끊으면 Loaded 가 다시 오지 않아 영영 끊긴다 — 홈 카드의 재생 중 표시가 안 나오던 원인
+    /// </summary>
+    internal static void WhileLoaded(FrameworkElement el, Action on, Action off)
+    {
+        el.Loaded += (_, _) => { off(); on(); };
+        el.Unloaded += (_, _) => { if (!el.IsLoaded) off(); };
+    }
+
     /// <summary>마우스 옆 버튼(뒤로 · 앞으로)인지 — 창(MainWindow.GoBack)이 처리하니 바깥 눌러 닫기에서 먼저 닫지 않는다 (닫고 나면 뒤 화면까지 넘어갔다)</summary>
     internal static bool SideButton(PointerRoutedEventArgs e) => e.GetCurrentPoint(null).Properties is { IsXButton1Pressed: true } or { IsXButton2Pressed: true };
 

@@ -48,6 +48,19 @@ public sealed class PlayerService
     /// <summary>지금 곡이 이 재생목록 · 앨범에서 나오는지 (끝난 뒤 이어지는 자동재생 곡은 아니다)</summary>
     internal bool PlayingFrom(params string?[] ids) =>
         Current != null && Sources is { } from && (Radio || Index < AutoStart) && Keys(ids)?.Any(from.Contains) == true;
+
+    /// <summary>
+    /// 이 카드 · 줄의 곡이 지금 나오는지. 뮤직비디오 카드를 눌러도 음원으로 틀어서(InnerTube.ParseQueue) ID 가 다를 수 있다
+    /// → 짝 ID 도 같은 곡으로 본다. 짝도 아닌 다른 ID 로 바뀌어 왔으면, 이 카드의 믹스(RDAMVM…)로 시작한 첫 곡인지 본다
+    /// </summary>
+    internal bool PlayingSong(string? videoId, string? mixId = null)
+    {
+        if (Current is not { } now) return false;
+        bool Same(string? id) => !string.IsNullOrEmpty(id) && (id == now.VideoId || id == now.CounterpartId || id == Pair(now.VideoId));
+        if (Same(videoId)) return true;
+        if (mixId?.StartsWith("RDAMVM") != true) return false;
+        return Same(mixId["RDAMVM".Length..]) || Radio && Index == 0 && Sources?.Contains(mixId) == true;
+    }
     /// <summary>
     /// 자동재생 구간이 시작하는 자리. Queue[..AutoStart] 는 사용자가 고른 곡(곡 하나 · 앨범 · 플레이리스트),
     /// Queue[AutoStart..] 는 '자동재생 사용 중' 아래에 보이는 비슷한 곡들 (칩으로 고른 알고리즘에 따라 바뀜)

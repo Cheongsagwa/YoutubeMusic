@@ -146,6 +146,25 @@ public partial class App : Application
         return result;
     }
 
+    private static void CheckLyricSources()
+    {
+        foreach (var (ours,theirs,want) in new[] {
+            ("밤편지","밤편지",3), ("Through the Night (밤편지)","밤편지",2), ("밤편지","밤편지 (Live)",0), ("Love Lee (Remix)","Love Lee",0),
+            ("Attention","Attention (Remastered)",2), ("Stay","Stay With Me",0), ("눈","눈물",0), ("Song (feat. A)","Song",3) })
+            if (LyricsService.TitleScore(ours,theirs) != want) throw new Exception($"lyric title {ours} / {theirs}");
+        var genie = LyricsService.GenieLines("null({\"7150\":\"둘째 &amp; 줄\",\"100\":\"첫 줄\"});");
+        if (genie is not { Count: 2 } || genie[0].TimeMs != 100 || genie[1].Text != "둘째 & 줄") throw new Exception("genie lyrics");
+        if (LyricsService.GenieLines("NOT FOUND LYRICS") != null || LyricsService.GenieLines("null({broken})") != null) throw new Exception("genie missing");
+        var net = LyricsService.NetEaseLines("[00:00.00] 作词 : A\n[00:01.00]Published by：B\n[00:02.00]Drum technician：C\n[00:03.00]First line\n[00:09.00]编曲: D\n[00:10.00]I said: hello");
+        if (net == null || string.Join('|', net.Select(l => l.Text)) != "First line|I said: hello") throw new Exception("netease credits");
+        if (LyricsService.NetEaseLines("[00:00.00]纯音乐，请欣赏") != null) throw new Exception("netease instrumental");
+        var korean = LyricsService.Order(LyricsSource.LRCLib, new Track("a", "밤편지", "아이유", null, null, 200)).ToList();
+        var english = LyricsService.Order(LyricsSource.LRCLib, new Track("b", "Style", "Taylor Swift", null, null, 200)).ToList();
+        var chosen = LyricsService.Order(LyricsSource.YTMusic, new Track("c", "밤편지", "아이유", null, null, 200)).ToList();
+        if (korean[0] != LyricsSource.Genie || english[0] != LyricsSource.LRCLib || chosen[0] != LyricsSource.YTMusic ||
+            korean.Count != 5 || !korean.Order().SequenceEqual(english.Order())) throw new Exception("lyric order");
+    }
+
     private static async Task<string> CheckTranslation()
     {
         var words = new[] { new LyricWord(100,0,3) };
@@ -642,6 +661,8 @@ public partial class App : Application
             CheckPlaceholders();
             CheckLyricPill();
             await CheckPlayingMark();
+            await CheckShelfListens();
+            CheckLyricSources();
             var translation = await CheckTranslation();
             // 창을 새로 여는 검사는 그림을 뜨는 번역 검사 뒤에
             CheckQuickRows();
@@ -933,9 +954,10 @@ public partial class App : Application
         var hidden = Anim.V(card).Opacity;
         limit = Environment.TickCount64 + 2000;
         while (Anim.V(card).Opacity != 1 && Environment.TickCount64 < limit) await Task.Delay(20);
-        if (hidden != 0 || Anim.V(card).Opacity != 1 || flight.Flying) throw new Exception($"art return jump {hidden}");
+        if (hidden != 0 || Anim.V(card).Opacity != 1 || flight.Flying) throw new Exception($"art return jump {hidden} loaded {card.IsLoaded} root {card.XamlRoot != null}");
         card.SetPlaying(false);
         host.Children.Clear();
+        GC.KeepAlive(window);
     }
     // 이름 전환: 카드 글자 자리 · 크기에서 출발해 큰 제목 자리 · 크기에 앉고, 치우면 가려 둔 제목이 돌아온다
     static void CheckTitleFlight(bool wide)
@@ -1421,6 +1443,42 @@ public partial class App : Application
         }
         finally { type.GetProperty("Instance")!.SetValue(null, old); }
     }
+    // 홈 셸프의 카드 · 줄은 화면에 놓인 뒤에도 재생기를 계속 듣는다 (늦게 온 Unloaded 에 끊기지 않게), 빠지면 그만 듣는다
+    static async Task CheckShelfListens()
+    {
+        var type = typeof(PlayerService);
+        var old = type.GetProperty("Instance")!.GetValue(null);
+        var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+        type.GetProperty("Queue")!.SetValue(p, new List<Track>());
+        type.GetProperty("Instance")!.SetValue(null, p);
+        var window = new Window();
+        try
+        {
+            var body = new StackPanel();
+            window.Content = body;
+            var songs = Enumerable.Range(0, 4).Select(i => new Track("s" + i, "A", "B", null, null, 30)).ToList();
+            var cards = songs.Select(t => new Card(t.Title, t.Artist, null, false, t.VideoId, null, null)).ToList();
+            window.AppWindow.IsShownInSwitchers = false;
+            window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(-6000, 100, 1200, 900));
+            window.AppWindow.Show(false);
+            body.Children.Add(ShelvesView.BuildShelf(new Shelf("추천", cards)));
+            body.Children.Add(ShelvesView.BuildShelf(new Shelf("빠른 선곡", cards, songs)));
+            body.Children.Add(ShelvesView.BuildShelf(new Shelf("기록", cards, songs) { List = true }));
+            int Listening() => (type.GetField("TrackChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(p) as Delegate)?.GetInvocationList().Length ?? 0;
+            await Task.Delay(900);
+            if (Listening() != 12) throw new Exception($"shelf stopped listening {Listening()} / 12");
+            body.Children.Clear();
+            await Task.Delay(400);
+            if (Listening() != 0) throw new Exception($"removed shelf still listening {Listening()}");
+        }
+        finally
+        {
+            type.GetProperty("Instance")!.SetValue(null, old);
+            window.AppWindow.Hide();
+            GC.KeepAlive(window);
+        }
+    }
+
     // 재생 중 표시: 곡이 바뀌면 막대가 사라지고, 흐려지는 사이 다시 재생되면 남는다
     static async Task CheckPlayingMark()
     {
@@ -1455,6 +1513,13 @@ public partial class App : Application
         if (p.PlayingFrom("PL1")) throw new Exception("source in autoplay");
         Set("Radio", true);
         if (!p.PlayingFrom("PL1")) throw new Exception("source in mix");
+        // 노래 카드: 뮤직비디오 카드가 음원으로 바뀌어 나와도 같은 곡이다
+        Set("Queue", new List<Track> { new("atv", "A", "B", null, null, 30) { CounterpartId = "omv" }, new("next", "A", "B", null, null, 30) });
+        Set("Index", 0); Set("Sources", new List<string> { "RDAMVMcard" });
+        if (!p.PlayingSong("atv") || !p.PlayingSong("omv", "RDAMVMomv") || !p.PlayingSong("x", "RDAMVMatv") || !p.PlayingSong("card", "RDAMVMcard") ||
+            p.PlayingSong("card") || p.PlayingSong("other", "RDAMVMother") || p.PlayingSong(null)) throw new Exception("song card match");
+        Set("Index", 1);
+        if (p.PlayingSong("card", "RDAMVMcard") || p.PlayingSong("omv") || !p.PlayingSong("next")) throw new Exception("song card after next");
         var saved = System.Text.Json.JsonSerializer.Deserialize<SessionState>(System.Text.Json.JsonSerializer.Serialize(new SessionState { Sources = p.Sources }))!;
         if (saved.Sources?.SequenceEqual(p.Sources!) != true) throw new Exception("source restore");
     }

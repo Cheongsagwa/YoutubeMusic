@@ -4,18 +4,19 @@ using System.Text.RegularExpressions;
 namespace OneMusic.Core;
 
 /// <summary>
-/// 가사 — pear synced-lyrics 플러그인의 출처 4개를 같은 방식으로:
+/// 가사 — pear synced-lyrics 플러그인의 출처 4개를 같은 방식으로 (+ 지니 · 넷이즈: LyricsService.More.cs):
 ///  · LRCLib     : track_name + artist_name 검색 → 가수 이름 Jaro-Winkler 0.9 초과 → 길이 차 15초 이하 중 가장 가까운 것 (시간 가사, 없으면 글자)
 ///  · YTMusic    : next 의 '가사' 탭 → iOS 앱(clientName 26) 으로 browse 하면 시간 있는 가사(timedLyricsModel), 없으면 글자
 ///  · Musixmatch : 데스크톱 앱 토큰 + macro.subtitles.get (LRC), 없으면 글자 가사
 ///  · Genius     : 검색 → 곡 페이지의 가사 (글자)
 /// 한국 · 일본 곡에 로마자 · 번역본이 올라와 있는 LRCLib 결과는 걸러 낸다. 곡 · 출처별로 기억해 둔다
 /// </summary>
-public sealed class LyricsService
+public sealed partial class LyricsService
 {
     public static LyricsService Instance { get; } = new();
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    // 쿠키를 되돌려 보내면 넷이즈가 무엇을 찾든 엉뚱한 곡 목록을 준다 — 저장하지 않는다
+    private readonly HttpClient _http = new(new HttpClientHandler { UseCookies = false, AutomaticDecompression = DecompressionMethods.All }) { Timeout = TimeSpan.FromSeconds(15) };
     private readonly Dictionary<(string, LyricsSource), LyricsResult?> _bySource = new();
 
     public LyricsService()
@@ -23,9 +24,16 @@ public sealed class LyricsService
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("OneMusic v1.0 (desktop music player)");
     }
 
-    /// <summary>찾는 순서: 고른 출처(☆) → LRCLib → YT Music → Musixmatch → Genius</summary>
-    public static IEnumerable<LyricsSource> Order(LyricsSource preferred) =>
-        new[] { preferred, LyricsSource.LRCLib, LyricsSource.YTMusic, LyricsSource.Musixmatch, LyricsSource.Genius }.Distinct().Where(Enabled);
+    /// <summary>
+    /// 찾는 순서: 고른 출처(☆) → LRCLib → YT Music → 지니 → 넷이즈 → Musixmatch → Genius.
+    /// 한국 곡은 LRCLib 에 거의 없고(39곡 중 8곡, 지니 35곡) 없는 걸 확인하는 데 몇 초가 걸려서, ☆ 이 기본값(LRCLib)이면 지니부터
+    /// </summary>
+    public static IEnumerable<LyricsSource> Order(LyricsSource preferred, Track t) =>
+        new[]
+        {
+            preferred == LyricsSource.LRCLib && HasHangul($"{t.Title} {t.Artist}") ? LyricsSource.Genie : preferred,
+            LyricsSource.LRCLib, LyricsSource.YTMusic, LyricsSource.Genie, LyricsSource.NetEase, LyricsSource.Musixmatch, LyricsSource.Genius,
+        }.Distinct().Where(Enabled);
 
     /// <summary>
     /// 꺼 둔 출처 — Musixmatch 는 지금 토큰으로 받으면 진짜 가사 대신 맛보기(더미) 가사만 와서 잠시 끈다 (사용자 요청).
@@ -46,6 +54,8 @@ public sealed class LyricsService
                 LyricsSource.LRCLib => await Lrclib(t, ct),
                 LyricsSource.YTMusic => await YtMusic(t, ct),
                 LyricsSource.Musixmatch => await Musixmatch(t, ct),
+                LyricsSource.Genie => await Genie(t, ct),
+                LyricsSource.NetEase => await NetEase(t, ct),
                 _ => await Genius(t, ct),
             };
         }

@@ -54,20 +54,19 @@ public sealed partial class DetailView : ScrollPage
         Body.Children.Add(_status);
 
         var p = PlayerService.Instance;
-        Loaded += (_, _) =>
+        Anim.WhileLoaded(this, () =>
         {
             p.TrackChanged += MarkCurrent;
             TrackMenu.PlaylistEdited += OnPlaylistEdited;
             TrackMenu.PlaylistDeleted += OnPlaylistDeleted;
             MarkCurrent();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             p.TrackChanged -= MarkCurrent;
             TrackMenu.PlaylistEdited -= OnPlaylistEdited;
             TrackMenu.PlaylistDeleted -= OnPlaylistDeleted;
-            if (_pager != null) _pager.Loaded -= OnMoreTracks;
-        };
+        });
+        Unloaded += (_, _) => { if (!IsLoaded && _pager != null) _pager.Loaded -= OnMoreTracks; };
     }
 
     private FrameworkElement? _skel;

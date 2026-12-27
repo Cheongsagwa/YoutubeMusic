@@ -98,9 +98,9 @@ public sealed class Cover : Grid
     /// 이 곡이 재생 중이면 그림을 어둡게 하고 오른쪽 아래에 이퀄라이저 (곡 줄 TrackRow 와 같은 표시).
     /// 화면에 붙어 있는 동안만 재생기를 듣는다
     /// </summary>
-    internal void FollowPlaying(string? videoId)
+    internal void FollowPlaying(string? videoId, string? mixId = null)
     {
-        if (!string.IsNullOrEmpty(videoId)) Follow(() => PlayerService.Instance.Current?.VideoId == videoId);
+        if (!string.IsNullOrEmpty(videoId)) Follow(() => PlayerService.Instance.PlayingSong(videoId, mixId));
     }
 
     /// <summary>재생목록 · 앨범 그림 — 그 목록의 곡이 나오는 동안 같은 표시</summary>
@@ -112,13 +112,9 @@ public sealed class Cover : Grid
     private void Follow(Func<bool> playing)
     {
         void Update() => SetPlaying(playing());
-        Loaded += (_, _) =>
-        {
-            PlayerService.Instance.TrackChanged -= Update;
-            PlayerService.Instance.TrackChanged += Update;
-            Update();
-        };
-        Unloaded += (_, _) => PlayerService.Instance.TrackChanged -= Update;
+        Anim.WhileLoaded(this,
+            () => { PlayerService.Instance.TrackChanged += Update; Update(); },
+            () => PlayerService.Instance.TrackChanged -= Update);
     }
 
     /// <summary>가려 두었던 그림을 다시 보일 때 — 재생 표시가 툭 튀어나오지 않고 떠오르게</summary>

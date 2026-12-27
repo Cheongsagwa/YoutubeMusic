@@ -626,6 +626,7 @@ public sealed class ShelvesView : ScrollPage
                     if (!known.Add(t.VideoId)) continue;
                     var tr = new TrackRow(t, divider: false, subtitle: t.Album != null ? $"{t.Artist} • {t.Album}" : null);
                     tr.Click += r => _ = PlayerService.Instance.PlaySong(r.Track);
+                    tr.FollowPlaying();
                     rows.Children.Insert(rows.Children.Count - (rows.Children.LastOrDefault() is MoreSentinel ? 1 : 0), tr);
                 }
             }

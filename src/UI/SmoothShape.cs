@@ -72,7 +72,7 @@ internal static class SmoothShape
         }
         host.Loaded += (_, _) => Connect();
         if (host.IsLoaded) Connect();
-        host.Unloaded += (_, _) => { if (root != null) root.Changed -= Changed; root = null; };
+        host.Unloaded += (_, _) => { if (host.IsLoaded) return; if (root != null) root.Changed -= Changed; root = null; };
         host.SizeChanged += (_, _) => Refresh();
     }
 

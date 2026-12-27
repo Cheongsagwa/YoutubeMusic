@@ -208,6 +208,15 @@ public sealed class TrackRow : Grid
         }
     }
 
+    /// <summary>스스로 재생기를 듣고 표시한다 (기록 · 보관함 노래처럼 표시를 챙겨 주는 화면이 없는 줄)</summary>
+    internal void FollowPlaying()
+    {
+        void Update() => SetCurrent(PlayerService.Instance.PlayingSong(Track.VideoId));
+        Anim.WhileLoaded(this,
+            () => { PlayerService.Instance.TrackChanged += Update; Update(); },
+            () => PlayerService.Instance.TrackChanged -= Update);
+    }
+
     /// <summary>지금 재생 중인 곡 표시 — 아트 오른쪽 아래 이퀄라이저</summary>
     public void SetCurrent(bool current)
     {
@@ -260,8 +269,7 @@ public sealed class Equalizer : StackPanel
             _bars[i] = new XRect { Width = 3, Height = 3, RadiusX = 1.5, RadiusY = 1.5, Fill = Theme.B(Colors.White), VerticalAlignment = VerticalAlignment.Bottom };
             Children.Add(_bars[i]);
         }
-        Loaded += (_, _) => Start();
-        Unloaded += (_, _) => Stop();
+        Anim.WhileLoaded(this, Start, Stop);
     }
 
     private DispatcherQueueTimer? _idle;
@@ -371,7 +379,7 @@ public sealed class CardView : StackPanel
         var cropWide = c.Wide && square;
         var img = new Cover(c.Thumb, w, size, (int)(cropWide ? size * 16 / 9 : w), radius, Color.FromArgb(20, 255, 255, 255));
         // 앨범 · 재생목록 카드의 videoId 는 첫 곡일 뿐이라, 목록이 어디서 왔는지로 본다
-        if (IsSong(c)) img.FollowPlaying(c.VideoId);
+        if (IsSong(c)) img.FollowPlaying(c.VideoId, c.PlaylistId);
         else if (!round && c.PageType != "MUSIC_PAGE_TYPE_ARTIST") img.FollowSource(c.PlaylistId, c.BrowseId);
         // 마우스를 올리면: 위쪽만 어둡게(0.55 → 0, 45%) + 오른쪽 위 ⋮ + 오른쪽 아래 재생 (YT Music 카드 · pear 57)
         if (c.VideoId is { } videoId && c.PlaylistId == null && !DetailView.Opens(c))

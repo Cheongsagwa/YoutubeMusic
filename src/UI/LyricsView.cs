@@ -9,7 +9,7 @@ namespace OneMusic.UI;
 
 /// <summary>
 /// 지금 곡의 가사 상태 (재생 바 가사 한 줄 · 재생 화면 가사가 함께 쓴다).
-/// 자동: ☆ 출처 → LRCLib → YT Music → Musixmatch 순서로 처음 찾은 것. ‹ › 로 출처를 직접 고르면 그 출처만
+/// 자동: LyricsService.Order 순서로 처음 찾은 시간 있는 가사, 어디에도 없으면 글자만 있는 가사. ‹ › 로 출처를 직접 고르면 그 출처만
 /// </summary>
 public sealed class LyricsState
 {
@@ -59,17 +59,31 @@ public sealed class LyricsState
         var cts = _cts = new CancellationTokenSource();
         try
         {
-            foreach (var src in only is { } o ? new[] { o } : LyricsService.Order(Settings.Current.LyricsSource))
+            // 글자만 있는 가사는 잡아 두고, 뒤 출처에 시간 있는 가사가 있는지 더 본다
+            (LyricsSource Src, LyricsResult Result)? plain = null;
+            foreach (var src in only is { } o ? new[] { o } : LyricsService.Order(Settings.Current.LyricsSource, t))
             {
+                // Genius 는 글자 가사뿐이라 이미 있으면 볼 필요가 없다
+                if (plain != null && src == LyricsSource.Genius) continue;
                 Source = src;
                 Changed?.Invoke();
                 var r = await LyricsService.Instance.Get(t, src, cts.Token);
                 if (cts.IsCancellationRequested) return;
                 Found[src] = r != null;
                 if (r == null) continue;
+                if (!r.Synced && only == null && !(src == LyricsSource.Genius && src == Settings.Current.LyricsSource))
+                {
+                    plain ??= (src, r);
+                    continue;
+                }
                 Lines = r.Lines;
                 Synced = r.Synced;
                 break;
+            }
+            if (Lines == null && plain is { } p)
+            {
+                Source = p.Src;
+                Lines = p.Result.Lines;
             }
             if (Lines == null && only == null) Source = Settings.Current.LyricsSource;
         }
@@ -626,7 +640,7 @@ public sealed partial class LyricsView : Grid
 public sealed class LyricsSourceBar : Grid
 {
     private static readonly (LyricsSource Src, string Name)[] Sources =
-        new (LyricsSource Src, string Name)[] { (LyricsSource.LRCLib, "LRCLib"), (LyricsSource.YTMusic, "YTMusic"), (LyricsSource.Musixmatch, "MusixMatch"), (LyricsSource.Genius, "Genius") }
+        new (LyricsSource Src, string Name)[] { (LyricsSource.LRCLib, "LRCLib"), (LyricsSource.YTMusic, "YTMusic"), (LyricsSource.Genie, "지니"), (LyricsSource.NetEase, "NetEase"), (LyricsSource.Musixmatch, "MusixMatch"), (LyricsSource.Genius, "Genius") }
             .Where(x => LyricsService.Enabled(x.Src)).ToArray();
     private readonly StackPanel _center = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly StackPanel _dots = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
