@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace OneMusic.Core;
 
 /// <summary>
-/// 같은 PC 의 다른 앱이 내 재생목록을 보고 고른 곡을 트는 통로 — 네임드 파이프, 한 줄에 JSON 하나.
+/// 같은 PC 의 다른 앱이 내 재생목록 · 대기열을 보고 고른 곡을 트는 통로 — 네임드 파이프, 한 줄에 JSON 하나.
 /// 파이프는 배경에서 읽고 쓰고, 재생기 · TrackPager 를 만지는 요청 처리는 화면 스레드에서 한다.
 /// ⚠️ 재생목록 · 곡 이름과 계정 정보는 로그에 남기지 않는다. 여기서 난 오류는 답(error)으로만 나가고 앱은 그대로 돈다
 /// </summary>
@@ -18,6 +18,8 @@ internal sealed class Remote : IDisposable
     internal const string PipeName = "OneMusic-remote";
 #endif
     internal const int Clients = 2, MaxLine = 4096, Page = 100, Keep = 3;
+    /// <summary>대기열은 지금 곡 앞뒤로 이만큼만 보낸다</summary>
+    internal const int Before = 50, After = 150;
 
     /// <summary>YouTube · 재생기로 가는 곳 (검사할 때 바꿔 끼운다)</summary>
     internal sealed class Source
@@ -27,6 +29,8 @@ internal sealed class Remote : IDisposable
         public Func<string, CancellationToken, Task<PageData>> Open = (id, ct) => InnerTube.Instance.BrowsePage(id, ct, strict: true);
         public Func<PageData, TrackPager> Pager = page => new TrackPager(page.TracksContinuation, page.Thumb);
         public Action<List<Track>, int, PageData, TrackPager, bool, string> Play = PlayNow;
+        public Func<PlayerService> Player = () => PlayerService.Instance;
+        public Action<int> Jump = index => _ = PlayerService.Instance.PlayAt(index);
         public TimeSpan Timeout = TimeSpan.FromSeconds(15);
     }
 
@@ -163,13 +167,18 @@ internal sealed class Remote : IDisposable
         using var time = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         time.CancelAfter(_src.Timeout);
         string error;
+        var queue = false; // 대기열은 로그아웃 상태에서도 된다
         try
         {
-            switch (Text(ask, "do"))
+            var what = Text(ask, "do");
+            queue = what is "queue" or "jump";
+            switch (what)
             {
                 case "lists": await Lists(answer, time.Token); break;
                 case "tracks": await Tracks(ask, answer, time.Token); break;
                 case "play": await Play(ask, time.Token); break;
+                case "queue": Queue(ask, answer); break;
+                case "jump": Jump(ask); break;
                 default: throw new Fail("bad");
             }
             return answer;
@@ -182,7 +191,7 @@ internal sealed class Remote : IDisposable
             error = "net";
         }
         // 받아 보니 로그인이 풀려 있으면 빈 목록 · 없는 목록처럼 보인다
-        if (error is "gone" or "net" && !_src.LoggedIn()) error = "login";
+        if (!queue && error is "gone" or "net" && !_src.LoggedIn()) error = "login";
         return new JsonObject { ["n"] = ask["n"]?.DeepClone(), ["ok"] = false, ["error"] = error };
     }
 
@@ -229,7 +238,7 @@ internal sealed class Remote : IDisposable
         if (held.Pager.Failed && held.Tracks.Count <= from) throw new Fail("net");
         var tracks = new JsonArray();
         foreach (var t in held.Tracks.Skip(from).Take(Page))
-            tracks.Add((JsonNode)new JsonObject { ["id"] = t.VideoId, ["title"] = t.Title, ["artist"] = t.Artist, ["art"] = Fmt.Thumb(t.Thumb, 120), ["sec"] = t.DurationSec });
+            tracks.Add((JsonNode)Song(t));
         answer["title"] = held.Page.Title;
         answer["from"] = from;
         answer["more"] = held.Tracks.Count - from > Page || held.Pager.HasMore || held.Pager.Failed;
@@ -263,6 +272,59 @@ internal sealed class Remote : IDisposable
         if (list.Count == 0) throw new Fail("gone");
         ct.ThrowIfCancellationRequested();
         _src.Play(list, index, held.Page, held.Pager, shuffle, id);
+    }
+
+    private static JsonObject Song(Track t) => new()
+    {
+        ["id"] = t.VideoId, ["title"] = t.Title, ["artist"] = t.Artist, ["art"] = Fmt.Thumb(t.Thumb, 120), ["sec"] = t.DurationSec,
+    };
+
+    /// <summary>
+    /// 지금 대기열 — PlayerView 의 '다음 트랙' 과 같은 곡과 순서. 들고 있는 것만 주고 더 받지 않는다.
+    /// 상대가 몇 초마다 물으므로, 보낸 rev 가 지금과 같으면 곡 없이 짧게 답한다
+    /// </summary>
+    private void Queue(JsonObject ask, JsonObject answer)
+    {
+        var last = ask["rev"] == null ? "" : ask["rev"] is JsonValue v && v.TryGetValue(out string? s) ? s : throw new Fail("bad");
+        var p = _src.Player();
+        var (title, index, start, total, auto) = ("", -1, 0, 0, (int?)null);
+        var songs = new List<Track>();
+        if (p.Current is { } current)
+        {
+            index = p.Index;
+            title = p.QueueTitle ?? $"{current.Title} 믹스";
+            // 반복 · 자동재생 끔 때문에 지금 곡이 끝 밖에 있어도 지금 곡까지는 준다
+            total = Math.Max(p.QueueEnd, index + 1);
+            start = Math.Max(0, index - Before);
+            songs = p.Queue.GetRange(start, Math.Min(total, index + After + 1) - start);
+            if (p.ShowAutoplayToggle && p.AutoStart < total) auto = p.AutoStart;
+        }
+        // 바뀜을 이벤트로 세지 않고 내용으로 본다 → 빠뜨린 이벤트가 있어도 맞다
+        var all = string.Join('\n', songs.Select(t => t.VideoId).Prepend($"{index} {start} {total} {auto} {title}"));
+        var rev = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(all)))[..12].ToLowerInvariant();
+        answer["rev"] = rev;
+        if (last == rev)
+        {
+            answer["same"] = true;
+            return;
+        }
+        answer["title"] = title;
+        answer["index"] = index;
+        answer["start"] = start;
+        answer["total"] = total;
+        answer["auto"] = auto;
+        answer["tracks"] = new JsonArray(songs.Select(t => (JsonNode)Song(t)).ToArray());
+    }
+
+    /// <summary>대기열은 그대로 두고 그 자리로 간다. 그 사이 순서가 바뀌었으면 같은 곡 중 가장 가까운 자리로</summary>
+    private void Jump(JsonObject ask)
+    {
+        var (index, song) = (Number(ask, "index"), Text(ask, "id"));
+        var p = _src.Player();
+        if (index >= p.Queue.Count || p.Queue[index].VideoId != song)
+            index = Enumerable.Range(0, p.QueueEnd).Where(i => p.Queue[i].VideoId == song).OrderBy(i => Math.Abs((long)i - index)).FirstOrDefault(-1);
+        if (index < 0 || index >= p.QueueEnd) throw new Fail("gone");
+        _src.Jump(index);
     }
 
     /// <summary>들고 있는 목록, 없거나 이어 받기가 끊긴 것이면 새로</summary>

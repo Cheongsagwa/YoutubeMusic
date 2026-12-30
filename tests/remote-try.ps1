@@ -3,7 +3,9 @@
 #   .\remote-try.ps1 -List 3                 3번째 재생목록의 곡 전부
 #   .\remote-try.ps1 -List 3 -Play 150       그 목록의 150번째 곡부터 재생
 #   .\remote-try.ps1 -List 3 -Shuffle        섞어서 재생
-param([int]$List, [int]$Play, [switch]$Shuffle, [string]$Pipe = 'OneMusic-remote')
+#   .\remote-try.ps1 -Queue                  지금 대기열 (> 는 지금 곡)
+#   .\remote-try.ps1 -Jump 15                대기열의 15번째 곡으로
+param([int]$List, [int]$Play, [switch]$Shuffle, [switch]$Queue, [int]$Jump, [string]$Pipe = 'OneMusic-remote')
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
@@ -22,6 +24,25 @@ function Send-Ask($ask) {
     $a
 }
 try {
+    if ($Queue -or $Jump) {
+        $q = Send-Ask @{ do = 'queue'; rev = '' }
+        if ($Jump) {
+            $at = $Jump - 1 - $q.start
+            if ($at -lt 0 -or $at -ge @($q.tracks).Count) { Write-Host '그 번호의 곡 없음'; exit 1 }
+            $t = @($q.tracks)[$at]
+            [void](Send-Ask @{ do = 'jump'; index = $Jump - 1; id = $t.id })
+            Write-Host "이동: $Jump. $($t.title)"
+            return
+        }
+        Write-Host "$($q.title)  (전체 $($q.total)곡)"
+        $i = $q.start
+        foreach ($t in @($q.tracks)) {
+            if ($i -eq $q.auto) { Write-Host '      -- 자동재생 사용 중 --' }
+            $mark = if ($i -eq $q.index) { '>' } else { ' ' }
+            $i++; Write-Host ("{0}{1,4}  {2}  -  {3}" -f $mark, $i, $t.title, $t.artist)
+        }
+        return
+    }
     $lists = @((Send-Ask @{ do = 'lists' }).lists)
     if (-not $List) { $i = 0; foreach ($l in $lists) { $i++; Write-Host ("{0,3}  {1}  ({2})" -f $i, $l.title, $l.sub) }; return }
     if ($List -gt $lists.Count) { Write-Host '그 번호의 재생목록 없음'; exit 1 }

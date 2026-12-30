@@ -1454,7 +1454,71 @@ public partial class App : Application
         if (played.Count != count) throw new Exception("remote played after failure");
         login = false;
         await Error(a, "{\"n\":9,\"do\":\"lists\"}", "login");
+        await Queues();
         login = true;
+
+        // 대기열 보기 · 고르기: 로그아웃 상태에서도 된다
+        async Task Queues()
+        {
+            var p = (PlayerService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PlayerService));
+            void Set(string name, object? value) => typeof(PlayerService).GetProperty(name)!.SetValue(p, value);
+            var jumped = new List<int>();
+            src.Player = () => p;
+            src.Jump = jumped.Add;
+            var wasAuto = Settings.Current.Autoplay;
+            Task<System.Text.Json.Nodes.JsonNode> Get(string rev = "") => Ask(a, "{\"n\":4,\"do\":\"queue\",\"rev\":\"" + rev + "\"}");
+            async Task Is(string want)
+            {
+                var q = await Get();
+                var t = q["tracks"]!.AsArray();
+                Same($"{q["title"]} {q["index"]} {q["start"]} {q["total"]} {q["auto"]?.ToString() ?? "null"} {t.Count} {(t.Count > 0 ? t[0]!["id"] + ".." + t[^1]!["id"] : "")}", want);
+            }
+            try
+            {
+                Settings.Current.Autoplay = true;
+                Set("Queue", new List<Track>()); Set("Index", -1); Set("Repeat", RepeatMode.Off);
+                await Is(" -1 0 0 null 0 ");
+                Set("Queue", Enumerable.Range(0, 400).Select(T).ToList()); Set("Index", 200); Set("QueueTitle", "출근길"); Set("AutoStart", 400);
+                await Is("출근길 200 150 400 null 201 v150..v350");
+                Same((await Get())["tracks"]![0]!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), "{\"id\":\"v150\",\"title\":\"곡 \\\"150\\\"\",\"artist\":\"가수\",\"art\":\"https://img/a=w120-h120-l90\",\"sec\":250}");
+                // 자동재생: 켬 · 끔 · 끈 채로 지금 곡이 그 아래 · 반복
+                var ten = Enumerable.Range(0, 10).Select(T).ToList();
+                Set("Queue", ten); Set("Index", 1); Set("QueueTitle", null); Set("AutoStart", 3); Set("ShowAutoplayToggle", true);
+                await Is("곡 \"1\" 믹스 1 0 10 3 10 v0..v9");
+                Settings.Current.Autoplay = false;
+                await Is("곡 \"1\" 믹스 1 0 3 null 3 v0..v2");
+                await Error(a, "{\"n\":9,\"do\":\"jump\",\"index\":5,\"id\":\"v5\"}", "gone");
+                Set("Index", 5);
+                await Is("곡 \"5\" 믹스 5 0 6 3 6 v0..v5");
+                Settings.Current.Autoplay = true; Set("Repeat", RepeatMode.All); Set("Index", 1);
+                await Is("곡 \"1\" 믹스 1 0 3 null 3 v0..v2");
+                Set("Repeat", RepeatMode.Off);
+                // rev: 그대로면 짧게, 순서 · 곡 · 지금 곡이 바뀌면 새로
+                var rev = (string)(await Get())["rev"]!;
+                Same((await Get(rev)).ToJsonString(), "{\"n\":4,\"ok\":true,\"rev\":\"" + rev + "\",\"same\":true}");
+                foreach (var change in new Action[] { () => (ten[4], ten[5]) = (ten[5], ten[4]), () => ten.RemoveAt(8), () => Set("Index", 2), () => Set("AutoStart", 4), () => Set("QueueTitle", "x") })
+                {
+                    change();
+                    var now = await Get(rev);
+                    if (now["same"] != null || (string)now["rev"]! == rev || !now["tracks"]!.AsArray().Select(t => (string)t!["id"]!).SequenceEqual(ten.Select(t => t.VideoId))) throw new Exception("remote rev");
+                    rev = (string)now["rev"]!;
+                }
+                if ((await Ask(a, "{\"n\":4,\"do\":\"queue\"}"))["tracks"] == null) throw new Exception("remote no rev");
+                // 고르기: 같은 곡이 둘이면 누른 자리, 자리가 밀렸으면 가장 가까운 같은 곡
+                Set("Queue", new[] { 0, 1, 2, 3, 1, 5, 1 }.Select(T).ToList()); Set("Index", 0); Set("AutoStart", 7);
+                foreach (var (index, id, want) in new[] { (4, "v1", 4), (6, "v1", 6), (1, "v1", 1), (3, "v1", 4), (99, "v1", 6), (0, "v5", 5) })
+                {
+                    Same((await Ask(a, $"{{\"n\":6,\"do\":\"jump\",\"index\":{index},\"id\":\"{id}\"}}")).ToJsonString(), "{\"n\":6,\"ok\":true}");
+                    if (jumped[^1] != want) throw new Exception($"remote jump {index} {jumped[^1]} != {want}");
+                }
+                var jumps = jumped.Count;
+                await Error(a, "{\"n\":9,\"do\":\"jump\",\"index\":2,\"id\":\"none\"}", "gone");
+                foreach (var bad in new[] { "\"do\":\"jump\",\"index\":2", "\"do\":\"jump\",\"id\":\"v1\"", "\"do\":\"jump\",\"index\":-1,\"id\":\"v1\"", "\"do\":\"queue\",\"rev\":5" })
+                    await Error(a, "{\"n\":9," + bad + "}", "bad");
+                if (jumped.Count != jumps) throw new Exception("remote jumped after failure");
+            }
+            finally { Settings.Current.Autoplay = wasAuto; }
+        }
 
         // 두 번째 연결도 함께 된다. 잘못된 줄 · 너무 긴 줄은 그 연결만 끊고, 다시 붙을 수 있다
         foreach (var junk in new[] { "hello\n", "[1]\n", "\n", "{\"n\":1,\"n\":2}\n", new string(' ', 5000) })
@@ -1472,8 +1536,16 @@ public partial class App : Application
         remote.Dispose();
         if (await Line(a) != null) throw new Exception("remote alive after stop");
         using var next = new Remote(pipe, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), src);
-        using var c2 = await Join();
-        Same((await Ask(c2, "{\"n\":7,\"do\":\"lists\"}"))["n"]!.ToJsonString(), "7");
+        // 닫히는 중인 옛 통로에 먼저 붙으면 끊긴다 → 상대 앱처럼 다시 붙는다
+        for (var tries = 0; ; tries++)
+        {
+            using var c = await Join();
+            string? back = null;
+            try { back = await Raw(c, "{\"n\":7,\"do\":\"x\"}\n"); } catch (IOException) { }
+            if (back != null) { Same(back, "{\"n\":7,\"ok\":false,\"error\":\"bad\"}"); break; }
+            if (tries == 5) throw new Exception("remote did not come back");
+            await Task.Delay(50);
+        }
     }
     // 재생목록 수정: 보낼 일 계산 · 버튼 자리 · 끌기 · 빼기 · 취소 · 저장 실패 뒤 다시 저장
     static async Task CheckEdit()
