@@ -45,6 +45,7 @@ public partial class App : Application
         MainWin = new MainWindow(session, home);
         var ui = MainWin.DispatcherQueue;
         SingleInstance.Listen(() => ui.TryEnqueue(TaskbarButtons.ShowMain));
+        Remote.Start(ui);
         CompositionTarget.Rendering += FirstRender;
         MainWin.Activate();
     }

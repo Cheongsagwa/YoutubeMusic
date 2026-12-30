@@ -7,6 +7,7 @@ namespace OneMusic.Core;
 public sealed class TrackPager
 {
     private readonly string? _thumb;
+    private readonly Func<string, string?, Task<(List<Track> Tracks, string? Next)>> _fetch;
     private Task<List<Track>>? _running;
     public string? Token { get; private set; }
     public bool HasMore => Token != null;
@@ -15,8 +16,10 @@ public sealed class TrackPager
     /// <summary>새 묶음을 받으면 (화면 줄 · 재생 목록에 붙인다)</summary>
     public event Action<List<Track>>? Loaded;
 
-    public TrackPager(string? token, string? thumb = null)
+    /// <param name="fetch">묶음을 받는 곳 (검사할 때 바꿔 끼운다)</param>
+    internal TrackPager(string? token, string? thumb = null, Func<string, string?, Task<(List<Track> Tracks, string? Next)>>? fetch = null)
     {
+        _fetch = fetch ?? ((t, art) => InnerTube.Instance.MoreTracks(t, art));
         Token = token;
         _thumb = thumb;
     }
@@ -33,7 +36,7 @@ public sealed class TrackPager
         if (Token is not { } token) return new();
         try
         {
-            var (list, next) = await InnerTube.Instance.MoreTracks(token, _thumb);
+            var (list, next) = await _fetch(token, _thumb);
             Token = list.Count > 0 ? next : null;
             if (list.Count > 0) Loaded?.Invoke(list);
             return list;

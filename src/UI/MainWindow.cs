@@ -357,6 +357,7 @@ public sealed class MainWindow : Window
         if (_finished) return;
         _finished = true;
         SingleInstance.Stop();
+        Remote.Stop();
         Tween.Stop(_resizeKey);
         var size = IsMini ? _normalSize : AppWindow.Size;
         // 최소화한 채로 닫으면 창 크기가 손톱만 하게 저장돼서 다음에 그렇게 열렸다 → 그럴 땐 저장하지 않는다

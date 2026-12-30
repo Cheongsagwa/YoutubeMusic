@@ -76,7 +76,8 @@ public sealed class InnerTube
     private const string WebVersion = "2.20250929.01.00";
 
     /// <param name="web">true 면 www.youtube.com 의 WEB 클라이언트로 (댓글은 YT Music 에 없어서 YouTube 것을 쓴다)</param>
-    private async Task<JsonNode?> Post(string endpoint, JsonObject body, CancellationToken ct = default, bool web = false)
+    /// <param name="strict">true 면 거절당했을 때 null 대신 HttpRequestException (빈 결과와 실패를 갈라야 하는 곳)</param>
+    private async Task<JsonNode?> Post(string endpoint, JsonObject body, CancellationToken ct = default, bool web = false, bool strict = false)
     {
         var origin = web ? "https://www.youtube.com" : "https://music.youtube.com";
         var client = new JsonObject
@@ -114,6 +115,7 @@ public sealed class InnerTube
         if (!res.IsSuccessStatusCode)
         {
             Log.Warn($"InnerTube {endpoint} HTTP {(int)res.StatusCode}: {Encoding.UTF8.GetString(utf8, 0, Math.Min(300, utf8.Length))}");
+            if (strict) throw new HttpRequestException($"InnerTube {endpoint}", null, res.StatusCode);
             return null;
         }
         if (Log.DevRoot != null)
@@ -680,9 +682,9 @@ public sealed class InnerTube
         ?? json.FindFirst("sectionListRenderer").P("continuations", 0, "nextContinuationData", "continuation").Str();
 
     /// <summary>화면(홈 · 둘러보기 · 보관함 · 관련 항목) 응답에서 셸프들을 뽑는다</summary>
-    public async Task<List<Shelf>> BrowseShelves(string browseId, CancellationToken ct = default)
+    public async Task<List<Shelf>> BrowseShelves(string browseId, CancellationToken ct = default, bool strict = false)
     {
-        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct).ConfigureAwait(false);
+        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct, strict: strict).ConfigureAwait(false);
         return ParseShelves(json);
     }
 
@@ -917,9 +919,9 @@ public sealed class InnerTube
     private static string Words(JsonNode? n) => (n is JsonValue ? n.Str() ?? "" : n.Text()).Trim();
 
     /// <summary>앨범 · 플레이리스트 · 아티스트 상세 화면 (머리 + 곡 목록 + 아래 셸프들)</summary>
-    public async Task<PageData> BrowsePage(string browseId, CancellationToken ct = default)
+    public async Task<PageData> BrowsePage(string browseId, CancellationToken ct = default, bool strict = false)
     {
-        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct).ConfigureAwait(false);
+        var json = await Post("browse", new JsonObject { ["browseId"] = browseId }, ct, strict: strict).ConfigureAwait(false);
         var artistHeader = json.FindFirst("musicImmersiveHeaderRenderer") ?? json.FindFirst("musicVisualHeaderRenderer");
         var header = artistHeader ?? json.FindFirst("musicResponsiveHeaderRenderer") ?? json.FindFirst("musicDetailHeaderRenderer");
         var kind = artistHeader != null || browseId.StartsWith("UC") ? PageKind.Artist
@@ -1008,7 +1010,7 @@ public sealed class InnerTube
         var items = json.FindAll("musicResponsiveListItemRenderer").ToList();
         if (items.Count == 0)
         {
-            json = await Post($"browse?ctoken={Uri.EscapeDataString(token)}&continuation={Uri.EscapeDataString(token)}&type=next", new JsonObject(), ct);
+            json = await Post($"browse?ctoken={Uri.EscapeDataString(token)}&continuation={Uri.EscapeDataString(token)}&type=next", new JsonObject(), ct, strict: json == null); // 두 번 다 거절이면 실패 — 그걸 '더 없음' 으로 알지 않게 (TrackPager.Failed)
             items = json.FindAll("musicResponsiveListItemRenderer").ToList();
         }
         var tracks = items.Select(ParseResponsive).OfType<Track>().GroupBy(t => t.VideoId).Select(Merge)

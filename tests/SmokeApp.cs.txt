@@ -673,6 +673,7 @@ public partial class App : Application
             await CheckQueueChips();
             await CheckLongQueue();
             await CheckEdit();
+            await CheckRemote();
             await CheckGhost();
             await CheckArtReturn();
             var elapsedLabel = FloatingBar.CreateTimeLabel();
@@ -1355,6 +1356,124 @@ public partial class App : Application
         Same(Titles(page.Tracks), Shown());
         if (((Grid)typeof(DetailView).GetMethod("BuildTwoColumn", flags)!.Invoke(new DetailView("MPREtest"), [Page(PageKind.Album)])!).Children.Count != 1) throw new Exception("find bar on album");
         host.Children.Clear();
+    }
+    // 원격 통로: 진짜 파이프로 묻고 답한다 (YouTube · 재생기만 가짜)
+    static async Task CheckRemote()
+    {
+        var pipe = "OneMusic-test-" + Guid.NewGuid().ToString("N");
+        bool login = true, failNext = false, hang = false;
+        int opened = 0, ended = 0;
+        var played = new List<(string Songs, int Index, bool Shuffle, string List)>();
+        Track T(int i) => new("v" + i, "곡 \"" + i + "\"", "가수", null, "//img/a=w60-h60-l90", 100 + i);
+        var src = new Remote.Source
+        {
+            LoggedIn = () => login,
+            Timeout = TimeSpan.FromMilliseconds(700),
+            Lists = _ => Task.FromResult(new List<Shelf> { new("재생목록", [
+                new Card("새 재생목록", "", null, false, null, null, null), new Card("출근길", "트랙 250개", "https://i/a=w1-h1", false, null, null, "VLPL1"), new Card("둘", "", null, false, null, "PL-2_x", null)]) }),
+            Open = async (id, ct) =>
+            {
+                opened++;
+                if (hang) await Task.Delay(5000, ct);
+                if (id == "VLrefused") throw new HttpRequestException("x", null, System.Net.HttpStatusCode.InternalServerError);
+                var gone = id == "VLgone";
+                return new PageData(PageKind.Playlist, gone ? "" : "출근길", null, null, null, null, null, null, gone ? new() : Enumerable.Range(0, 100).Select(T).ToList(), null, null, new(), null, null) { TracksContinuation = gone ? null : "100" };
+            },
+            Pager = page => new TrackPager(page.TracksContinuation, null, (token, _) =>
+            {
+                if (failNext) throw new HttpRequestException("x");
+                var at = int.Parse(token);
+                // 앞 묶음의 곡(v3)이 다시 섞여 온다
+                var add = Enumerable.Range(at, Math.Min(100, 250 - at)).Select(T).Prepend(T(3)).ToList();
+                return Task.FromResult((add, at + 100 < 250 ? (at + 100).ToString() : (string?)null));
+            }),
+            Play = (list, index, _, _, shuffle, id) => played.Add((string.Join(",", list.Select(t => t.VideoId)), index, shuffle, id)),
+        };
+        using var remote = new Remote(pipe, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), src);
+        async Task<System.IO.Pipes.NamedPipeClientStream> Join()
+        {
+            var c = new System.IO.Pipes.NamedPipeClientStream(".", pipe, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+            await c.ConnectAsync(3000);
+            return c;
+        }
+        async Task<string?> Line(Stream c)
+        {
+            var bytes = new List<byte>(); var one = new byte[1];
+            using var limit = new CancellationTokenSource(4000);
+            while (await c.ReadAsync(one, limit.Token) == 1) { if (one[0] == 10) return System.Text.Encoding.UTF8.GetString(bytes.ToArray()); bytes.Add(one[0]); }
+            ended++; return null;
+        }
+        async Task<string?> Raw(Stream c, string text) { await c.WriteAsync(System.Text.Encoding.UTF8.GetBytes(text)); return await Line(c); }
+        async Task<System.Text.Json.Nodes.JsonNode> Ask(Stream c, string json) => System.Text.Json.Nodes.JsonNode.Parse((await Raw(c, json + "\n"))!)!;
+        void Same(string? got, string want) { if (got != want) throw new Exception($"remote: {got} != {want}"); }
+        async Task Error(Stream c, string json, string want) => Same((await Ask(c, json)).ToJsonString(), "{\"n\":9,\"ok\":false,\"error\":\"" + want + "\"}");
+
+        using var a = await Join();
+        Same(await Raw(a, "{\"n\":1,\"do\":\"lists\"}\n"), "{\"n\":1,\"ok\":true,\"lists\":[{\"id\":\"VLPL1\",\"title\":\"출근길\",\"sub\":\"트랙 250개\",\"art\":\"https://i/a=w240-h240\"},{\"id\":\"VLPL-2_x\",\"title\":\"둘\",\"sub\":\"\",\"art\":null}]}");
+        // 100곡씩, 겹치는 곡은 한 번만
+        var ids = new List<string>(); bool more;
+        do
+        {
+            var r = await Ask(a, $"{{\"n\":2,\"do\":\"tracks\",\"list\":\"VLPL1\",\"from\":{ids.Count}}}");
+            var part = r["tracks"]!.AsArray();
+            if (part.Count > 100 || (int)r["from"]! != ids.Count || (string)r["title"]! != "출근길") throw new Exception("remote page");
+            if (ids.Count == 0) Same(part[1]!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), "{\"id\":\"v1\",\"title\":\"곡 \\\"1\\\"\",\"artist\":\"가수\",\"art\":\"https://img/a=w120-h120-l90\",\"sec\":101}");
+            ids.AddRange(part.Select(t => (string)t!["id"]!));
+            more = (bool)r["more"]!;
+        } while (more);
+        Same(string.Join(",", ids), string.Join(",", Enumerable.Range(0, 250).Select(i => "v" + i)));
+        if (opened != 1) throw new Exception("remote opened " + opened);
+
+        // 자리가 밀렸으면 곡으로 찾고, 들고 있지 않은 목록도 그 곡까지 받아서 튼다
+        Same((await Ask(a, "{\"n\":3,\"do\":\"play\",\"list\":\"VLPL1\",\"index\":149,\"id\":\"v149\",\"shuffle\":false}")).ToJsonString(), "{\"n\":3,\"ok\":true}");
+        if (played[^1] is not { Index: 149, Shuffle: false, List: "VLPL1" }) throw new Exception("remote play");
+        await Ask(a, "{\"n\":3,\"do\":\"play\",\"list\":\"VLnew\",\"index\":5,\"id\":\"v230\"}");
+        if (played[^1] is not { Index: 230, List: "VLnew" }) throw new Exception("remote play moved");
+        await Ask(a, "{\"n\":3,\"do\":\"play\",\"list\":\"VLPL1\",\"shuffle\":true}");
+        var mixed = played[^1].Songs.Split(',');
+        if (!played[^1].Shuffle || played[^1].Index != 0 || mixed.SequenceEqual(ids) || !mixed.Order().SequenceEqual(ids.Order())) throw new Exception("remote shuffle");
+
+        var count = played.Count;
+        await Error(a, "{\"n\":9,\"do\":\"play\",\"list\":\"VLPL1\",\"index\":0,\"id\":\"none\"}", "gone");
+        await Error(a, "{\"n\":9,\"do\":\"tracks\",\"list\":\"VLgone\",\"from\":0}", "gone");
+        await Error(a, "{\"n\":9,\"do\":\"tracks\",\"list\":\"VLrefused\",\"from\":0}", "net");
+        foreach (var bad in new[] { "\"do\":\"x\"", "\"do\":5", "\"x\":1", "\"do\":\"tracks\",\"list\":\"VLPL1\"", "\"do\":\"tracks\",\"list\":\"VLPL1\",\"from\":-1", "\"do\":\"tracks\",\"list\":\"PL1\",\"from\":0",
+            "\"do\":\"tracks\",\"list\":\"VLa/b\",\"from\":0", "\"do\":\"tracks\",\"list\":\"VLa\\n\",\"from\":0", "\"do\":\"play\",\"list\":\"VLPL1\",\"index\":1", "\"do\":\"play\",\"list\":\"VLPL1\",\"index\":1,\"id\":\"v1\",\"shuffle\":\"y\"" })
+            await Error(a, "{\"n\":9," + bad + "}", "bad");
+        // 이어 받다 실패: 끝난 것처럼 보이지 않고, 다음에는 새로 받는다
+        failNext = true;
+        var cut = await Ask(a, "{\"n\":2,\"do\":\"tracks\",\"list\":\"VLcut\",\"from\":0}");
+        await Error(a, "{\"n\":9,\"do\":\"tracks\",\"list\":\"VLcut\",\"from\":100}", "net");
+        failNext = false;
+        var again = await Ask(a, "{\"n\":2,\"do\":\"tracks\",\"list\":\"VLcut\",\"from\":100}");
+        if (!(bool)cut["more"]! || (string)again["tracks"]![0]!["id"]! != "v100") throw new Exception("remote retry");
+        // 시간이 넘으면 net, 뒤늦게 틀지 않는다
+        hang = true;
+        await Error(a, "{\"n\":9,\"do\":\"play\",\"list\":\"VLslow\",\"shuffle\":true}", "net");
+        hang = false;
+        if (played.Count != count) throw new Exception("remote played after failure");
+        login = false;
+        await Error(a, "{\"n\":9,\"do\":\"lists\"}", "login");
+        login = true;
+
+        // 두 번째 연결도 함께 된다. 잘못된 줄 · 너무 긴 줄은 그 연결만 끊고, 다시 붙을 수 있다
+        foreach (var junk in new[] { "hello\n", "[1]\n", "\n", "{\"n\":1,\"n\":2}\n", new string(' ', 5000) })
+        {
+            using var b = await Join();
+            Same((await Ask(b, "{\"n\":null,\"do\":\"lists\"}"))["ok"]!.ToJsonString(), "true");
+            var before = ended;
+            try { if (await Raw(b, junk) != null) throw new Exception("remote accepted " + junk.Length); } catch (IOException) { ended++; }
+            if (ended == before) throw new Exception("remote kept junk");
+        }
+        // 한 번에 두 줄, 나눠서 온 한 줄
+        Same((await Raw(a, "{\"n\":1,\"do\":\"x\"}\n{\"n\":2,"))?[..6], "{\"n\":1");
+        Same((await Raw(a, "\"do\":\"x\"}\n"))?[..6], "{\"n\":2");
+        // 앱을 껐다 켜면 끊기고, 같은 이름으로 다시 붙는다
+        remote.Dispose();
+        if (await Line(a) != null) throw new Exception("remote alive after stop");
+        using var next = new Remote(pipe, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), src);
+        using var c2 = await Join();
+        Same((await Ask(c2, "{\"n\":7,\"do\":\"lists\"}"))["n"]!.ToJsonString(), "7");
     }
     // 재생목록 수정: 보낼 일 계산 · 버튼 자리 · 끌기 · 빼기 · 취소 · 저장 실패 뒤 다시 저장
     static async Task CheckEdit()
