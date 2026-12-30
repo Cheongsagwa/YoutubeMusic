@@ -160,6 +160,8 @@ public partial class App : Application
         if (LyricsService.NetEaseLines("[00:00.00]纯音乐，请欣赏") != null) throw new Exception("netease instrumental");
         var korean = LyricsService.Order(LyricsSource.LRCLib, new Track("a", "밤편지", "아이유", null, null, 200)).ToList();
         var english = LyricsService.Order(LyricsSource.LRCLib, new Track("b", "Style", "Taylor Swift", null, null, 200)).ToList();
+        var timed = InnerTube.TimedLyrics(System.Text.Json.Nodes.JsonNode.Parse("{\"a\":{\"timedLyricsData\":[{\"lyricLine\":\"x\",\"cueRange\":{\"startTimeMilliseconds\":\"9200\",\"endTimeMilliseconds\":\"10630\"}}]}}"));
+        if (timed is not [(9200, 10630, "x")] || InnerTube.TimedLyrics(System.Text.Json.Nodes.JsonNode.Parse("{\"timedLyricsData\":[{\"lyricLine\":\"x\"}]}")) != null || InnerTube.TimedLyrics(null) != null) throw new Exception("timed lyrics");
         var chosen = LyricsService.Order(LyricsSource.YTMusic, new Track("c", "밤편지", "아이유", null, null, 200)).ToList();
         if (korean[0] != LyricsSource.Genie || english[0] != LyricsSource.LRCLib || chosen[0] != LyricsSource.YTMusic ||
             korean.Count != 5 || !korean.Order().SequenceEqual(english.Order())) throw new Exception("lyric order");

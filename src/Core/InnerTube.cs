@@ -297,7 +297,7 @@ public sealed class InnerTube
     // ───────────────────────── 가사 (YT Music) ─────────────────────────
 
     /// <summary>
-    /// pear synced-lyrics 의 YTMusic 출처: next 의 '가사' 탭 browseId 를 iOS 앱(clientName 26, 7.01.05) 으로 browse 하면
+    /// pear synced-lyrics 의 YTMusic 출처: next 의 '가사' 탭 browseId 를 휴대폰 앱(LyricsApps) 으로 browse 하면
     /// 시간 있는 가사(timedLyricsModel — 줄마다 시작 · 끝 ms)가 온다. 없으면 글자 가사(설명 칸 · 안내 문구)
     /// </summary>
     public async Task<(List<(int StartMs, int EndMs, string Text)>? Timed, string? Plain)> YtLyricsFull(string videoId, CancellationToken ct = default)
@@ -310,28 +310,11 @@ public sealed class InnerTube
         if (id == null) return (null, null);
 
         JsonNode? json = null;
-        try
+        foreach (var app in LyricsApps)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}browse?prettyPrint=false")
-            {
-                Content = new StringContent(new JsonObject
-                {
-                    ["browseId"] = id,
-                    ["context"] = new JsonObject { ["client"] = new JsonObject { ["clientName"] = "26", ["clientVersion"] = "7.01.05", ["hl"] = "ko", ["gl"] = "KR" } },
-                }.ToJsonString(), Encoding.UTF8, "application/json"),
-            };
-            req.Headers.Accept.ParseAdd("application/json");
-            using var res = await _lyricsHttp.SendAsync(req, ct);
-            if (res.IsSuccessStatusCode) json = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct));
-            else Log.Warn($"YT 시간 가사 HTTP {(int)res.StatusCode}");
+            json = await AppLyrics(id, app.Name, app.Version, ct) ?? json;
+            if (TimedLyrics(json) is { } timed) return (timed, null);
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { Log.Warn($"YT 시간 가사 실패: {e.Message}"); }
-
-        if (json.FindFirst("timedLyricsData") is JsonArray timed && timed.Count > 0 && timed[0].P("cueRange") != null)
-            return (timed.Select(x => (
-                int.Parse(x.P("cueRange", "startTimeMilliseconds").Str() ?? "0"),
-                int.Parse(x.P("cueRange", "endTimeMilliseconds").Str() ?? "0"),
-                x.P("lyricLine").Str() ?? "")).ToList(), null);
         if (json.FindFirst("timedLyricsData") is JsonArray onlyText && onlyText.Count > 0)
             return (null, string.Join("\n", onlyText.Select(x => x.P("lyricLine").Str() ?? "")));
         var plain = json.FindFirst("messageRenderer").P("text").Text();
@@ -345,8 +328,55 @@ public sealed class InnerTube
         return (null, plain.Length > 0 ? plain : null);
     }
 
-    /// <summary>시간 가사용 — 쿠키 없이 (iOS 앱 요청에 웹 로그인 쿠키를 붙이면 거절될 수 있다)</summary>
-    private readonly HttpClient _lyricsHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+    /// <summary>시간 있는 가사를 주는 휴대폰 앱들 — 앞에서부터 물어본다</summary>
+    private static readonly (string Name, string Version)[] LyricsApps = { ("ANDROID_MUSIC", "7.21.50"), ("IOS_MUSIC", "7.01.05") };
+
+    /// <summary>
+    /// 휴대폰 앱으로 가사 화면을 받는다. ⚠️ 로그인을 꼭 붙인다 — 로그인 없이 물으면 유명한 곡도 '가사가 제공되지 않습니다' 만 온다
+    /// </summary>
+    private async Task<JsonNode?> AppLyrics(string browseId, string app, string version, CancellationToken ct)
+    {
+        const string origin = "https://music.youtube.com";
+        try
+        {
+            var client = new JsonObject { ["clientName"] = app, ["clientVersion"] = version, ["hl"] = "ko", ["gl"] = "KR" };
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{Base}browse?prettyPrint=false")
+            {
+                Content = new StringContent(new JsonObject
+                {
+                    ["browseId"] = browseId,
+                    ["context"] = new JsonObject { ["client"] = client, ["user"] = new JsonObject() },
+                }.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+            req.Headers.UserAgent.ParseAdd(UserAgent);
+            req.Headers.TryAddWithoutValidation("Origin", origin);
+            if (Auth.AuthorizationHeader(origin) is { } auth)
+            {
+                req.Headers.TryAddWithoutValidation("Authorization", auth);
+                req.Headers.TryAddWithoutValidation("X-Origin", origin);
+                req.Headers.TryAddWithoutValidation("X-Goog-AuthUser", "0");
+            }
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(8));
+            using var res = await Http.SendAsync(req, limit.Token);
+            var json = res.IsSuccessStatusCode ? JsonNode.Parse(await res.Content.ReadAsStringAsync(limit.Token)) : null;
+            Log.Info($"YT 시간 가사 {app}: HTTP {(int)res.StatusCode}, {TimedLyrics(json)?.Count ?? 0}줄");
+            return json;
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Log.Warn($"YT 시간 가사 {app} 실패: {e.GetType().Name}");
+            return null;
+        }
+    }
+
+    internal static List<(int StartMs, int EndMs, string Text)>? TimedLyrics(JsonNode? json) =>
+        json.FindFirst("timedLyricsData") is JsonArray { Count: > 0 } lines && lines[0].P("cueRange") != null
+            ? lines.Select(x => (
+                int.Parse(x.P("cueRange", "startTimeMilliseconds").Str() ?? "0"),
+                int.Parse(x.P("cueRange", "endTimeMilliseconds").Str() ?? "0"),
+                x.P("lyricLine").Str() ?? "")).ToList()
+            : null;
 
     // ───────────────────────── 댓글 ─────────────────────────
 

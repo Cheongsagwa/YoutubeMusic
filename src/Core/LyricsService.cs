@@ -6,7 +6,7 @@ namespace OneMusic.Core;
 /// <summary>
 /// 가사 — pear synced-lyrics 플러그인의 출처 4개를 같은 방식으로 (+ 지니 · 넷이즈: LyricsService.More.cs):
 ///  · LRCLib     : track_name + artist_name 검색 → 가수 이름 Jaro-Winkler 0.9 초과 → 길이 차 15초 이하 중 가장 가까운 것 (시간 가사, 없으면 글자)
-///  · YTMusic    : next 의 '가사' 탭 → iOS 앱(clientName 26) 으로 browse 하면 시간 있는 가사(timedLyricsModel), 없으면 글자
+///  · YTMusic    : next 의 '가사' 탭 → 휴대폰 앱으로 (로그인해서) browse 하면 시간 있는 가사(timedLyricsModel), 없으면 글자
 ///  · Musixmatch : 데스크톱 앱 토큰 + macro.subtitles.get (LRC), 없으면 글자 가사
 ///  · Genius     : 검색 → 곡 페이지의 가사 (글자)
 /// 한국 · 일본 곡에 로마자 · 번역본이 올라와 있는 LRCLib 결과는 걸러 낸다. 곡 · 출처별로 기억해 둔다
